@@ -5,9 +5,11 @@ import { groupBadgeClass } from "@/lib/group_colors.ts";
 import { t } from "@/lib/i18n.ts";
 import type { ViewEvent, ViewGroup, ViewPerson } from "@/lib/view_data.ts";
 import type { Ref } from "preact";
+import { useRef } from "preact/hooks";
 import { relativeLabel } from "@/lib/calendar/dates.ts";
 import type { PersonDetail } from "@/lib/calendar/people.ts";
 import { LinkedNotes, PersonDate, plainNotes } from "@/components/calendar/text.tsx";
+import { useSwipeDismiss } from "@/components/calendar/useSwipeDismiss.ts";
 
 /**
  * The slide-over that shows a person's details and doubles as the add/edit
@@ -75,14 +77,19 @@ export function PersonSheet({
   closeButtonRef: Ref<HTMLButtonElement>;
 }) {
   const group = person ? groups[person.affiliation] : undefined;
+  const backdropRef = useRef<HTMLDivElement | null>(null);
+  const sheetRef = useRef<HTMLElement | null>(null);
+  useSwipeDismiss(sheetRef, backdropRef, onClose);
   return (
     <div
+      ref={backdropRef}
       class={`backdrop fixed inset-0 z-40 flex items-end bg-black/30 sm:items-stretch sm:justify-end ${
         closing ? "is-closing" : ""
       }`}
       onClick={onClose}
     >
       <aside
+        ref={sheetRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="person-detail-title"

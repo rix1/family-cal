@@ -2,6 +2,7 @@ import { adminCookie } from "@/lib/admin_auth.ts";
 import { getStore } from "@/lib/db.ts";
 import { t } from "@/lib/i18n.ts";
 import { completeLogin } from "@/lib/login.ts";
+import { passkeyOfferDue } from "@/lib/passkeys.ts";
 import { ValidationError } from "@/lib/people.ts";
 import { viewerCookie } from "@/lib/viewer_auth.ts";
 import { define } from "@/utils.ts";
@@ -15,7 +16,7 @@ export const handlers = define.handlers({
 
     let viewer;
     try {
-      viewer = await completeLogin(store, loginToken);
+      viewer = await completeLogin(store, loginToken, ctx.req.headers.get("user-agent"));
     } catch (error) {
       if (error instanceof ValidationError) {
         throw new HttpError(410, t("login.error.linkUsed"));
@@ -23,7 +24,9 @@ export const handlers = define.handlers({
       throw error;
     }
 
-    const headers = new Headers({ location: "/calendar/" });
+    // The email round-trip just happened: the moment a passkey is easiest to sell.
+    const location = await passkeyOfferDue(store, viewer) ? "/login/passkey" : "/calendar/";
+    const headers = new Headers({ location });
     headers.append("set-cookie", viewerCookie(viewer.token));
     if (viewer.isAdmin) headers.append("set-cookie", adminCookie(viewer.token));
     return new Response(null, { status: 303, headers });

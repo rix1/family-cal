@@ -61,8 +61,8 @@ export interface GroupInfo {
 ```
 
 - `kind` absent ⇒ `branch`, so existing records need no migration.
-- **Ownership is keyed by `Viewer.email`**, not token — tokens rotate on
-  magic-link login. This was the prerequisite that made email required
+- **Ownership is keyed by `Viewer.email`**, not token — a token is replaced
+  when its owner signs out everywhere or an admin issues a new link. This was the prerequisite that made email required
   (`4e3fdcb`, already shipped).
 - `Person.affiliation` is unchanged: a friend is just a Person whose
   affiliation is a personal group key. Calendar filtering, iCal, event

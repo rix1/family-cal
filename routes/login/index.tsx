@@ -1,5 +1,6 @@
 import { BrandMark } from "@/components/AppHeader.tsx";
 import { LanguageToggle } from "@/islands/LanguageToggle.tsx";
+import { PasskeyButton } from "@/islands/PasskeyButton.tsx";
 import { getStore } from "@/lib/db.ts";
 import { getEmailSender } from "@/lib/email.ts";
 import { t } from "@/lib/i18n.ts";
@@ -90,6 +91,14 @@ export default define.page<typeof handlers>(({ data }) => (
                     {t("login.submit")}
                   </button>
                 </form>
+                <div class="mt-5 grid gap-3">
+                  <p class="flex items-center gap-3 text-xs text-ink-3">
+                    <span class="h-px flex-1 bg-line" />
+                    {t("login.or")}
+                    <span class="h-px flex-1 bg-line" />
+                  </p>
+                  <PasskeyButton mode="login" class="btn btn-ghost w-full" />
+                </div>
                 <p class="mt-6 border-t border-line pt-5 text-sm leading-relaxed text-ink-3">
                   {t("login.footer.before")}{" "}
                   <a href="/about" class="font-medium text-accent-2 underline underline-offset-2">

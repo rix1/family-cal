@@ -1,5 +1,6 @@
 import { AdminShell } from "@/components/AdminShell.tsx";
 import { adminDenied, adminViewer } from "@/lib/admin_auth.ts";
+import { AUDIT_LOOKBACK, isAccessEntry } from "@/lib/audit.ts";
 import { getStore } from "@/lib/db.ts";
 import { define } from "@/utils.ts";
 import { page } from "fresh";
@@ -9,7 +10,13 @@ export const handlers = define.handlers({
     const store = await getStore();
     const viewer = await adminViewer(ctx.req, store);
     if (!viewer) return adminDenied();
-    return page({ viewer, audit: await store.listAudit(200) });
+    // ?show=access narrows to sign-ins, sign-outs, passkeys and links. It reads
+    // further back, since those are a minority among the content edits.
+    const accessOnly = ctx.url.searchParams.get("show") === "access";
+    const audit = accessOnly
+      ? (await store.listAudit(AUDIT_LOOKBACK)).filter(isAccessEntry).slice(0, 200)
+      : await store.listAudit(200);
+    return page({ viewer, audit, accessOnly });
   },
 });
 
@@ -22,8 +29,24 @@ export default define.page<typeof handlers>(({ data }) => (
       calendarUrl="/calendar/"
     >
       <h1 class="text-2xl font-semibold tracking-tight">Audit</h1>
-      <p class="mt-1 text-sm text-ink-2">Most recent changes first.</p>
-      <div class="card mt-8 overflow-x-auto">
+      <p class="mt-1 text-sm text-ink-2">Most recent first.</p>
+      <nav class="mt-6 flex gap-2" aria-label="Filter">
+        <a
+          href="/admin/audit/"
+          class={`btn btn-sm ${data.accessOnly ? "btn-ghost" : "btn-primary"}`}
+          aria-current={data.accessOnly ? undefined : "page"}
+        >
+          Everything
+        </a>
+        <a
+          href="/admin/audit/?show=access"
+          class={`btn btn-sm ${data.accessOnly ? "btn-primary" : "btn-ghost"}`}
+          aria-current={data.accessOnly ? "page" : undefined}
+        >
+          Sign-ins and access
+        </a>
+      </nav>
+      <div class="card mt-4 overflow-x-auto">
         <table class="data-table">
           <thead>
             <tr>

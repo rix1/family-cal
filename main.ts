@@ -1,6 +1,6 @@
 import "@/lib/otel.ts";
 import { ErrorPage } from "@/components/ErrorPage.tsx";
-import { cookieValue } from "@/lib/auth_cookies.ts";
+import { cookieValue, slideSessionCookies } from "@/lib/auth_cookies.ts";
 import { LANG_COOKIE, parseLocale, setLocale, t } from "@/lib/i18n.ts";
 import type { State } from "@/utils.ts";
 import { App, HttpError, page, staticFiles } from "fresh";
@@ -37,6 +37,12 @@ export const app = new App<State>()
     ctx.state.locale = parseLocale(cookieValue(ctx.req, LANG_COOKIE));
     setLocale(ctx.state.locale); // covers handler-time strings; _app.tsx re-asserts at render time
     return ctx.next();
+  })
+  // After staticFiles, so only pages count as a visit, never an asset request.
+  .use(async (ctx) => {
+    const res = await ctx.next();
+    slideSessionCookies(ctx.req, res);
+    return res;
   })
   .notFound({
     handler: () => page(null, { status: 404 }),

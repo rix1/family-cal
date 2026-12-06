@@ -4,6 +4,7 @@ import { ensureFeedToken } from "@/lib/access_links.ts";
 import { getStore } from "@/lib/db.ts";
 import { ownPersonalGroup } from "@/lib/groups.ts";
 import { t } from "@/lib/i18n.ts";
+import { passkeysFor } from "@/lib/passkeys.ts";
 import { sessionViewer } from "@/lib/viewer_auth.ts";
 import { calendarViewData } from "@/lib/view_data.ts";
 import { define } from "@/utils.ts";
@@ -35,6 +36,8 @@ export const handlers = define.handlers({
         ? {
           feedUrl: `${baseUrl}/cal/${await ensureFeedToken(store, viewer)}.ics`,
           hasEmail: Boolean(viewer.email),
+          // A passkey belongs to the email, so there is none to offer without one.
+          offerPasskey: Boolean(viewer.email) && (await passkeysFor(store, viewer)).length === 0,
         }
         : null,
     });
@@ -61,6 +64,7 @@ export default define.page<typeof handlers>(({ data }) => (
         viewerName={data.viewerName}
         feedUrl={data.welcome.feedUrl}
         hasEmail={data.welcome.hasEmail}
+        offerPasskey={data.welcome.offerPasskey}
         subscribed={data.subscribed}
         groups={data.calendar.groups}
         followedGroups={data.followedGroups}

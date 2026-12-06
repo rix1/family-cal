@@ -1,14 +1,17 @@
 /**
  * Magic-link cross-device sign-in. A viewer's session is the capability token in
- * their cookie; to move to a new device they request a link by email, and
- * clicking it rotates that token — issuing a fresh one and expiring every other
- * active link for the same email. One active session per person, by construction.
+ * their cookie; to bring in another device they request a link by email, and
+ * clicking it hands that device the same token. All of a person's devices share
+ * one viewer record, so they stay signed in side by side and see the same
+ * preferences. Passkey sign-in (lib/passkeys.ts) proves identity differently
+ * but ends the same way. `signOutEverywhere` is the way to cut them all off.
  *
  * Requesting a link never reveals whether an email is registered (no token, no
  * send, same caller-facing message) to block enumeration.
  */
 
 import { randomToken } from "./access_links.ts";
+import { onDevice } from "./audit.ts";
 import type { EmailSender } from "./email.ts";
 import { renderTransactionalEmail } from "./email_template.ts";
 import { DEFAULT_LOCALE, type Locale, translate } from "./i18n.ts";
@@ -20,7 +23,7 @@ import type { Store } from "./store.ts";
 const LOGIN_TOKEN_TTL_MS = 30 * 60_000;
 
 /** Lowercased, trimmed profile email, or "" when none. */
-function viewerEmail(viewer: Viewer): string {
+export function viewerEmail(viewer: Viewer): string {
   return (viewer.email ?? "").trim().toLowerCase();
 }
 
@@ -116,14 +119,82 @@ export async function requestLogin(
 }
 
 /**
- * Redeem a sign-in link: rotate the named viewer's token (new one issued, every
- * active link for this email expired) and burn the login token. Returns the new
- * viewer so the route can set its session cookie. Throws `ValidationError` if the
- * link is expired, already used, or the target viewer is gone.
+ * Note in the audit log that a device signed in by opening a capability link
+ * (`/view/<token>` or the admin link), the way in that involves no email.
+ */
+export async function recordLinkSignIn(
+  store: Store,
+  viewer: Viewer,
+  userAgent: string | null,
+): Promise<void> {
+  await store.appendAudit({
+    at: new Date().toISOString(),
+    actor: viewer.name,
+    action: "login_link",
+    targetId: viewer.token,
+    ...onDevice("Signed in with their access link", userAgent),
+  });
+}
+
+/** Note in the audit log that one device signed out. */
+export async function recordSignOut(
+  store: Store,
+  viewer: Viewer,
+  userAgent: string | null,
+): Promise<void> {
+  await store.appendAudit({
+    at: new Date().toISOString(),
+    actor: viewer.name,
+    action: "logout",
+    targetId: viewer.token,
+    ...onDevice("Signed out", userAgent),
+  });
+}
+
+/**
+ * Sign `viewer` out on every device: replace their token with a fresh one that
+ * no device holds, and expire the old one along with any other active link for
+ * the same email. Identity and preferences carry over, so signing in again by
+ * email or passkey picks up where they left off. Throws `ValidationError` for a
+ * viewer without an email, who would have no way back in.
+ */
+export async function signOutEverywhere(
+  store: Store,
+  viewer: Viewer,
+  userAgent: string | null = null,
+  now = new Date(),
+): Promise<Viewer> {
+  const email = viewerEmail(viewer);
+  if (!email) throw new ValidationError("a profile email is required to sign out everywhere");
+  const replacement: Viewer = { ...viewer, token: randomToken() };
+  await store.upsertViewer(replacement);
+
+  const nowIso = now.toISOString();
+  for (const other of await store.listViewers()) {
+    if (other.token === replacement.token || !viewerIsActive(other)) continue;
+    if (viewerEmail(other) === email) {
+      await store.upsertViewer({ ...other, expiredAt: nowIso });
+    }
+  }
+  await store.appendAudit({
+    at: nowIso,
+    actor: viewer.name,
+    action: "logout_everywhere",
+    targetId: replacement.token,
+    ...onDevice("Signed out everywhere", userAgent),
+  });
+  return replacement;
+}
+
+/**
+ * Redeem a sign-in link: burn the login token and return the viewer it names,
+ * so the route can set that viewer's session cookie on this device. Throws
+ * `ValidationError` if the link is expired, already used, or the viewer is gone.
  */
 export async function completeLogin(
   store: Store,
   loginToken: LoginToken,
+  userAgent: string | null = null,
   now = new Date(),
 ): Promise<Viewer> {
   if (!loginTokenIsActive(loginToken, now)) {
@@ -134,26 +205,14 @@ export async function completeLogin(
     throw new ValidationError("this sign-in link is no longer valid");
   }
 
-  // Fresh capability, same identity and preferences (groups, email, newsletter).
-  const rotated: Viewer = { ...target, token: randomToken() };
-  await store.upsertViewer(rotated);
-
-  // Enforce one active session: expire the old link and any other same-email link.
   const nowIso = now.toISOString();
-  for (const other of await store.listViewers()) {
-    if (other.token === rotated.token || !viewerIsActive(other)) continue;
-    if (viewerEmail(other) === loginToken.email) {
-      await store.upsertViewer({ ...other, expiredAt: nowIso });
-    }
-  }
-
   await store.upsertLoginToken({ ...loginToken, usedAt: nowIso });
   await store.appendAudit({
     at: nowIso,
-    actor: rotated.name,
+    actor: target.name,
     action: "login_complete",
-    targetId: rotated.token,
-    detail: `Signed in via link (rotated from ${target.token})`,
+    targetId: target.token,
+    ...onDevice("Signed in via link", userAgent),
   });
-  return rotated;
+  return target;
 }

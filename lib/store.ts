@@ -6,6 +6,7 @@ import {
   type Invite,
   type LoginToken,
   type NewsletterDraft,
+  type Passkey,
   type Person,
   type Viewer,
 } from "./model.ts";
@@ -43,6 +44,11 @@ export interface Store {
   upsertLoginToken(loginToken: LoginToken): Promise<LoginToken>;
   deleteLoginToken(token: string): Promise<void>;
 
+  getPasskey(id: string): Promise<Passkey | null>;
+  listPasskeys(): Promise<Passkey[]>;
+  upsertPasskey(passkey: Passkey): Promise<Passkey>;
+  deletePasskey(id: string): Promise<void>;
+
   getNewsletterDraft(id: string): Promise<NewsletterDraft | null>;
   listNewsletterDrafts(): Promise<NewsletterDraft[]>;
   upsertNewsletterDraft(draft: NewsletterDraft): Promise<NewsletterDraft>;
@@ -71,6 +77,7 @@ export class SeedStore implements Store {
   #audit: AuditEntry[] = [];
   #newsletterDrafts = new Map<string, NewsletterDraft>();
   #loginTokens = new Map<string, LoginToken>();
+  #passkeys = new Map<string, Passkey>();
   #feedActivities = new Map<string, FeedActivity>();
 
   constructor(
@@ -200,6 +207,28 @@ export class SeedStore implements Store {
   // deno-lint-ignore require-await
   async deleteLoginToken(token: string): Promise<void> {
     this.#loginTokens.delete(token);
+  }
+
+  // deno-lint-ignore require-await
+  async getPasskey(id: string): Promise<Passkey | null> {
+    const passkey = this.#passkeys.get(id);
+    return passkey ? clone(passkey) : null;
+  }
+
+  // deno-lint-ignore require-await
+  async listPasskeys(): Promise<Passkey[]> {
+    return clone([...this.#passkeys.values()]);
+  }
+
+  // deno-lint-ignore require-await
+  async upsertPasskey(passkey: Passkey): Promise<Passkey> {
+    this.#passkeys.set(passkey.id, clone(passkey));
+    return clone(passkey);
+  }
+
+  // deno-lint-ignore require-await
+  async deletePasskey(id: string): Promise<void> {
+    this.#passkeys.delete(id);
   }
 
   // deno-lint-ignore require-await

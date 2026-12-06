@@ -1,5 +1,7 @@
+import { clearCookie, slideSessionCookies } from "../lib/auth_cookies.ts";
 import { closeStoreForTests, getStore } from "../lib/db.ts";
 import { t } from "../lib/i18n.ts";
+import { viewerIsActive } from "../lib/model.ts";
 import { assert, assertEquals, assertRejects, assertStringIncludes } from "./asserts.ts";
 import { populateTestStore, TEST_GROUPS } from "./fixtures.ts";
 
@@ -11,6 +13,7 @@ const healthRoute = await import("../routes/health.ts");
 const indexRoute = await import("../routes/index.tsx");
 const inviteRoute = await import("../routes/invite/[token].tsx");
 const logoutRoute = await import("../routes/logout.ts");
+const profileRoute = await import("../routes/profile/index.tsx");
 const viewRoute = await import("../routes/view/[token].tsx");
 const adminRoute = await import("../routes/admin/index.tsx");
 const adminAuditRoute = await import("../routes/admin/audit/index.tsx");
@@ -409,7 +412,12 @@ routeTest("remembered viewer sessions redirect home and logout clears access", a
   assertEquals(home.status, 303);
   assertEquals(home.headers.get("location"), "/calendar/");
 
-  const logout = logoutRoute.handler.POST();
+  const logout = await logoutRoute.handler.POST(
+    ctx("http://localhost/logout", {
+      method: "POST",
+      headers: { cookie, "user-agent": "Mozilla/5.0 (iPhone)" },
+    }),
+  );
   assertEquals(logout.status, 303);
   assertEquals(logout.headers.get("location"), "/");
   const cleared = logout.headers.getSetCookie();
@@ -417,6 +425,82 @@ routeTest("remembered viewer sessions redirect home and logout clears access", a
     cleared.some((value) => value.startsWith("family_viewer=") && value.includes("Max-Age=0")),
   );
   assert(cleared.some((value) => value.startsWith("family_admin=") && value.includes("Max-Age=0")));
+
+  // The key stays valid for other devices, and the sign-out is on record.
+  const store = await getStore();
+  assert(viewerIsActive((await store.getViewer("view-all"))!));
+  const entry = (await store.listAudit())[0];
+  assertEquals([entry.action, entry.detail], ["logout", "Signed out (iPhone)"]);
+});
+
+routeTest("the audit page can narrow to sign-ins and access", async () => {
+  const store = await getStore();
+  // One content edit, then a sign-in by access link.
+  await store.appendAudit({ at: "2026-06-01T10:00:00Z", actor: "Kari", action: "update" });
+  await viewRoute.handlers.GET(
+    ctx("http://localhost/view/view-all", { headers: { "user-agent": "Mozilla/5.0 (iPad)" } }, {
+      token: "view-all",
+    }),
+  );
+  const audit = async (query: string) => {
+    const response = await adminAuditRoute.handlers.GET(
+      ctx(`http://localhost/admin/audit/${query}`, { headers: { cookie: "family_admin=admin" } }),
+    ) as { data: { audit: { action: string; detail?: string }[]; accessOnly: boolean } };
+    return response.data;
+  };
+
+  // The person sees it on their own profile.
+  const profile = await profileRoute.handlers.GET(
+    ctx("http://localhost/profile/", { headers: { cookie: "family_viewer=view-all" } }),
+  ) as { data: { signIns: { method: string; device: string }[] } };
+  assertEquals(
+    profile.data.signIns.map(({ method, device }) => [method, device]),
+    [["link", "iPad"]],
+  );
+
+  const everything = await audit("");
+  assert(everything.audit.some((entry) => entry.action === "update"));
+  const access = await audit("?show=access");
+  assert(access.accessOnly);
+  assertEquals(access.audit.map((entry) => [entry.action, entry.detail]), [
+    ["login_link", "Signed in with their access link (iPad)"],
+  ]);
+});
+
+Deno.test("a page visit slides the session cookies; nothing else does", () => {
+  const visit = (cookie: string, response: Response) => {
+    slideSessionCookies(
+      new Request("http://localhost/calendar/", { headers: { cookie } }),
+      response,
+    );
+    return response.headers.getSetCookie();
+  };
+  const html = (status = 200) =>
+    new Response("<p>hi</p>", { status, headers: { "content-type": "text/html; charset=utf-8" } });
+  const threeMonths = `Max-Age=${60 * 60 * 24 * 90}`;
+
+  const slid = visit("family_lang=nb; family_viewer=view-all; family_admin=view-all", html());
+  assertEquals(slid.length, 2);
+  assert(slid[0].startsWith("family_viewer=view-all;") && slid[0].endsWith(threeMonths));
+  assert(slid[1].startsWith("family_admin=view-all;") && slid[1].endsWith(threeMonths));
+  assertEquals(visit("family_viewer=view-all", html()).length, 1);
+
+  // No session, an error page, a redirect or an API answer: nothing to slide.
+  assertEquals(visit("family_lang=nb", html()), []);
+  assertEquals(visit("family_viewer=view-all", html(404)), []);
+  assertEquals(
+    visit(
+      "family_viewer=view-all",
+      new Response(null, { status: 303, headers: { location: "/" } }),
+    ),
+    [],
+  );
+  assertEquals(visit("family_viewer=view-all", Response.json({ ok: true })), []);
+
+  // A page that signs out keeps the last word.
+  const signingOut = html();
+  signingOut.headers.append("set-cookie", clearCookie("family_viewer"));
+  assertEquals(visit("family_viewer=view-all", signingOut), [clearCookie("family_viewer")]);
 });
 
 routeTest("admin can issue a new viewer link", async () => {

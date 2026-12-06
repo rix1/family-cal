@@ -1,7 +1,9 @@
 import { HowItWorksGraphic } from "@/components/HowItWorks.tsx";
+import { PasskeyButton } from "@/islands/PasskeyButton.tsx";
 import { groupBadgeClass } from "@/lib/group_colors.ts";
 import { t } from "@/lib/i18n.ts";
 import type { ViewGroup } from "@/lib/view_data.ts";
+import { browserSupportsWebAuthn } from "@simplewebauthn/browser";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useState } from "preact/hooks";
 
@@ -10,6 +12,8 @@ interface WelcomeTourProps {
   /** Personal iCal feed URL, ready for the Google/Apple buttons. */
   feedUrl: string;
   hasEmail: boolean;
+  /** The viewer has no passkey yet, so the tour offers one (in browsers that can). */
+  offerPasskey: boolean;
   subscribed: boolean;
   groups: Record<string, ViewGroup>;
   followedGroups: string[];
@@ -39,6 +43,7 @@ export function WelcomeTour({
   viewerName,
   feedUrl,
   hasEmail,
+  offerPasskey,
   subscribed: initialSubscribed,
   groups,
   followedGroups,
@@ -48,6 +53,13 @@ export function WelcomeTour({
   const [subscribed, setSubscribed] = useState(initialSubscribed);
   const [subscribing, setSubscribing] = useState(false);
   const [subscribeError, setSubscribeError] = useState("");
+  // Decided after mount: the server can't know what this browser supports.
+  const [passkeyStep, setPasskeyStep] = useState(false);
+  const [passkeyAdded, setPasskeyAdded] = useState(false);
+
+  useEffect(() => {
+    if (offerPasskey && browserSupportsWebAuthn()) setPasskeyStep(true);
+  }, []);
 
   const firstName = viewerName.split(" ")[0] || viewerName;
   const webcalUrl = feedUrl.replace(/^https?:/, "webcal:");
@@ -205,6 +217,37 @@ export function WelcomeTour({
           </>
         ),
       },
+      ...(passkeyStep
+        ? [{
+          kicker: t("tour.passkey.kicker"),
+          title: t("login.passkey.offer.title"),
+          body: (
+            <>
+              <p>
+                {t("tour.passkey.body")}
+              </p>
+              {passkeyAdded
+                ? (
+                  <p class="mt-4 rounded-lg border border-accent/40 bg-accent-soft px-3.5 py-2.5 text-sm font-medium text-accent-2">
+                    {t("profile.flash.passkeyAdded")}
+                  </p>
+                )
+                : (
+                  <div class="mt-4 flex">
+                    <PasskeyButton
+                      mode="register"
+                      class="btn btn-primary btn-sm"
+                      onDone={() => setPasskeyAdded(true)}
+                    />
+                  </div>
+                )}
+              <p class="mt-3 text-sm text-ink-3">
+                {t("login.passkey.offer.note")}
+              </p>
+            </>
+          ),
+        }]
+        : []),
       {
         kicker: t("tour.contribute.kicker"),
         title: t("tour.contribute.title"),
@@ -228,7 +271,16 @@ export function WelcomeTour({
       },
     ];
     return out;
-  }, [firstName, followedGroups, groups, subscribed, subscribing, subscribeError]);
+  }, [
+    firstName,
+    followedGroups,
+    groups,
+    subscribed,
+    subscribing,
+    subscribeError,
+    passkeyStep,
+    passkeyAdded,
+  ]);
 
   if (!open) return null;
   const last = step === steps.length - 1;

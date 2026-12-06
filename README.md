@@ -69,7 +69,7 @@ the ones you'll most likely set:
 | Variable | Purpose |
 | --- | --- |
 | `ENVIRONMENT` | `DEV` or `PROD`. Picks the database (`.data/dev.sqlite3` vs `.data/kv.sqlite3`) and the cookie policy (DEV allows non-Secure cookies for http). |
-| `BASE_URL` | Public origin for emailed links and iCal feed URLs. |
+| `BASE_URL` | Public origin for emailed links, iCal feed URLs and passkeys. |
 | `KV_PATH` | Maintenance-only override of the DB path (e.g. booting a backup copy). |
 | `RESEND_API_KEY`, `RESEND_FROM` | Send real email via Resend (PROD only — DEV always logs to the console). |
 | `OLLAMA_HOST`, `INTRO_MODEL`, `OLLAMA_KEEP_ALIVE` | Local newsletter-prose model (built-in defaults work as-is). |
@@ -142,8 +142,10 @@ groups at `/admin/groups/`.
 
 There is no username/password form. Opening a private capability URL stores the
 token in an HttpOnly cookie and redirects to the clean `/calendar/` URL. The
-session lasts for up to one year; **Log out** clears both calendar and admin
-sessions. Share capability URLs privately and replace a viewer token if it leaks.
+session lasts three months from the last visit; **Log out** clears both calendar and admin
+sessions on that device; **Sign out everywhere** on the profile page replaces the
+token, which signs out every device. Share capability URLs privately and replace
+a viewer token if it leaks.
 Issuing a new link with the same viewer name expires that viewer's previous active
 link.
 
@@ -174,7 +176,8 @@ stores it in an HttpOnly session cookie, and redirects to `/admin/`.
 - `/admin/groups/` edits family groups.
 - `/admin/viewers/` lists issued capabilities and their permissions.
 - `/admin/invites/` creates and lists expiring family signup links.
-- `/admin/audit/` shows changes attributed to the member who made them.
+- `/admin/audit/` shows changes attributed to the member who made them, and can
+  narrow to sign-ins, sign-outs, passkeys and access links.
 
 Any member can add people and events, and edit person details, directly from the
 calendar flyout. Changes are written to KV and audited under the member's name.

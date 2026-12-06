@@ -153,6 +153,30 @@ Deno.test("KvStore persists invite capabilities", async () => {
   }
 });
 
+Deno.test("KvStore round-trips passkeys", async () => {
+  const store = await freshStore();
+  try {
+    const passkey = {
+      id: "credential-1",
+      email: "kari@example.com",
+      userHandle: "handle",
+      publicKey: "pQECAyYgASFYIA",
+      counter: 0,
+      label: "Mac",
+      transports: ["internal"],
+      createdAt: "2026-12-05T12:00:00Z",
+    };
+    assertEquals(await store.getPasskey("credential-1"), null);
+    await store.upsertPasskey(passkey);
+    assertEquals(await store.getPasskey("credential-1"), passkey);
+    assertEquals(await store.listPasskeys(), [passkey]);
+    await store.deletePasskey("credential-1");
+    assertEquals(await store.listPasskeys(), []);
+  } finally {
+    store.close();
+  }
+});
+
 Deno.test("KvStore round-trips login tokens", async () => {
   const store = await freshStore();
   try {

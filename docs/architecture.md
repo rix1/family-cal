@@ -163,6 +163,19 @@ Notes:
 - Honest threat model: this protects against *casual/public discovery and
   indexing*, and supports *per-person revocation*. A trusted family member with a
   token can still read everything in their subset — acceptable for this data.
+- **Signing in on another device** proves the profile email, either with an
+  emailed single-use link (`lib/login.ts`) or with a passkey added from the
+  profile page (`lib/passkeys.ts`, WebAuthn handled by SimpleWebAuthn).
+  Both hand the new device the person's existing token, so all their devices
+  share one viewer record and stay signed in side by side. A passkey is useless
+  once its owner's links are expired. Passkeys are stored per email and are
+  bound to the hostname of `BASE_URL`.
+  Someone with no passkey is offered one in the welcome tour, and again on the
+  way to the calendar after an emailed sign-in (`/login/passkey`); "not now"
+  there is remembered on the viewer.
+- **Signing out everywhere** (profile page) is the person's own revocation: it
+  replaces their token with one no device holds and expires the old one. The
+  iCal feed token is separate and keeps working.
 - Graduation path if true SSO/login is ever wanted: Cloudflare Access or Netlify
   Identity (magic-link, no password), without building auth ourselves.
 

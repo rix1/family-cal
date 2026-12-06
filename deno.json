@@ -18,6 +18,8 @@
     "@/": "./",
     "@opentelemetry/api": "npm:@opentelemetry/api@^1.9.0",
     "@deno/gfm": "jsr:@deno/gfm@^0.12.0",
+    "@simplewebauthn/browser": "jsr:@simplewebauthn/browser@^14.0.0",
+    "@simplewebauthn/server": "jsr:@simplewebauthn/server@^14.1.0",
     "@tailwindcss/vite": "npm:@tailwindcss/vite@^4.3.0",
     "fresh": "jsr:@fresh/core@^2.3.3",
     "@fresh/plugin-vite": "jsr:@fresh/plugin-vite@^1.1.2",

@@ -20,11 +20,33 @@ function secureAttr(): string {
   return isDev() ? "" : "; Secure";
 }
 
+/** A device is signed out after this long without a visit. */
+const SESSION_MAX_AGE_S = 60 * 60 * 24 * 90;
+
 export function sessionCookie(name: string, token: string): string {
-  const year = 60 * 60 * 24 * 365;
   return `${name}=${
     encodeURIComponent(token)
-  }; Path=/; HttpOnly; SameSite=Lax${secureAttr()}; Max-Age=${year}`;
+  }; Path=/; HttpOnly; SameSite=Lax${secureAttr()}; Max-Age=${SESSION_MAX_AGE_S}`;
+}
+
+/**
+ * Slide the session: when a request with session cookies gets a page back,
+ * re-issue those cookies so their lifetime counts from this visit, not from
+ * the sign-in. Only the lifetime changes; a cookie the response sets itself
+ * (signing in or out) is left alone, and whether the token is still valid is
+ * for the routes to decide, as before.
+ */
+export function slideSessionCookies(request: Request, response: Response): void {
+  const isPage = response.status === 200 &&
+    (response.headers.get("content-type") ?? "").startsWith("text/html");
+  if (!isPage) return;
+  const alreadySet = response.headers.getSetCookie().map((cookie) => cookie.split("=")[0]);
+  for (const name of [VIEWER_COOKIE, ADMIN_COOKIE]) {
+    const token = cookieValue(request, name);
+    if (token && !alreadySet.includes(name)) {
+      response.headers.append("set-cookie", sessionCookie(name, token));
+    }
+  }
 }
 
 export function clearCookie(name: string): string {

@@ -1,5 +1,14 @@
+import { recentSignIns } from "../lib/audit.ts";
 import type { EmailMessage, EmailSender } from "../lib/email.ts";
-import { completeLogin, emailInUse, findViewerByEmail, requestLogin } from "../lib/login.ts";
+import {
+  completeLogin,
+  emailInUse,
+  findViewerByEmail,
+  recordLinkSignIn,
+  recordSignOut,
+  requestLogin,
+  signOutEverywhere,
+} from "../lib/login.ts";
 import type { LoginToken, Viewer } from "../lib/model.ts";
 import { loginTokenIsActive, viewerIsActive } from "../lib/model.ts";
 import { SeedStore } from "../lib/store.ts";
@@ -98,26 +107,52 @@ Deno.test("requestLogin stays neutral for unknown or malformed emails", async ()
   assertEquals(sender.messages.length, 0);
 });
 
-Deno.test("completeLogin rotates the token and expires the old session", async () => {
+Deno.test("completeLogin signs in as the existing viewer and burns the link", async () => {
   const s = store();
   const sender = new FakeEmailSender();
   await requestLogin(s, "kari@example.com", "https://x", sender);
   const token = tokenFromMessage(sender.messages[0]);
   const loginToken = await s.getLoginToken(token);
 
-  const rotated = await completeLogin(s, loginToken!);
-  assert(rotated.token !== "kari-token");
-  assertEquals(rotated.email, "kari@example.com");
-  assertEquals(rotated.name, "Kari Berg");
-  assert(viewerIsActive(rotated));
+  // Same token as before, so devices already signed in stay signed in.
+  const viewer = await completeLogin(s, loginToken!, "Mozilla/5.0 (Macintosh)");
+  assertEquals(viewer.token, "kari-token");
+  assert(viewerIsActive((await s.getViewer("kari-token"))!));
+  assertEquals((await s.listViewers()).length, VIEWERS.length);
+  assertEquals((await s.listAudit())[0].action, "login_complete");
+  assertEquals((await s.listAudit())[0].detail, "Signed in via link (Mac)");
 
-  // Old link is now expired; the email resolves to exactly the new link.
+  // Single-use: the token is burned, so a second click on the link is refused.
+  const burned = (await s.getLoginToken(token))!;
+  assert(!loginTokenIsActive(burned));
+  await assertRejects(() => completeLogin(s, burned));
+});
+
+Deno.test("signOutEverywhere replaces the token and keeps the identity", async () => {
+  const s = store();
+  const sender = new FakeEmailSender();
+  const kari = { ...(await s.getViewer("kari-token"))!, feedToken: "kari-feed" };
+  await s.upsertViewer(kari);
+  // A link requested before signing out everywhere dies with the old token.
+  await requestLogin(s, "kari@example.com", "https://x", sender);
+  const stale = await s.getLoginToken(tokenFromMessage(sender.messages[0]));
+
+  const replacement = await signOutEverywhere(s, kari);
+  assert(replacement.token !== "kari-token");
   assert(!viewerIsActive((await s.getViewer("kari-token"))!));
-  assertEquals((await findViewerByEmail(s, "kari@example.com"))?.token, rotated.token);
+  assertEquals(replacement.email, "kari@example.com");
+  assertEquals(replacement.groups, ["no"]);
+  assertEquals(replacement.feedToken, "kari-feed");
+  assertEquals((await s.listAudit())[0].action, "logout_everywhere");
+  await assertRejects(() => completeLogin(s, stale!));
 
-  // Single-use: the token is burned and can't be redeemed again.
-  assert(!loginTokenIsActive((await s.getLoginToken(token))!));
-  await assertRejects(() => completeLogin(s, loginToken!));
+  // The way back in: a new emailed link signs in as the replacement.
+  await requestLogin(s, "kari@example.com", "https://x", sender);
+  const fresh = await s.getLoginToken(tokenFromMessage(sender.messages[1]));
+  assertEquals((await completeLogin(s, fresh!)).token, replacement.token);
+
+  // Without an email there is no way back in, so it is refused.
+  await assertRejects(() => signOutEverywhere(s, { ...kari, token: "no-email", email: "" }));
 });
 
 Deno.test("completeLogin rejects an expired login token", async () => {
@@ -130,5 +165,30 @@ Deno.test("completeLogin rejects an expired login token", async () => {
     expiresAt: "2026-06-01T00:30:00Z",
   };
   await s.upsertLoginToken(expired);
-  await assertRejects(() => completeLogin(s, expired, new Date("2026-06-02T00:00:00Z")));
+  await assertRejects(() => completeLogin(s, expired, null, new Date("2026-06-02T00:00:00Z")));
+});
+
+Deno.test("recentSignIns lists the sign-ins on a viewer's current key, newest first", async () => {
+  const s = store();
+  const sender = new FakeEmailSender();
+  const kari = (await s.getViewer("kari-token"))!;
+  assertEquals(await recentSignIns(s, kari), []);
+
+  await recordLinkSignIn(s, kari, "Mozilla/5.0 (iPad)");
+  await requestLogin(s, "kari@example.com", "https://x", sender);
+  const loginToken = await s.getLoginToken(tokenFromMessage(sender.messages[0]));
+  await completeLogin(s, loginToken!, "curl/8");
+  // Not sign-ins, or not Kari's: left out.
+  await recordSignOut(s, kari, "Mozilla/5.0 (iPad)");
+  await recordLinkSignIn(s, { ...kari, token: "someone-else" }, "Mozilla/5.0 (Windows)");
+
+  const signIns = await recentSignIns(s, kari);
+  assertEquals(
+    signIns.map(({ method, device }) => [method, device]),
+    [["email", ""], ["link", "iPad"]],
+  );
+  assertEquals((await recentSignIns(s, kari, 1)).length, 1);
+
+  // A replaced key starts with a clean list: no device holds it yet.
+  assertEquals(await recentSignIns(s, await signOutEverywhere(s, kari)), []);
 });

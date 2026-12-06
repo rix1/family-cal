@@ -2,6 +2,7 @@ import { AdminShell } from "@/components/AdminShell.tsx";
 import { adminCookie, adminDenied, adminViewer } from "@/lib/admin_auth.ts";
 import { MONTH_NAMES, pad2 } from "@/lib/dates.ts";
 import { getStore } from "@/lib/db.ts";
+import { recordLinkSignIn } from "@/lib/login.ts";
 import { viewerIsActive } from "@/lib/model.ts";
 import { osloToday } from "@/lib/newsletter.ts";
 import { familyStats } from "@/lib/stats.ts";
@@ -19,6 +20,7 @@ export const handlers = define.handlers({
         throw new HttpError(410, "This family access link has expired. Ask for a new one.");
       }
       if (!viewer?.isAdmin) return adminDenied();
+      await recordLinkSignIn(store, viewer, ctx.req.headers.get("user-agent"));
       const headers = new Headers({ location: "/admin/" });
       headers.append("set-cookie", adminCookie(token));
       headers.append("set-cookie", viewerCookie(token));

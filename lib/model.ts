@@ -123,7 +123,7 @@ export interface Viewer {
   expiredAt?: string;
   /**
    * Long-lived, read-only token for the iCal subscription feed. Kept separate
-   * from `token` so it survives session rotation (magic-link login) — a calendar
+   * from `token` so it survives a replaced token (signing out everywhere) — a calendar
    * the family subscribed once keeps updating. Absent on legacy viewers until
    * first needed; `ensureFeedToken` backfills it.
    */
@@ -134,6 +134,8 @@ export interface Viewer {
   welcomedAt?: string;
   /** Set when the getting-started checklist is dismissed ("I'll do this later"). */
   checklistDismissedAt?: string;
+  /** Set when the passkey offer after an email sign-in was declined; it isn't made again. */
+  passkeyOfferDeclinedAt?: string;
 }
 
 export function viewerIsActive(viewer: Viewer): boolean {
@@ -142,14 +144,14 @@ export function viewerIsActive(viewer: Viewer): boolean {
 
 /**
  * A short-lived, single-use credential emailed for cross-device sign-in. Clicking
- * the link rotates the named viewer's token (issuing a new one, expiring the old),
- * so the link grants no standing access by itself.
+ * the link signs that device in as the named viewer; once used or expired, the
+ * link itself grants nothing.
  */
 export interface LoginToken {
   token: string;
   /** Normalized email this link authenticates. */
   email: string;
-  /** The viewer token to re-authenticate (rotate) when the link is clicked. */
+  /** The viewer the link signs in as when clicked. */
   viewerToken: string;
   createdAt: string;
   expiresAt: string;
@@ -160,6 +162,33 @@ export interface LoginToken {
 export function loginTokenIsActive(token: LoginToken, now = new Date()): boolean {
   if (token.usedAt) return false;
   return new Date(token.expiresAt).getTime() > now.getTime();
+}
+
+/**
+ * A WebAuthn credential (passkey) that signs its owner in without the email
+ * round-trip. Bound to the profile email rather than a viewer token, so it
+ * survives the token being replaced.
+ */
+export interface Passkey {
+  /** Credential ID, base64url. */
+  id: string;
+  /** Owner's profile email (stable across token rotation). */
+  email: string;
+  /**
+   * WebAuthn user handle, base64url. Random, and shared by all of one person's
+   * passkeys so an authenticator replaces its entry instead of piling up copies.
+   */
+  userHandle: string;
+  /** COSE public key, base64url. */
+  publicKey: string;
+  /** Signature counter last reported by the authenticator; 0 for synced passkeys. */
+  counter: number;
+  /** Device it was created on ("Mac", "iPhone"), to tell passkeys apart. May be "". */
+  label: string;
+  /** Transport hints from the browser, replayed in `excludeCredentials`. */
+  transports: string[];
+  createdAt: string;
+  lastUsedAt?: string;
 }
 
 /** A reusable signup capability that creates viewer links until it expires. */
@@ -254,6 +283,8 @@ export interface AuditEntry {
   /** Affected person id, when applicable. */
   targetId?: string;
   detail?: string;
+  /** Coarse device a sign-in or sign-out came from ("" when unrecognized). Absent elsewhere. */
+  device?: string;
   /**
    * Group keys the change touched (a person's affiliation, an event's tags).
    * Lets a future activity feed filter to "groups you follow" without joining

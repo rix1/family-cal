@@ -28,6 +28,10 @@ Production needs `ENVIRONMENT=PROD` and `BASE_URL=https://cal.example.com`
 the `RESEND_*` keys if you want real email. Every key is explained in the
 template.
 
+Passkeys are bound to the hostname in `BASE_URL`. If you move the calendar to
+another domain, everyone's passkeys stop working there and have to be added
+again from the profile page; the emailed sign-in link keeps working.
+
 ## 3. Run as a service
 
 Build once, then keep `deno task start` (serves `_prod/` on `:8000`) alive with

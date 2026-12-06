@@ -1,14 +1,19 @@
 import { AppHeader } from "@/components/AppHeader.tsx";
 import { GroupPicker } from "@/components/GroupPicker.tsx";
 import { CopyButton } from "@/islands/CopyButton.tsx";
+import { PasskeyButton } from "@/islands/PasskeyButton.tsx";
 import { ensureFeedToken, setViewerGroups } from "@/lib/access_links.ts";
+import { recentSignIns } from "@/lib/audit.ts";
+import { ADMIN_COOKIE, clearCookie, VIEWER_COOKIE } from "@/lib/auth_cookies.ts";
 import { relativeTime } from "@/lib/dates.ts";
 import { getStore } from "@/lib/db.ts";
 import { feedEtag, feedOptionsForViewer } from "@/lib/feed.ts";
 import { type FeedSyncState, feedSyncState } from "@/lib/feed_activity.ts";
 import { ownPersonalGroup, visibleGroups } from "@/lib/groups.ts";
 import { dateLocale, t } from "@/lib/i18n.ts";
+import { signOutEverywhere } from "@/lib/login.ts";
 import { clearNewsletterPreference, setNewsletterPreference } from "@/lib/newsletter.ts";
+import { MAX_PASSKEYS, passkeysFor, removePasskey } from "@/lib/passkeys.ts";
 import { memberNamesByGroup, ValidationError } from "@/lib/people.ts";
 import { sessionViewer } from "@/lib/viewer_auth.ts";
 import { define } from "@/utils.ts";
@@ -22,11 +27,13 @@ export const handlers = define.handlers({
     const baseUrl = Deno.env.get("BASE_URL") ?? ctx.url.origin;
     const feedToken = await ensureFeedToken(store, viewer);
     const feedUrl = `${baseUrl}/cal/${feedToken}.ics`;
-    const [groups, people, feedActivity, currentEtag] = await Promise.all([
+    const [groups, people, feedActivity, currentEtag, passkeys, signIns] = await Promise.all([
       store.listGroups(),
       store.listPeople(),
       store.getFeedActivity(feedToken),
       feedEtag(store, feedOptionsForViewer(viewer)),
+      passkeysFor(store, viewer),
+      recentSignIns(store, viewer),
     ]);
     const members = memberNamesByGroup(people);
     const ownList = ownPersonalGroup(groups, viewer.email);
@@ -43,6 +50,13 @@ export const handlers = define.handlers({
       subscribed: Boolean(viewer.newsletter),
       feedUrl,
       sync: feedSyncState(feedActivity, currentEtag),
+      passkeys: passkeys.map(({ id, label, createdAt, lastUsedAt }) => ({
+        id,
+        label,
+        createdAt,
+        lastUsedAt,
+      })),
+      signIns,
       saved: ctx.url.searchParams.get("saved"),
     });
   },
@@ -82,6 +96,18 @@ export const handlers = define.handlers({
         });
         return redirect(listed ? "shared" : "unshared");
       }
+      if (action === "remove-passkey") {
+        await removePasskey(store, viewer, String(form.get("id") ?? ""));
+        return redirect("passkey-removed");
+      }
+      if (action === "sign-out-everywhere") {
+        await signOutEverywhere(store, viewer, ctx.req.headers.get("user-agent"));
+        // This device goes too: nothing holds the replacement token until a new sign-in.
+        const headers = new Headers({ location: "/" });
+        headers.append("set-cookie", clearCookie(VIEWER_COOKIE));
+        headers.append("set-cookie", clearCookie(ADMIN_COOKIE));
+        return new Response(null, { status: 303, headers });
+      }
     } catch (error) {
       if (error instanceof ValidationError) throw new HttpError(400, error.message);
       throw error;
@@ -102,6 +128,8 @@ const FLASH: Record<string, string> = {
   unsubscribed: "profile.flash.unsubscribed",
   shared: "profile.flash.shared",
   unshared: "profile.flash.unshared",
+  "passkey-added": "profile.flash.passkeyAdded",
+  "passkey-removed": "profile.flash.passkeyRemoved",
 };
 
 /** Status-line copy + dot color for a sync state, resolved at render time. */
@@ -347,6 +375,108 @@ export default define.page<typeof handlers>(({ data }) => {
             <p class="text-xs text-ink-3">
               {t("profile.feed.private")}
             </p>
+          </section>
+
+          {/* Passkeys */}
+          <section class="card mt-4 grid gap-5 p-6">
+            <div>
+              <h2 class="font-semibold">{t("profile.passkeys.title")}</h2>
+              <p class="mt-1 text-sm leading-relaxed text-ink-2">
+                {t("profile.passkeys.body")}
+              </p>
+            </div>
+
+            {data.passkeys.length > 0 && (
+              <ul class="grid gap-2">
+                {data.passkeys.map((passkey) => {
+                  const label = passkey.label || t("profile.passkeys.unknownDevice");
+                  return (
+                    <li class="flex items-center justify-between gap-3 rounded-lg bg-inset px-3 py-2.5">
+                      <div class="min-w-0">
+                        <p class="text-sm font-medium">{label}</p>
+                        <p class="text-xs text-ink-3">
+                          {t("profile.passkeys.added", {
+                            date: new Date(passkey.createdAt).toLocaleDateString(dateLocale(), {
+                              dateStyle: "medium",
+                            }),
+                          })}
+                          {passkey.lastUsedAt &&
+                            ` · ${
+                              t("profile.passkeys.lastUsed", {
+                                time: relativeTime(passkey.lastUsedAt, new Date(), dateLocale()),
+                              })
+                            }`}
+                        </p>
+                      </div>
+                      <form method="post" class="shrink-0">
+                        <input type="hidden" name="action" value="remove-passkey" />
+                        <input type="hidden" name="id" value={passkey.id} />
+                        <button
+                          type="submit"
+                          class="btn btn-ghost btn-sm"
+                          aria-label={t("profile.passkeys.removeLabel", { label })}
+                        >
+                          {t("profile.passkeys.remove")}
+                        </button>
+                      </form>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            {data.passkeys.length < MAX_PASSKEYS && (
+              <div class="justify-self-start">
+                <PasskeyButton mode="register" class="btn btn-primary btn-sm" />
+              </div>
+            )}
+          </section>
+
+          {/* Recent sign-ins, and the way to end them all */}
+          <section class="card mt-4 grid gap-5 p-6">
+            <div>
+              <h2 class="font-semibold">{t("profile.signIns.title")}</h2>
+              <p class="mt-1 text-sm leading-relaxed text-ink-2">
+                {t("profile.signIns.body")}
+              </p>
+            </div>
+
+            {data.signIns.length > 0
+              ? (
+                <ul class="grid gap-2">
+                  {data.signIns.map((signIn) => (
+                    <li class="flex items-center justify-between gap-3 rounded-lg bg-inset px-3 py-2.5">
+                      <div class="min-w-0">
+                        <p class="text-sm font-medium">
+                          {signIn.device || t("profile.passkeys.unknownDevice")}
+                        </p>
+                        <p class="text-xs text-ink-3">
+                          {t(`profile.signIns.method.${signIn.method}`)}
+                        </p>
+                      </div>
+                      <time dateTime={signIn.at} class="shrink-0 text-xs text-ink-3">
+                        {relativeTime(signIn.at, new Date(), dateLocale())}
+                      </time>
+                    </li>
+                  ))}
+                </ul>
+              )
+              : <p class="text-sm text-ink-3">{t("profile.signIns.empty")}</p>}
+
+            {/* Needs an email, or there'd be no way back in */}
+            {data.email && (
+              <div class="grid gap-3 border-t border-line pt-5">
+                <p class="text-sm leading-relaxed text-ink-2">
+                  {t("profile.signOutAll.body")}
+                </p>
+                <form method="post" class="justify-self-start">
+                  <input type="hidden" name="action" value="sign-out-everywhere" />
+                  <button type="submit" class="btn btn-ghost btn-sm">
+                    {t("profile.signOutAll.button")}
+                  </button>
+                </form>
+              </div>
+            )}
           </section>
         </main>
       </div>

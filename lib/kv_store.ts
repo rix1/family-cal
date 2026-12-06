@@ -6,6 +6,7 @@ import {
   type Invite,
   type LoginToken,
   type NewsletterDraft,
+  type Passkey,
   type Person,
   type Viewer,
 } from "./model.ts";
@@ -16,6 +17,7 @@ const GROUPS = "groups";
 const VIEWERS = "viewers";
 const INVITES = "invites";
 const LOGIN_TOKENS = "login_tokens";
+const PASSKEYS = "passkeys";
 const EVENTS = "events";
 const AUDIT = "audit";
 const NEWSLETTER_DRAFTS = "newsletter_drafts";
@@ -144,6 +146,28 @@ export class KvStore implements Store {
 
   async deleteLoginToken(token: string): Promise<void> {
     await this.#kv.delete([LOGIN_TOKENS, token]);
+  }
+
+  async getPasskey(id: string): Promise<Passkey | null> {
+    const res = await this.#kv.get<Passkey>([PASSKEYS, id]);
+    return res.value ?? null;
+  }
+
+  async listPasskeys(): Promise<Passkey[]> {
+    const out: Passkey[] = [];
+    for await (const entry of this.#kv.list<Passkey>({ prefix: [PASSKEYS] })) {
+      out.push(entry.value);
+    }
+    return out;
+  }
+
+  async upsertPasskey(passkey: Passkey): Promise<Passkey> {
+    await this.#kv.set([PASSKEYS, passkey.id], passkey);
+    return passkey;
+  }
+
+  async deletePasskey(id: string): Promise<void> {
+    await this.#kv.delete([PASSKEYS, id]);
   }
 
   async getNewsletterDraft(id: string): Promise<NewsletterDraft | null> {

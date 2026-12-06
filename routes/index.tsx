@@ -22,7 +22,7 @@ export default define.page<typeof handlers>(function AccessRequired() {
       <title>{t("app.name")}</title>
       <main class="grid min-h-screen place-items-center px-4 py-12">
         <div class="fixed right-4 top-4">
-          <LanguageToggle />
+          <LanguageToggle variant="compact" />
         </div>
         <div class="w-full max-w-md">
           <div class="card p-8">

@@ -716,3 +716,17 @@ Deno.test("every way a change can be described has words in both languages", () 
     for (const locale of ["nb", "en"] as const) assert(translate(locale, key) !== key, key);
   }
 });
+
+Deno.test("an undo doesn't mention someone from the same save who is gone since", async () => {
+  const store = await setup();
+  const added = await addPerson(store, {
+    name: "Åse",
+    affiliation: "no",
+    partners: [{ name: "Tor" }],
+  }, ODD);
+  const [tor] = added.record.partners!;
+  await deletePerson(store, tor, KARI);
+  const undone = await undoChange(store, person(added.record.id, added.change!), ODD);
+  assertEquals([undone.record, undone.missed], [null, []]);
+  assertEquals((await store.listPeople()).map(({ id }) => id).sort(), ["emil", "halvor"]);
+});

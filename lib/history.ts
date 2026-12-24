@@ -317,6 +317,8 @@ async function undo(
       for (const other of result.missed) missed.add(other);
     }
     for (const change of back) if (!change.before) people.delete(change.id);
+    // Whoever is gone since is not left as they were.
+    for (const id of missed) if (!people.has(id)) missed.delete(id);
 
     const now = people.get(lead.id) ?? null;
     if (sameRecord(before.get(lead.id) ?? null, now)) throw newer();

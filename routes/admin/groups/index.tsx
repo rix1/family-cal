@@ -64,9 +64,9 @@ export default define.page<typeof handlers>(({ data }) => {
         calendarUrl="/calendar/"
       >
         <h1 class="text-2xl font-semibold tracking-tight">Groups</h1>
-        <p class="mt-1 text-sm text-ink-2">Family tags used for viewer-specific calendars.</p>
+        <p class="mt-1 text-ink-2">Family tags used for viewer-specific calendars.</p>
         <form method="post" class="mt-8">
-          <div class="card overflow-hidden">
+          <div class="card overflow-x-auto">
             <table class="data-table">
               <thead>
                 <tr>
@@ -81,7 +81,7 @@ export default define.page<typeof handlers>(({ data }) => {
                 {rows.map((group, index) => (
                   <tr>
                     <td>
-                      <input name="key" value={group.key} class="input font-mono text-xs" />
+                      <input name="key" value={group.key} class="input font-mono" />
                     </td>
                     <td>
                       <input name="label" value={group.label} class="input" />
@@ -95,9 +95,9 @@ export default define.page<typeof handlers>(({ data }) => {
                       />
                     </td>
                     <td>
-                      <div class="flex flex-wrap gap-1.5">
+                      <div class="flex min-w-48 flex-wrap">
                         {GROUP_COLORS.map((color) => (
-                          <label class="cursor-pointer" title={color.label}>
+                          <label class="grid size-11 cursor-pointer place-items-center">
                             <input
                               type="radio"
                               name={`color-${index}`}
@@ -106,7 +106,7 @@ export default define.page<typeof handlers>(({ data }) => {
                               class="peer sr-only"
                             />
                             <span
-                              class={`block size-6 rounded-full border-2 opacity-60 transition peer-checked:opacity-100 peer-checked:ring-2 peer-checked:ring-ink/25 peer-checked:ring-offset-1 peer-checked:ring-offset-surface peer-focus-visible:ring-2 peer-focus-visible:ring-accent ${color.bg} ${color.border}`}
+                              class={`block size-6 rounded-full border-2 opacity-60 transition peer-checked:opacity-100 peer-checked:ring-2 peer-checked:ring-ink peer-checked:ring-offset-2 peer-checked:ring-offset-surface peer-focus-visible:ring-2 peer-focus-visible:ring-accent ${color.bg} ${color.border}`}
                             />
                             <span class="sr-only">{color.label}</span>
                           </label>
@@ -128,7 +128,7 @@ export default define.page<typeof handlers>(({ data }) => {
         {personal.length > 0 && (
           <section class="mt-10">
             <h2 class="text-lg font-semibold tracking-tight">Personal lists</h2>
-            <p class="mt-1 text-sm text-ink-2">
+            <p class="mt-1 text-ink-2">
               Created and managed by their owners; shown here for reference only. Reassign an owner
               by editing the record if someone loses access.
             </p>
@@ -145,7 +145,7 @@ export default define.page<typeof handlers>(({ data }) => {
                 <tbody>
                   {personal.map((group) => (
                     <tr>
-                      <td class="font-mono text-xs text-ink-2">{group.key}</td>
+                      <td class="font-mono text-sm text-ink-2">{group.key}</td>
                       <td class="font-medium">{group.label}</td>
                       <td class="text-ink-2">{group.owner}</td>
                       <td>

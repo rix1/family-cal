@@ -134,7 +134,7 @@ export function YearHeatmap({ cells }: { cells: HeatmapCell[] }) {
       >
         {tip && (
           <>
-            <p class="text-[0.625rem] font-semibold uppercase tracking-wide text-page/60">
+            <p class="text-sm font-semibold text-page">
               {tip.cell.label}
             </p>
             {tip.cell.events.length
@@ -151,7 +151,7 @@ export function YearHeatmap({ cells }: { cells: HeatmapCell[] }) {
           </>
         )}
       </div>
-      <div class="mt-1.5 flex items-center justify-end gap-1 text-[0.625rem] text-ink-3">
+      <div class="mt-1.5 flex items-center justify-end gap-1 text-sm text-ink-3">
         <span>{t("calendar.less")}</span>
         {heatmapLevelClasses.map((cls, level) => (
           <span

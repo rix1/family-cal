@@ -52,7 +52,7 @@ export default define.page<typeof handlers>(({ data }) => (
             />
           )
           : (
-            <p class="card mt-6 p-6 text-sm leading-relaxed text-ink-2">
+            <p class="card mt-6 p-6 leading-relaxed text-ink-2">
               {t("newsletter.example.none")}
             </p>
           )}

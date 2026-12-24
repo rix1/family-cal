@@ -38,7 +38,7 @@ export default define.page<typeof handlers>(() => (
     <title>{`${t("login.passkey.offer.title")} | ${t("app.name")}`}</title>
     <main class="grid min-h-screen place-items-center px-4 py-12">
       <div class="w-full max-w-md">
-        <div class="card p-8">
+        <div class="card p-6 sm:p-8">
           <BrandMark />
           <p class="kicker mt-8">{t("login.passkey.offer.kicker")}</p>
           <h1 class="mt-2 text-2xl font-semibold tracking-tight">

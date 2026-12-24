@@ -180,13 +180,13 @@ export default define.page<typeof handlers>(({ data }) => {
         viewerName={data.viewer.name}
         calendarUrl="/calendar/"
       >
-        <a href="/admin/newsletters/" class="text-sm font-medium text-ink-2 hover:text-ink">
+        <a href="/admin/newsletters/" class="font-medium text-ink-2 hover:text-ink">
           ← All newsletters
         </a>
         <div class="mt-3 flex flex-wrap items-start justify-between gap-4">
           <div>
             <h1 class="text-2xl font-semibold tracking-tight">{draft.month}</h1>
-            <p class="mt-1 text-sm text-ink-2">
+            <p class="mt-1 text-ink-2">
               Segment <span class="font-medium">{draft.segment}</span>
               {" · "}
               {isSent
@@ -221,7 +221,7 @@ export default define.page<typeof handlers>(({ data }) => {
                     class="card absolute right-0 z-30 mt-2 grid w-[min(18rem,calc(100vw-2rem))] gap-3 p-4 shadow-pop"
                   >
                     <input type="hidden" name="action" value="regenerate" />
-                    <p class="text-sm text-ink-2">
+                    <p class="text-ink-2">
                       Rewrite the intro and title with the local model and rebuild the list from
                       current data. Your manual edits are discarded.
                     </p>
@@ -237,11 +237,11 @@ export default define.page<typeof handlers>(({ data }) => {
                     class="card absolute right-0 z-30 mt-2 grid w-[min(20rem,calc(100vw-2rem))] gap-3 p-4 shadow-pop"
                   >
                     <input type="hidden" name="action" value="send-test" />
-                    <p class="text-sm text-ink-2">
+                    <p class="text-ink-2">
                       Sends the draft's current subject and body to one address so you can preview
                       it. Doesn't touch the recipient list or mark the draft sent.
                     </p>
-                    <label class="grid gap-1.5 text-sm font-medium">
+                    <label class="grid gap-1.5 font-medium">
                       Deliver to
                       <input
                         type="email"
@@ -268,7 +268,7 @@ export default define.page<typeof handlers>(({ data }) => {
                     class="card absolute right-0 z-30 mt-2 grid w-[min(18rem,calc(100vw-2rem))] gap-3 p-4 shadow-pop"
                   >
                     <input type="hidden" name="action" value="send" />
-                    <p class="text-sm text-ink-2">
+                    <p class="text-ink-2">
                       Emails this to the {data.recipients.length}{" "}
                       current recipients via Resend, then freezes the draft. This can't be undone.
                     </p>
@@ -293,7 +293,7 @@ export default define.page<typeof handlers>(({ data }) => {
         {isSent && (
           <section class="card mt-6 p-5">
             <p class="kicker">Send record</p>
-            <p class="mt-2 text-sm text-ink-2">
+            <p class="mt-2 text-ink-2">
               Sent {draft.sentAt ? new Date(draft.sentAt).toLocaleString() : "—"} by{" "}
               {draft.sentBy ?? "—"} to {draft.recipientCount ?? 0} recipients.
             </p>
@@ -313,46 +313,46 @@ export default define.page<typeof handlers>(({ data }) => {
               ? (
                 <>
                   <div>
-                    <p class="text-sm font-medium">Subject</p>
-                    <p class="mt-1 text-sm text-ink-2">{draft.subject}</p>
+                    <p class="font-medium">Subject</p>
+                    <p class="mt-1 text-ink-2">{draft.subject}</p>
                   </div>
                   {draft.title && (
                     <div>
-                      <p class="text-sm font-medium">Email title</p>
-                      <p class="mt-1 text-sm text-ink-2">{draft.title}</p>
+                      <p class="font-medium">Email title</p>
+                      <p class="mt-1 text-ink-2">{draft.title}</p>
                     </div>
                   )}
                   <div>
-                    <p class="text-sm font-medium">Markdown</p>
-                    <pre class="mt-1 max-h-96 overflow-auto whitespace-pre-wrap rounded-lg bg-inset p-3 font-mono text-xs text-ink-2">{draft.body}</pre>
+                    <p class="font-medium">Markdown</p>
+                    <pre class="mt-1 max-h-96 overflow-auto whitespace-pre-wrap rounded-lg bg-inset p-3 font-mono text-sm text-ink-2">{draft.body}</pre>
                   </div>
                 </>
               )
               : (
                 <form method="post" class="grid gap-4">
                   <input type="hidden" name="action" value="save" />
-                  <label class="grid gap-1.5 text-sm font-medium">
+                  <label class="grid gap-1.5 font-medium">
                     Subject
                     <input name="subject" required class="input" value={draft.subject} />
                   </label>
-                  <label class="grid gap-1.5 text-sm font-medium">
+                  <label class="grid gap-1.5 font-medium">
                     Email title
                     <input name="title" class="input" value={draft.title ?? ""} />
-                    <span class="text-xs font-normal text-ink-3">
+                    <span class="text-sm font-normal text-ink-3">
                       The big heading inside the email. Suggested by the local model when the draft
                       is generated; leave empty for the plain "Bursdager i …" default.
                     </span>
                   </label>
-                  <label class="grid gap-1.5 text-sm font-medium">
+                  <label class="grid gap-1.5 font-medium">
                     Body (Markdown)
                     <textarea
                       name="body"
                       rows={16}
-                      class="input min-h-64 font-mono text-xs leading-relaxed"
+                      class="input min-h-64 font-mono"
                     >
                       {draft.body}
                     </textarea>
-                    <span class="text-xs font-normal text-ink-3">
+                    <span class="text-sm font-normal text-ink-3">
                       Paste the generated introduction over the placeholder on the first line, then
                       save. The preview follows your edits as you type.
                     </span>
@@ -372,11 +372,11 @@ export default define.page<typeof handlers>(({ data }) => {
             {!isSent && (
               <section class="card p-5">
                 <p class="kicker">Recipients (live)</p>
-                <p class="mt-2 text-xs text-ink-3">
+                <p class="mt-2 text-sm text-ink-3">
                   Derived from current subscriptions until the draft is marked sent. Each recipient
                   gets their own email via Resend, so addresses stay private.
                 </p>
-                <ul class="mt-3 grid gap-1 text-sm">
+                <ul class="mt-3 grid gap-1">
                   {data.recipients.map((recipient) => (
                     <li class="flex items-center justify-between gap-3">
                       <span class="font-medium">{recipient.name}</span>

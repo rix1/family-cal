@@ -139,7 +139,7 @@ export default define.page<typeof handlers>(({ data }) => (
       <div class="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 class="text-2xl font-semibold tracking-tight">Viewers</h1>
-          <p class="mt-1 text-sm text-ink-2">Capability links and their permissions.</p>
+          <p class="mt-1 text-ink-2">Capability links and their permissions.</p>
         </div>
         <details data-popover class="relative">
           <summary class="btn btn-primary cursor-pointer list-none [&::-webkit-details-marker]:hidden">
@@ -149,7 +149,7 @@ export default define.page<typeof handlers>(({ data }) => (
             method="post"
             class="card absolute right-0 z-30 mt-2 grid w-[min(24rem,calc(100vw-2rem))] gap-4 p-4 shadow-pop"
           >
-            <label class="grid gap-1.5 text-sm font-medium">
+            <label class="grid gap-1.5 font-medium">
               Name
               <input
                 name="name"
@@ -158,7 +158,7 @@ export default define.page<typeof handlers>(({ data }) => (
                 placeholder="Family member"
               />
             </label>
-            <label class="grid gap-1.5 text-sm font-medium">
+            <label class="grid gap-1.5 font-medium">
               Email
               <input
                 type="email"
@@ -169,21 +169,26 @@ export default define.page<typeof handlers>(({ data }) => (
               />
             </label>
             <fieldset>
-              <legend class="text-sm font-medium">Calendar groups</legend>
-              <p class="mt-1 text-xs text-ink-3">
+              <legend class="font-medium">Calendar groups</legend>
+              <p class="mt-1 text-sm text-ink-3">
                 Followed groups; they can change these on their profile.
               </p>
               <div class="mt-2 grid gap-2 sm:grid-cols-2">
                 {data.groups.map((group) => (
-                  <label class="flex items-center gap-2 text-sm">
-                    <input type="checkbox" name="groups" value={group.key} class="accent-accent" />
+                  <label class="flex min-h-11 items-center gap-2">
+                    <input
+                      type="checkbox"
+                      name="groups"
+                      value={group.key}
+                      class="size-5 shrink-0 accent-accent"
+                    />
                     <span>{group.label}</span>
                   </label>
                 ))}
               </div>
             </fieldset>
-            <label class="flex items-center gap-2 text-sm font-medium">
-              <input type="checkbox" name="isAdmin" class="accent-accent" />
+            <label class="flex min-h-11 items-center gap-2 font-medium">
+              <input type="checkbox" name="isAdmin" class="size-5 shrink-0 accent-accent" />
               Administrator — manage members, invites and the newsletter
             </label>
             <button type="submit" class="btn btn-primary">
@@ -196,7 +201,7 @@ export default define.page<typeof handlers>(({ data }) => (
       {data.created && (
         <section class="mt-8 rounded-xl border border-accent/40 bg-accent-soft p-5">
           <h2 class="text-lg font-semibold">Link created for {data.created.viewer.name}</h2>
-          <p class="mt-1 text-sm text-ink-2">
+          <p class="mt-1 text-ink-2">
             Share the calendar link privately. This is also their login link.
           </p>
           <div class="mt-4 grid gap-3">
@@ -208,7 +213,7 @@ export default define.page<typeof handlers>(({ data }) => (
               <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
                 <div class="min-w-0 flex-1">
                   <p class="kicker">{label}</p>
-                  <code class="block truncate font-mono text-sm">{url}</code>
+                  <code class="block truncate font-mono">{url}</code>
                 </div>
                 <CopyButton value={url} label={`Copy ${label.toLowerCase()}`} />
               </div>
@@ -291,9 +296,9 @@ export default define.page<typeof handlers>(({ data }) => (
               <tr>
                 <td>
                   <span class="block font-medium">{item.name}</span>
-                  <span class="block text-xs text-ink-3">{item.email || "—"}</span>
+                  <span class="block text-sm text-ink-3">{item.email || "—"}</span>
                 </td>
-                <td class="font-mono text-xs text-ink-2">{item.token}</td>
+                <td class="font-mono text-sm text-ink-2">{item.token}</td>
                 <td class="text-ink-2">{item.groups.join(", ") || "—"}</td>
                 <td>
                   {item.isAdmin

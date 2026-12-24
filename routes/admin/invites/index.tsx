@@ -102,7 +102,7 @@ export default define.page<typeof handlers>(({ data }) => (
       <div class="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 class="text-2xl font-semibold tracking-tight">Invites</h1>
-          <p class="mt-1 max-w-2xl text-sm text-ink-2">
+          <p class="mt-1 max-w-2xl text-ink-2">
             Create a temporary signup link. Each person receives their own private link and can add
             and edit people and events right away.
           </p>
@@ -115,7 +115,7 @@ export default define.page<typeof handlers>(({ data }) => (
             method="post"
             class="card absolute right-0 z-30 mt-2 grid w-[min(22rem,calc(100vw-2rem))] gap-4 p-4 shadow-pop"
           >
-            <label class="grid gap-1.5 text-sm font-medium">
+            <label class="grid gap-1.5 font-medium">
               Expires after
               <select name="duration" class="input">
                 {Object.entries(inviteDurations).map(([value, option]) => (
@@ -123,7 +123,7 @@ export default define.page<typeof handlers>(({ data }) => (
                 ))}
               </select>
             </label>
-            <label class="grid gap-1.5 text-sm font-medium">
+            <label class="grid gap-1.5 font-medium">
               Signup limit (optional)
               <input
                 type="number"
@@ -133,15 +133,15 @@ export default define.page<typeof handlers>(({ data }) => (
                 placeholder="No limit"
                 class="input"
               />
-              <span class="text-xs font-normal text-ink-3">
+              <span class="text-sm font-normal text-ink-3">
                 Max number of people who can join with this link. Leave blank for no limit.
               </span>
             </label>
-            <label class="flex items-center gap-2 text-sm font-medium">
-              <input type="checkbox" name="isAdmin" class="accent-accent" />
+            <label class="flex min-h-11 items-center gap-2 font-medium">
+              <input type="checkbox" name="isAdmin" class="size-5 shrink-0 accent-accent" />
               Grant administrator access
             </label>
-            <p class="text-xs text-ink-3">
+            <p class="text-sm text-ink-3">
               Everyone who joins can add and edit family data. Administrators can additionally
               manage members and invites, delete events, and send the newsletter — every signup
               through this link inherits it, so leave the box unchecked unless you are inviting an
@@ -159,7 +159,7 @@ export default define.page<typeof handlers>(({ data }) => (
       {data.created && (
         <section class="mt-8 rounded-xl border border-accent/40 bg-accent-soft p-5">
           <h2 class="text-lg font-semibold">Invite ready to share</h2>
-          <p class="mt-1 text-sm text-ink-2">
+          <p class="mt-1 text-ink-2">
             It expires {new Date(data.created.invite.expiresAt).toLocaleString()}
             {data.created.invite.maxUses != null
               ? `, or after ${data.created.invite.maxUses} ${
@@ -168,7 +168,7 @@ export default define.page<typeof handlers>(({ data }) => (
               : ""}.
           </p>
           <div class="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
-            <code class="min-w-0 flex-1 truncate font-mono text-sm">{data.created.url}</code>
+            <code class="min-w-0 flex-1 truncate font-mono">{data.created.url}</code>
             <CopyButton value={data.created.url} label="Copy invite link" />
           </div>
         </section>

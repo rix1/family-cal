@@ -33,7 +33,6 @@ export function ConfirmPopover(
         type="button"
         class={triggerClass}
         aria-label={triggerLabel}
-        title={triggerLabel}
         popovertarget={id}
       >
         {trigger}
@@ -41,20 +40,23 @@ export function ConfirmPopover(
       <div
         id={id}
         popover="auto"
+        role="alertdialog"
+        aria-describedby={`${id}-message`}
         class="confirm-popover card w-[min(24rem,calc(100vw-2rem))] gap-4 p-5 text-left shadow-pop"
       >
-        <p class="text-sm text-ink-2">{message}</p>
-        <form method="post" class="flex items-center justify-end gap-2">
+        <p id={`${id}-message`} class="text-ink-2">{message}</p>
+        <form method="post" class="flex flex-wrap items-center justify-end gap-2">
           {children}
           <button
             type="button"
-            class="btn btn-ghost btn-sm"
+            autofocus
+            class="btn btn-ghost"
             popovertarget={id}
             popovertargetaction="hide"
           >
             Cancel
           </button>
-          <button type="submit" class="btn btn-danger btn-sm">{confirmLabel}</button>
+          <button type="submit" class="btn btn-danger">{confirmLabel}</button>
         </form>
       </div>
     </>

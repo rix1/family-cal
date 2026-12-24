@@ -39,7 +39,7 @@ export function AdminShell({ current, viewerName, calendarUrl, children }: Props
         logoutUrl="/logout"
         wide
       />
-      <div class="mx-auto grid max-w-7xl md:min-h-[calc(100vh-57px)] md:grid-cols-[200px_1fr]">
+      <div class="mx-auto grid max-w-7xl md:min-h-[calc(100vh-var(--header-h))] md:grid-cols-[13rem_1fr]">
         <aside class="border-b border-line px-3 py-4 md:border-b-0 md:border-r md:py-6">
           <nav class="flex gap-1 overflow-x-auto md:grid" aria-label="Admin">
             {nav.map(([key, href, label]) => (
@@ -47,7 +47,7 @@ export function AdminShell({ current, viewerName, calendarUrl, children }: Props
                 key={key}
                 href={href}
                 aria-current={current === key ? "page" : undefined}
-                class={`whitespace-nowrap rounded-lg px-3 py-1.5 text-sm transition-colors ${
+                class={`flex min-h-11 items-center whitespace-nowrap rounded-lg px-3 py-1.5 transition-colors ${
                   current === key
                     ? "bg-inset font-semibold text-ink"
                     : "font-medium text-ink-2 hover:bg-inset hover:text-ink"

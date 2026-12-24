@@ -29,7 +29,7 @@ export default define.page<typeof handlers>(({ data }) => (
       calendarUrl="/calendar/"
     >
       <h1 class="text-2xl font-semibold tracking-tight">Audit</h1>
-      <p class="mt-1 text-sm text-ink-2">Most recent first.</p>
+      <p class="mt-1 text-ink-2">Most recent first.</p>
       <nav class="mt-6 flex gap-2" aria-label="Filter">
         <a
           href="/admin/audit/"
@@ -59,7 +59,7 @@ export default define.page<typeof handlers>(({ data }) => (
           <tbody>
             {data.audit.map((entry) => (
               <tr>
-                <td class="whitespace-nowrap font-mono text-xs text-ink-2">{entry.at}</td>
+                <td class="whitespace-nowrap font-mono text-sm text-ink-2">{entry.at}</td>
                 <td class="font-medium">{entry.actor}</td>
                 <td>
                   <span class="badge bg-inset text-ink-2">{entry.action}</span>

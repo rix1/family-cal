@@ -199,7 +199,7 @@ export default define.page<typeof handlers>(({ data }) => {
           </p>
 
           {flash && (
-            <p class="mt-6 rounded-xl border border-accent/40 bg-accent-soft px-4 py-3 text-sm font-medium text-accent-2">
+            <p class="mt-6 rounded-xl border border-accent/40 bg-accent-soft px-4 py-3 font-medium text-accent-2">
               {flash}
             </p>
           )}
@@ -210,19 +210,19 @@ export default define.page<typeof handlers>(({ data }) => {
               <h2 class="font-semibold">{t("profile.you")}</h2>
               <dl class="mt-3 grid gap-3 sm:grid-cols-2">
                 <div>
-                  <dt class="text-xs font-medium uppercase tracking-wide text-ink-3">
+                  <dt class="text-sm font-medium text-ink-3">
                     {t("profile.name")}
                   </dt>
-                  <dd class="mt-0.5 text-sm">{data.viewerName}</dd>
+                  <dd class="mt-0.5">{data.viewerName}</dd>
                 </div>
                 <div>
-                  <dt class="text-xs font-medium uppercase tracking-wide text-ink-3">
+                  <dt class="text-sm font-medium text-ink-3">
                     {t("profile.email")}
                   </dt>
-                  <dd class="mt-0.5 text-sm">{data.email}</dd>
+                  <dd class="mt-0.5">{data.email}</dd>
                 </div>
               </dl>
-              <p class="mt-2 text-xs text-ink-3">
+              <p class="mt-2 text-sm text-ink-3">
                 {t("profile.contactAdmin")}
               </p>
             </div>
@@ -230,8 +230,8 @@ export default define.page<typeof handlers>(({ data }) => {
             <form method="post" class="grid gap-3 border-t border-line pt-5">
               <input type="hidden" name="action" value="groups" />
               <div>
-                <h3 class="text-sm font-medium">{t("profile.groups.title")}</h3>
-                <p class="mt-1 text-xs text-ink-3">
+                <h3 class="font-medium">{t("profile.groups.title")}</h3>
+                <p class="mt-1 text-sm text-ink-3">
                   {t("profile.groups.hint")}
                 </p>
               </div>
@@ -249,10 +249,10 @@ export default define.page<typeof handlers>(({ data }) => {
             {data.ownList && (
               <div class="flex items-center justify-between gap-4 border-t border-line pt-5">
                 <div class="min-w-0">
-                  <h3 class="text-sm font-medium">
+                  <h3 class="font-medium">
                     {t("profile.shareList.title", { label: data.ownList.label })}
                   </h3>
-                  <p class="mt-1 text-xs leading-relaxed text-ink-3">
+                  <p class="mt-1 text-sm leading-relaxed text-ink-3">
                     {data.ownList.listed
                       ? t("profile.shareList.onHint")
                       : t("profile.shareList.offHint")}
@@ -269,16 +269,8 @@ export default define.page<typeof handlers>(({ data }) => {
                     role="switch"
                     aria-checked={data.ownList.listed}
                     aria-label={t("profile.shareList.switchLabel")}
-                    class={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                      data.ownList.listed ? "bg-accent" : "bg-line-2"
-                    }`}
-                  >
-                    <span
-                      class={`inline-block size-5 rounded-full bg-surface shadow transition-transform ${
-                        data.ownList.listed ? "translate-x-[1.375rem]" : "translate-x-0.5"
-                      }`}
-                    />
-                  </button>
+                    class="switch"
+                  />
                 </form>
               </div>
             )}
@@ -288,11 +280,11 @@ export default define.page<typeof handlers>(({ data }) => {
           <section class="card mt-4 flex items-center justify-between gap-4 p-6">
             <div class="min-w-0">
               <h2 class="font-semibold">{t("profile.newsletter.title")}</h2>
-              <p class="mt-1 text-sm leading-relaxed text-ink-2">
+              <p class="mt-1 leading-relaxed text-ink-2">
                 {t("profile.newsletter.body")}{" "}
                 {t("profile.newsletter.sentTo", { email: data.email })}
               </p>
-              <p class="mt-2 text-sm">
+              <p class="mt-2">
                 <a
                   href="/newsletter/example"
                   target="_blank"
@@ -314,16 +306,8 @@ export default define.page<typeof handlers>(({ data }) => {
                 role="switch"
                 aria-checked={data.subscribed}
                 aria-label={t("profile.newsletter.switchLabel")}
-                class={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                  data.subscribed ? "bg-accent" : "bg-line-2"
-                }`}
-              >
-                <span
-                  class={`inline-block size-5 rounded-full bg-surface shadow transition-transform ${
-                    data.subscribed ? "translate-x-[1.375rem]" : "translate-x-0.5"
-                  }`}
-                />
-              </button>
+                class="switch"
+              />
             </form>
           </section>
 
@@ -331,7 +315,7 @@ export default define.page<typeof handlers>(({ data }) => {
           <section class="card mt-4 grid gap-5 p-6">
             <div>
               <h2 class="font-semibold">{t("profile.feed.title")}</h2>
-              <p class="mt-1 text-sm leading-relaxed text-ink-2">
+              <p class="mt-1 leading-relaxed text-ink-2">
                 {t("profile.feed.body")}
               </p>
             </div>
@@ -341,7 +325,7 @@ export default define.page<typeof handlers>(({ data }) => {
               return (
                 <div class="flex items-start gap-2.5 rounded-lg bg-inset px-3 py-2.5">
                   <span class={`mt-1.5 size-2 shrink-0 rounded-full ${status.dot}`} />
-                  <p class="text-sm leading-relaxed text-ink-2">
+                  <p class="leading-relaxed text-ink-2">
                     <strong class="font-medium">{status.label}.</strong> {status.body}
                   </p>
                 </div>
@@ -353,26 +337,26 @@ export default define.page<typeof handlers>(({ data }) => {
                 readonly
                 value={data.feedUrl}
                 aria-label={t("profile.feed.urlLabel")}
-                class="input font-mono text-xs"
+                class="input font-mono"
               />
               <CopyButton value={data.feedUrl} label={t("profile.feed.copy")} />
             </div>
 
             <div class="flex flex-wrap gap-2">
               <a
-                class="btn btn-primary btn-sm"
+                class="btn btn-primary"
                 href={googleUrl}
                 target="_blank"
                 rel="noopener noreferrer"
               >
                 {t("profile.feed.google")}
               </a>
-              <a class="btn btn-ghost btn-sm" href={webcalUrl}>
+              <a class="btn btn-ghost" href={webcalUrl}>
                 {t("profile.feed.apple")}
               </a>
             </div>
 
-            <p class="text-xs text-ink-3">
+            <p class="text-sm text-ink-3">
               {t("profile.feed.private")}
             </p>
           </section>
@@ -381,7 +365,7 @@ export default define.page<typeof handlers>(({ data }) => {
           <section class="card mt-4 grid gap-5 p-6">
             <div>
               <h2 class="font-semibold">{t("profile.passkeys.title")}</h2>
-              <p class="mt-1 text-sm leading-relaxed text-ink-2">
+              <p class="mt-1 leading-relaxed text-ink-2">
                 {t("profile.passkeys.body")}
               </p>
             </div>
@@ -393,8 +377,8 @@ export default define.page<typeof handlers>(({ data }) => {
                   return (
                     <li class="flex items-center justify-between gap-3 rounded-lg bg-inset px-3 py-2.5">
                       <div class="min-w-0">
-                        <p class="text-sm font-medium">{label}</p>
-                        <p class="text-xs text-ink-3">
+                        <p class="font-medium">{label}</p>
+                        <p class="text-sm text-ink-3">
                           {t("profile.passkeys.added", {
                             date: new Date(passkey.createdAt).toLocaleDateString(dateLocale(), {
                               dateStyle: "medium",
@@ -413,7 +397,7 @@ export default define.page<typeof handlers>(({ data }) => {
                         <input type="hidden" name="id" value={passkey.id} />
                         <button
                           type="submit"
-                          class="btn btn-ghost btn-sm"
+                          class="btn btn-ghost"
                           aria-label={t("profile.passkeys.removeLabel", { label })}
                         >
                           {t("profile.passkeys.remove")}
@@ -427,7 +411,7 @@ export default define.page<typeof handlers>(({ data }) => {
 
             {data.passkeys.length < MAX_PASSKEYS && (
               <div class="justify-self-start">
-                <PasskeyButton mode="register" class="btn btn-primary btn-sm" />
+                <PasskeyButton mode="register" class="btn btn-primary" />
               </div>
             )}
           </section>
@@ -436,7 +420,7 @@ export default define.page<typeof handlers>(({ data }) => {
           <section class="card mt-4 grid gap-5 p-6">
             <div>
               <h2 class="font-semibold">{t("profile.signIns.title")}</h2>
-              <p class="mt-1 text-sm leading-relaxed text-ink-2">
+              <p class="mt-1 leading-relaxed text-ink-2">
                 {t("profile.signIns.body")}
               </p>
             </div>
@@ -447,14 +431,14 @@ export default define.page<typeof handlers>(({ data }) => {
                   {data.signIns.map((signIn) => (
                     <li class="flex items-center justify-between gap-3 rounded-lg bg-inset px-3 py-2.5">
                       <div class="min-w-0">
-                        <p class="text-sm font-medium">
+                        <p class="font-medium">
                           {signIn.device || t("profile.passkeys.unknownDevice")}
                         </p>
-                        <p class="text-xs text-ink-3">
+                        <p class="text-sm text-ink-3">
                           {t(`profile.signIns.method.${signIn.method}`)}
                         </p>
                       </div>
-                      <time dateTime={signIn.at} class="shrink-0 text-xs text-ink-3">
+                      <time dateTime={signIn.at} class="shrink-0 text-sm text-ink-3">
                         {relativeTime(signIn.at, new Date(), dateLocale())}
                       </time>
                     </li>
@@ -466,12 +450,12 @@ export default define.page<typeof handlers>(({ data }) => {
             {/* Needs an email, or there'd be no way back in */}
             {data.email && (
               <div class="grid gap-3 border-t border-line pt-5">
-                <p class="text-sm leading-relaxed text-ink-2">
+                <p class="leading-relaxed text-ink-2">
                   {t("profile.signOutAll.body")}
                 </p>
                 <form method="post" class="justify-self-start">
                   <input type="hidden" name="action" value="sign-out-everywhere" />
-                  <button type="submit" class="btn btn-ghost btn-sm">
+                  <button type="submit" class="btn btn-ghost">
                     {t("profile.signOutAll.button")}
                   </button>
                 </form>

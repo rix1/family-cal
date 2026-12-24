@@ -88,7 +88,7 @@ export default define.page<typeof handlers>(({ data }) => {
         <div class="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h1 class="text-2xl font-semibold tracking-tight">Events</h1>
-            <p class="mt-1 max-w-2xl text-sm text-ink-2">
+            <p class="mt-1 max-w-2xl text-ink-2">
               Weddings, baptisms, and other dates beyond birthdays. Every event repeats yearly;
               groups decide who sees it.
             </p>
@@ -101,7 +101,7 @@ export default define.page<typeof handlers>(({ data }) => {
               method="post"
               class="card absolute right-0 z-30 mt-2 grid w-[min(24rem,calc(100vw-2rem))] gap-4 p-4 shadow-pop"
             >
-              <label class="grid gap-1.5 text-sm font-medium">
+              <label class="grid gap-1.5 font-medium">
                 Kind
                 <select name="kind" class="input">
                   {EVENT_KINDS.map((kind) => (
@@ -109,7 +109,7 @@ export default define.page<typeof handlers>(({ data }) => {
                   ))}
                 </select>
               </label>
-              <label class="grid gap-1.5 text-sm font-medium">
+              <label class="grid gap-1.5 font-medium">
                 Title
                 <input
                   name="title"
@@ -118,7 +118,7 @@ export default define.page<typeof handlers>(({ data }) => {
                   class="input"
                 />
               </label>
-              <label class="grid gap-1.5 text-sm font-medium">
+              <label class="grid gap-1.5 font-medium">
                 Date
                 <input
                   name="date"
@@ -126,30 +126,30 @@ export default define.page<typeof handlers>(({ data }) => {
                   placeholder="1992-06-27"
                   class="input tabular-nums"
                 />
-                <span class="text-xs font-normal text-ink-3">
+                <span class="text-sm font-normal text-ink-3">
                   The event repeats every year.
                 </span>
               </label>
               <fieldset>
-                <legend class="text-sm font-medium">Groups</legend>
-                <p class="mt-1 text-xs text-ink-3">
+                <legend class="font-medium">Groups</legend>
+                <p class="mt-1 text-sm text-ink-3">
                   Who sees this event. Pick one or several.
                 </p>
                 <div class="mt-2 grid gap-2 sm:grid-cols-2">
                   {data.groups.map((group) => (
-                    <label class="flex items-center gap-2 text-sm">
+                    <label class="flex min-h-11 items-center gap-2">
                       <input
                         type="checkbox"
                         name="groups"
                         value={group.key}
-                        class="accent-accent"
+                        class="size-5 shrink-0 accent-accent"
                       />
                       <span>{group.label}</span>
                     </label>
                   ))}
                 </div>
               </fieldset>
-              <div class="grid gap-1.5 text-sm font-medium">
+              <div class="grid gap-1.5 font-medium">
                 Notes (optional)
                 <MentionTextarea
                   name="notes"
@@ -183,7 +183,7 @@ export default define.page<typeof handlers>(({ data }) => {
             <tbody>
               {data.events.map((event) => (
                 <tr>
-                  <td class="whitespace-nowrap font-mono text-xs text-ink-2">{event.date}</td>
+                  <td class="whitespace-nowrap font-mono text-sm text-ink-2">{event.date}</td>
                   <td class="font-medium">{event.title}</td>
                   <td>
                     <span class="badge bg-inset text-ink-2">

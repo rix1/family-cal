@@ -82,7 +82,7 @@ export default define.page<typeof handlers>(({ data }) => (
       calendarUrl="/calendar/"
     >
       <h1 class="text-2xl font-semibold tracking-tight">Administration</h1>
-      <p class="mt-1 text-sm text-ink-2">Manage the family calendar's stored data.</p>
+      <p class="mt-1 text-ink-2">Manage the family calendar's stored data.</p>
       <div class="mt-8 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {Object.entries(data.counts).map(([label, count]) => (
           <div class="card p-5">
@@ -93,7 +93,7 @@ export default define.page<typeof handlers>(({ data }) => (
       </div>
 
       <h2 class="mt-10 text-lg font-semibold tracking-tight">Family insights</h2>
-      <p class="mt-1 text-sm text-ink-2">
+      <p class="mt-1 text-ink-2">
         Inferred from stored data. Age figures cover the members with a full birth date.
       </p>
       <div class="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -102,7 +102,7 @@ export default define.page<typeof handlers>(({ data }) => (
           <p class="mt-2 text-3xl font-semibold tabular-nums tracking-tight">
             {data.stats.averageAge ?? "—"}
           </p>
-          <p class="mt-1 text-xs text-ink-3">
+          <p class="mt-1 text-sm text-ink-3">
             {data.stats.living} living · {data.stats.birthDatesKnown} with a birth year
           </p>
         </div>
@@ -112,14 +112,14 @@ export default define.page<typeof handlers>(({ data }) => (
           <p class="mt-2 text-3xl font-semibold tabular-nums tracking-tight">
             {data.stats.living}
           </p>
-          <p class="mt-1 text-xs text-ink-3">{data.stats.inMemory} in memory</p>
+          <p class="mt-1 text-sm text-ink-3">{data.stats.inMemory} in memory</p>
         </div>
 
         <div class="card p-5">
           <p class="kicker">Age range</p>
           {data.stats.oldest && data.stats.youngest
             ? (
-              <div class="mt-2 space-y-1 text-sm">
+              <div class="mt-2 space-y-1">
                 <p>
                   <span class="font-semibold tabular-nums">{data.stats.oldest.age}</span>{" "}
                   {data.stats.oldest.name} <span class="text-ink-3">· oldest</span>
@@ -138,7 +138,7 @@ export default define.page<typeof handlers>(({ data }) => (
           <p class="mt-2 text-3xl font-semibold tracking-tight">
             {data.stats.busiestMonth ? MONTH_NAMES[data.stats.busiestMonth.month - 1] : "—"}
           </p>
-          <p class="mt-1 text-xs text-ink-3">
+          <p class="mt-1 text-sm text-ink-3">
             {data.stats.busiestMonth
               ? `${data.stats.busiestMonth.count} ${
                 data.stats.busiestMonth.count === 1 ? "birthday" : "birthdays"
@@ -153,7 +153,7 @@ export default define.page<typeof handlers>(({ data }) => (
             {data.stats.birthDatesKnown}
             <span class="font-normal text-ink-3">/{data.stats.totalPeople}</span>
           </p>
-          <p class="mt-1 text-xs text-ink-3">have a full birth date</p>
+          <p class="mt-1 text-sm text-ink-3">have a full birth date</p>
         </div>
 
         <div class="card p-5">
@@ -161,7 +161,7 @@ export default define.page<typeof handlers>(({ data }) => (
           <p class="mt-2 text-3xl font-semibold tabular-nums tracking-tight">
             {data.stats.syncedFeeds}
           </p>
-          <p class="mt-1 text-xs text-ink-3">
+          <p class="mt-1 text-sm text-ink-3">
             of {data.stats.activeViewers} active{" "}
             {data.stats.activeViewers === 1 ? "viewer" : "viewers"} · fetched within 14 days
           </p>
@@ -172,7 +172,7 @@ export default define.page<typeof handlers>(({ data }) => (
           <p class="mt-2 text-3xl font-semibold tabular-nums tracking-tight">
             {data.stats.subscribers}
           </p>
-          <p class="mt-1 text-xs text-ink-3">
+          <p class="mt-1 text-sm text-ink-3">
             of {data.stats.activeViewers} active{" "}
             {data.stats.activeViewers === 1 ? "viewer" : "viewers"}
           </p>
@@ -180,7 +180,7 @@ export default define.page<typeof handlers>(({ data }) => (
 
         <div class="card p-5 sm:col-span-2 xl:col-span-3">
           <p class="kicker">Same age</p>
-          <p class="mt-1 text-xs text-ink-3">Living members who share an age.</p>
+          <p class="mt-1 text-sm text-ink-3">Living members who share an age.</p>
           {data.stats.sameAge.length
             ? (
               <ul class="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
@@ -189,7 +189,7 @@ export default define.page<typeof handlers>(({ data }) => (
                     <span class="shrink-0 text-lg font-semibold tabular-nums">
                       {group.age} years
                     </span>
-                    <span class="text-sm text-ink-2">{group.names.join(", ")}</span>
+                    <span class="text-ink-2">{group.names.join(", ")}</span>
                   </li>
                 ))}
               </ul>
@@ -199,7 +199,7 @@ export default define.page<typeof handlers>(({ data }) => (
 
         <div class="card p-5 sm:col-span-2 xl:col-span-3">
           <p class="kicker">Family roots</p>
-          <p class="mt-1 text-xs text-ink-3">
+          <p class="mt-1 text-sm text-ink-3">
             Their notes don't @-mention any relative yet — either the top of the tree, or links
             still to be added.
           </p>
@@ -210,7 +210,7 @@ export default define.page<typeof handlers>(({ data }) => (
                   <a
                     key={p.id}
                     href={`/admin/people/?person=${encodeURIComponent(p.id)}`}
-                    class="rounded-full border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink-2 hover:border-line-2 hover:text-ink"
+                    class="rounded-full inline-flex min-h-11 items-center border border-line-2 bg-surface px-3.5 py-1 font-medium text-ink-2 hover:border-line-2 hover:text-ink"
                   >
                     {p.name}
                   </a>

@@ -69,7 +69,7 @@ export function SummaryCard({
         {recent ? <CheckIcon /> : <TypeIcon type={event.type} />}
       </div>
       <div class="min-w-0 flex-1">
-        <p class="flex items-center gap-2 text-sm">
+        <p class="flex items-center gap-2">
           <button
             type="button"
             class={`truncate text-left font-semibold group-hover:underline ${
@@ -87,7 +87,7 @@ export function SummaryCard({
           }`}
         >
           {when}
-          <span class={highlight ? "text-accent-2/70" : "text-ink-3"}>
+          <span class={highlight ? "text-accent-2" : "text-ink-3"}>
             {" · "}
             <PersonDate value={event.date} short />
           </span>
@@ -96,7 +96,7 @@ export function SummaryCard({
       {age && (
         <span
           class={`flex shrink-0 items-center gap-1 text-sm tabular-nums ${
-            event.flare ? "text-gold" : highlight ? "text-accent-2/70" : "text-ink-3"
+            event.flare ? "text-gold" : highlight ? "text-accent-2" : "text-ink-3"
           }`}
         >
           {event.flare && <SparkIcon />}
@@ -114,7 +114,7 @@ export function SummaryCard({
  */
 function GroupLine({ group }: { group: ViewGroup }) {
   return (
-    <p class="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-ink-3">
+    <p class="mt-1.5 flex items-center gap-1.5 text-sm font-medium text-ink-3">
       <span
         class={`size-2 shrink-0 rounded-full ${groupDotClass(group.color)}`}
         aria-hidden="true"
@@ -129,7 +129,7 @@ export function EventCard({ event, ctx }: { event: CalendarEvent; ctx: TimelineC
   if (event.type === "holiday") {
     return (
       <div class="rounded-lg bg-inset px-3.5 py-2.5">
-        <p class="text-sm font-medium text-ink-2">{event.name}</p>
+        <p class="font-medium text-ink-2">{event.name}</p>
       </div>
     );
   }
@@ -150,7 +150,7 @@ export function EventCard({ event, ctx }: { event: CalendarEvent; ctx: TimelineC
             <p class="font-semibold">{event.name}</p>
             <span class="badge bg-inset text-ink-2">{occasionLabel(event.kind)}</span>
           </div>
-          <p class="mt-0.5 text-sm text-ink-2">
+          <p class="mt-0.5 text-ink-2">
             {yearsText}
             {yearsText && event.occasion.notes && " · "}
             {event.occasion.notes
@@ -194,7 +194,7 @@ export function EventCard({ event, ctx }: { event: CalendarEvent; ctx: TimelineC
           >
             {t("calendar.inMemoryOf", { name: event.person.name })}
           </button>
-          <p class="mt-0.5 text-sm text-ink-2">
+          <p class="mt-0.5 text-ink-2">
             {t("calendar.deathAnniversary")}
             {sinceText && ` — ${sinceText}`}
             {event.person.notes && (
@@ -244,7 +244,7 @@ export function EventCard({ event, ctx }: { event: CalendarEvent; ctx: TimelineC
             </span>
           )}
         </div>
-        <p class="mt-0.5 text-sm text-ink-2">
+        <p class="mt-0.5 text-ink-2">
           {age}
           {age && notes && " · "}
           {notes
@@ -272,8 +272,8 @@ export function DayGroup({
   return (
     <div
       id={`day-${dateKey}`}
-      class="grid gap-x-4 gap-y-2 sm:grid-cols-[72px_1fr]"
-      style={{ scrollMarginTop: "118px" }}
+      class="grid gap-x-4 gap-y-2 sm:grid-cols-[4.5rem_1fr]"
+      style={{ scrollMarginTop: "calc(var(--header-h) + 3.75rem)" }}
     >
       <PersonDate
         value={dateKey}

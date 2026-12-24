@@ -18,7 +18,7 @@ export function ErrorPage({ status, title, message }: Props) {
         <p class="mt-3 max-w-md text-base leading-relaxed text-ink-2">{message}</p>
         <a
           href="/login"
-          class="mt-6 inline-block font-medium text-accent-2 underline underline-offset-4"
+          class="btn btn-primary mt-6"
         >
           {t("error.goToLogin")}
         </a>

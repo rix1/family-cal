@@ -98,14 +98,14 @@ export function MentionTextarea({
             <button
               key={person.id}
               type="button"
-              class={`flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm ${
+              class={`flex w-full items-center justify-between gap-3 min-h-11 px-3 py-2 text-left ${
                 index === menu!.activeIndex ? "bg-accent-soft text-accent-2" : "hover:bg-inset"
               }`}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => choose(person)}
             >
               <span class="font-medium">{person.name}</span>
-              <span class="font-mono text-xs text-ink-3">@{person.id}</span>
+              <span class="font-mono text-sm text-ink-3">@{person.id}</span>
             </button>
           ))}
         </div>

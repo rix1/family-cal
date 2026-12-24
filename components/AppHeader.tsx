@@ -77,15 +77,15 @@ export function AppHeader({
       {/* One global behavior for every `<details data-popover>` on the page. */}
       <PopoverBehavior />
       <div
-        class={`mx-auto flex h-14 items-center justify-between gap-3 px-4 ${
+        class={`mx-auto flex min-h-14 items-center justify-between gap-3 px-4 ${
           wide ? "max-w-7xl" : "max-w-5xl"
         }`}
       >
-        <a href="/calendar/" class="flex min-w-0 items-center gap-3">
+        <a href="/calendar/" class="flex min-h-11 min-w-0 items-center gap-3">
           <BrandMark />
           <div class="min-w-0">
-            <p class="kicker">{eyebrow ?? t("app.name")}</p>
-            <h1 class="truncate text-[15px] font-semibold leading-snug capitalize">{title}</h1>
+            <p class="kicker truncate">{eyebrow ?? t("app.name")}</p>
+            <h1 class="truncate font-semibold leading-snug first-letter:uppercase">{title}</h1>
           </div>
         </a>
         <div class="flex shrink-0 items-center gap-2">
@@ -94,16 +94,16 @@ export function AppHeader({
             ? (
               <details data-popover class="relative">
                 <summary
-                  class="flex h-9 cursor-pointer list-none items-center gap-2 rounded-full border border-line-2 bg-surface pl-1 pr-2.5 hover:bg-inset [&::-webkit-details-marker]:hidden"
+                  class="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-full border border-line-2 bg-surface pl-1.5 pr-3 hover:bg-inset [&::-webkit-details-marker]:hidden"
                   aria-label={t("nav.openMenuFor", { name: viewerName })}
                 >
                   <span
-                    class="grid size-7 place-items-center rounded-full bg-accent-soft text-[11px] font-semibold text-accent-2"
+                    class="grid size-8 place-items-center rounded-full bg-accent-soft text-sm font-semibold text-accent-2"
                     aria-hidden="true"
                   >
                     {viewerInitials(viewerName)}
                   </span>
-                  <span class="text-sm font-medium max-sm:hidden">{viewerName}</span>
+                  <span class="max-w-48 truncate font-medium max-sm:hidden">{viewerName}</span>
                   <svg
                     class="size-3 text-ink-3"
                     viewBox="0 0 12 12"

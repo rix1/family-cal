@@ -20,12 +20,12 @@ export default define.page<typeof handlers>(function AccessRequired() {
   return (
     <>
       <title>{t("app.name")}</title>
-      <main class="grid min-h-screen place-items-center px-4 py-12">
-        <div class="fixed right-4 top-4">
+      <main class="grid min-h-screen place-items-center px-4 pb-12 pt-20">
+        <div class="absolute right-4 top-4">
           <LanguageToggle variant="compact" />
         </div>
         <div class="w-full max-w-md">
-          <div class="card p-8">
+          <div class="card p-6 sm:p-8">
             <BrandMark />
             <p class="kicker mt-8">{t("landing.kicker")}</p>
             <h1 class="mt-2 text-2xl font-semibold tracking-tight">{t("app.name")}</h1>

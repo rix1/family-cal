@@ -278,7 +278,7 @@ function buildQuestions(
 }
 
 const optionBase =
-  "rounded-lg border px-3.5 py-3 text-left text-sm font-medium transition-colors disabled:cursor-default";
+  "rounded-lg border px-3.5 py-3 text-left font-medium transition-colors disabled:cursor-default";
 const idleOption = "border-line-2 bg-surface hover:bg-inset";
 const correctOption = "border-accent bg-accent-soft text-accent-2";
 const wrongOption = "border-danger bg-danger-soft text-danger";
@@ -287,7 +287,8 @@ const mutedOption = "border-line bg-surface text-ink-3";
 function Feedback({ correct, children }: { correct: boolean; children: ComponentChildren }) {
   return (
     <p
-      class={`mt-3 text-sm leading-relaxed ${correct ? "font-medium text-accent-2" : "text-ink-2"}`}
+      role="status"
+      class={`mt-3 leading-relaxed ${correct ? "font-medium text-accent-2" : "text-ink-2"}`}
     >
       {children}
     </p>
@@ -429,8 +430,8 @@ function Matching({ q, onResolved }: { q: MatchQuestion; onResolved: () => void 
                 onClick={() => pickPerson(it.id)}
                 class={`${optionBase} flex items-center justify-between gap-2 ${cls}`}
               >
-                <span class="truncate">{it.name}</span>
-                <span class="shrink-0 text-xs font-normal text-ink-3">
+                <span class="min-w-0">{it.name}</span>
+                <span class="shrink-0 text-sm font-normal text-ink-3">
                   {checked && chosen !== it.id ? it.label : chosen ? labelByOwner.get(chosen) : ""}
                 </span>
               </button>
@@ -448,7 +449,7 @@ function Matching({ q, onResolved }: { q: MatchQuestion; onResolved: () => void 
                 onClick={() => pickChip(c.ownerId)}
                 class={`${optionBase} text-center ${
                   used ? "border-line bg-inset text-ink-3" : idleOption
-                } ${!selected && !checked ? "opacity-60" : ""}`}
+                } ${!selected && !checked && !used ? "text-ink-3" : ""}`}
               >
                 {c.label}
               </button>
@@ -464,7 +465,7 @@ function Matching({ q, onResolved }: { q: MatchQuestion; onResolved: () => void 
             setChecked(true);
             onResolved();
           }}
-          class="btn btn-primary btn-sm mt-4 disabled:opacity-50"
+          class="btn btn-primary mt-4 disabled:opacity-50"
         >
           {t("recall.check")}
         </button>
@@ -513,10 +514,10 @@ export function Recall({ people, calendarUrl }: { people: ViewPerson[]; calendar
   if (eligible.length < MIN_PEOPLE) {
     return (
       <article class="card p-6">
-        <p class="text-sm leading-relaxed text-ink-2">
+        <p class="leading-relaxed text-ink-2">
           {t("recall.notEnough")}
         </p>
-        <a href={calendarUrl} class="btn btn-ghost btn-sm mt-4">{t("recall.backToCalendar")}</a>
+        <a href={calendarUrl} class="btn btn-ghost mt-4">{t("recall.backToCalendar")}</a>
       </article>
     );
   }
@@ -533,7 +534,7 @@ export function Recall({ people, calendarUrl }: { people: ViewPerson[]; calendar
     return (
       <article class="card p-6">
         <p class="text-base font-medium">{t("recall.difficulty.title")}</p>
-        <p class="mt-1 text-sm text-ink-2">
+        <p class="mt-1 text-ink-2">
           {t("recall.difficulty.hint")}
         </p>
         <div class="mt-4 grid gap-2 sm:grid-cols-2">
@@ -543,7 +544,7 @@ export function Recall({ people, calendarUrl }: { people: ViewPerson[]; calendar
             class="rounded-lg border border-line-2 bg-surface px-4 py-3 text-left transition-colors hover:bg-inset"
           >
             <span class="block font-medium">{t("recall.easy")}</span>
-            <span class="mt-0.5 block text-xs text-ink-3">{t("recall.easy.hint")}</span>
+            <span class="mt-0.5 block text-sm text-ink-3">{t("recall.easy.hint")}</span>
           </button>
           <button
             type="button"
@@ -551,10 +552,10 @@ export function Recall({ people, calendarUrl }: { people: ViewPerson[]; calendar
             class="rounded-lg border border-line-2 bg-surface px-4 py-3 text-left transition-colors hover:bg-inset"
           >
             <span class="block font-medium">{t("recall.hard")}</span>
-            <span class="mt-0.5 block text-xs text-ink-3">{t("recall.hard.hint")}</span>
+            <span class="mt-0.5 block text-sm text-ink-3">{t("recall.hard.hint")}</span>
           </button>
         </div>
-        <a href={calendarUrl} class="btn btn-ghost btn-sm mt-4">{t("recall.backToCalendar")}</a>
+        <a href={calendarUrl} class="btn btn-ghost mt-4">{t("recall.backToCalendar")}</a>
       </article>
     );
   }
@@ -563,17 +564,17 @@ export function Recall({ people, calendarUrl }: { people: ViewPerson[]; calendar
     return (
       <article class="card p-6">
         <p class="text-base font-medium">{t("recall.done.title")}</p>
-        <p class="mt-1 text-sm leading-relaxed text-ink-2">
+        <p class="mt-1 leading-relaxed text-ink-2">
           {t("recall.done.body")}
         </p>
         <div class="mt-5 flex flex-wrap gap-2">
-          <button type="button" onClick={() => start(difficulty)} class="btn btn-primary btn-sm">
+          <button type="button" onClick={() => start(difficulty)} class="btn btn-primary">
             {t("recall.again")}
           </button>
-          <button type="button" onClick={() => setDifficulty(null)} class="btn btn-ghost btn-sm">
+          <button type="button" onClick={() => setDifficulty(null)} class="btn btn-ghost">
             {t("recall.changeDifficulty")}
           </button>
-          <a href={calendarUrl} class="btn btn-ghost btn-sm">{t("recall.backToCalendar")}</a>
+          <a href={calendarUrl} class="btn btn-ghost">{t("recall.backToCalendar")}</a>
         </div>
       </article>
     );
@@ -602,7 +603,7 @@ export function Recall({ people, calendarUrl }: { people: ViewPerson[]; calendar
           />
         ))}
       </div>
-      <p class="mt-3 text-xs text-ink-3">
+      <p class="mt-3 text-sm text-ink-3">
         {t("recall.questionOf", { current: index + 1, total: questions.length })}
       </p>
 
@@ -615,7 +616,7 @@ export function Recall({ people, calendarUrl }: { people: ViewPerson[]; calendar
           type="button"
           disabled={!answered}
           onClick={next}
-          class="btn btn-primary btn-sm disabled:opacity-50"
+          class="btn btn-primary disabled:opacity-50"
         >
           {isLast ? t("recall.finish") : t("recall.next")}
         </button>

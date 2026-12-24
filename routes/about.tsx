@@ -77,13 +77,13 @@ export default define.page<typeof handlers>(function About({ data }) {
             {t("about.how.body")}
           </p>
 
-          <h3 class="mt-6 text-sm font-semibold uppercase tracking-wide text-ink-3">
+          <h3 class="mt-6 text-sm font-semibold text-ink-3">
             {t("about.ways.title")}
           </h3>
           <ul class="mt-3 space-y-3 leading-relaxed text-ink-2">
             <li class="flex gap-3">
               <span
-                class="grid size-7 shrink-0 place-items-center rounded-md bg-accent-soft text-sm font-semibold text-accent-2"
+                class="grid size-7 shrink-0 place-items-center rounded-md bg-accent-soft font-semibold text-accent-2"
                 aria-hidden="true"
               >
                 1
@@ -95,7 +95,7 @@ export default define.page<typeof handlers>(function About({ data }) {
             </li>
             <li class="flex gap-3">
               <span
-                class="grid size-7 shrink-0 place-items-center rounded-md bg-accent-soft text-sm font-semibold text-accent-2"
+                class="grid size-7 shrink-0 place-items-center rounded-md bg-accent-soft font-semibold text-accent-2"
                 aria-hidden="true"
               >
                 2
@@ -107,7 +107,7 @@ export default define.page<typeof handlers>(function About({ data }) {
             </li>
             <li class="flex gap-3">
               <span
-                class="grid size-7 shrink-0 place-items-center rounded-md bg-accent-soft text-sm font-semibold text-accent-2"
+                class="grid size-7 shrink-0 place-items-center rounded-md bg-accent-soft font-semibold text-accent-2"
                 aria-hidden="true"
               >
                 3

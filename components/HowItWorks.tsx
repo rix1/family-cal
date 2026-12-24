@@ -29,7 +29,7 @@ const PERSON_A = { name: "Rikard Eide", initials: "RE" };
 const PERSON_B = { name: "Dorthe Angaard", initials: "DA" };
 
 function Caret() {
-  return <span class="hiw-caret ml-px inline-block h-3 w-px bg-ink align-text-bottom" />;
+  return <span class="hiw-caret ml-px inline-block h-3.5 w-px bg-ink align-text-bottom" />;
 }
 
 /** Initial-based avatar in the branch color; overlapped via -ml-* by callers. */
@@ -40,7 +40,7 @@ function Avatar({ initials, color, class: className = "" }: {
 }) {
   return (
     <span
-      class={`grid size-6 place-items-center rounded-full text-[10px] font-semibold ring-2 ring-surface ${color.bg} ${color.text} ${className}`}
+      class={`grid size-8 place-items-center rounded-full text-sm font-semibold ring-2 ring-surface ${color.bg} ${color.text} ${className}`}
     >
       {initials}
     </span>
@@ -55,7 +55,7 @@ function PickerPill({ label, beat = "", dashed = false }: {
 }) {
   return (
     <span
-      class={`${beat} inline-flex items-center rounded-full border bg-surface px-2.5 py-1 text-[11px] font-medium text-ink-2 ${
+      class={`${beat} inline-flex items-center rounded-full border bg-surface px-2.5 py-1 text-sm font-medium text-ink-2 ${
         dashed ? "border-dashed border-line-2 text-ink-3" : "border-line-2"
       }`}
     >
@@ -80,14 +80,14 @@ function BranchRow({ label, color, members, arrival, count, pulse, beat }: {
 }) {
   return (
     <div
-      class={`${pulse} flex items-center justify-between gap-2 rounded-lg border border-line-2 bg-surface px-2.5 py-2`}
+      class={`${pulse} flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line-2 bg-surface px-2.5 py-2`}
     >
       <span class={`badge ${groupBadgeClass(color.key)}`}>{label}</span>
       <span class="flex items-center">
         <Avatar initials={members[0]} color={color} />
         <Avatar initials={members[1]} color={color} class="-ml-2" />
         <Avatar initials={arrival} color={color} class={`${beat} -ml-2`} />
-        <span class="ml-1.5 text-[10px] font-medium text-ink-3">+{count}</span>
+        <span class="ml-1.5 text-sm font-medium text-ink-3">+{count}</span>
       </span>
     </div>
   );
@@ -102,7 +102,7 @@ export function HowItWorksGraphic() {
       <div aria-hidden="true">
         {/* The mini add-person form */}
         <div class="rounded-lg border border-line bg-surface p-2.5 shadow-sm">
-          <div class="rounded-md border border-line-2 bg-inset/50 px-2.5 py-1.5 text-xs">
+          <div class="rounded-md border border-line-2 bg-inset/50 px-2.5 py-1.5 text-sm">
             {
               /* Placeholder and both names share one grid cell; the loop
                 shows whichever the current beat calls for. */
@@ -122,7 +122,7 @@ export function HowItWorksGraphic() {
             </span>
           </div>
           <div class="mt-2 flex flex-wrap items-center gap-1.5">
-            <span class="text-[11px] text-ink-3">{t("howItWorks.pickBranch")}</span>
+            <span class="text-sm text-ink-3">{t("howItWorks.pickBranch")}</span>
             <PickerPill label={t("howItWorks.branchA")} beat="hiw-s1" />
             <PickerPill label={t("howItWorks.branchB")} beat="hiw-s2" />
             <PickerPill label={`+ ${t("howItWorks.newBranch")}`} dashed />
@@ -152,7 +152,7 @@ export function HowItWorksGraphic() {
         </div>
       </div>
 
-      <figcaption class="mt-3 text-xs leading-snug text-ink-2">
+      <figcaption class="mt-3 text-sm leading-snug text-ink-2">
         {t("howItWorks.caption")}
       </figcaption>
     </figure>

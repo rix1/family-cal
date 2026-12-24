@@ -114,7 +114,7 @@ export function PasskeyButton({
           )
           : t(mode === "login" ? "login.passkey.button" : "profile.passkeys.add")}
       </button>
-      {error && <p class="text-sm text-danger" role="alert">{error}</p>}
+      {error && <p class="text-danger" role="alert">{error}</p>}
     </div>
   );
 }

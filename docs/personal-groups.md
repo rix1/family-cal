@@ -26,7 +26,8 @@ The trap we deliberately avoided is a three-level ACL ("private / shared with
 partner / public") that you'd have to explain to your aunt.
 
 The key insight: **feeds are already opt-in by group.** `Viewer.follow` is
-`"all"` branches or an explicit list (`empty = none`), and
+`"all"` branches or an explicit list (`empty = none`), with shared lists beside
+`"all"` in `Viewer.followLists`, and
 `accessibleGroups` enforces it everywhere, the calendar and the iCal feed
 included. Nobody is force-fed anything. So the
 friends/partner problem is not a visibility problem — it's a *discoverability*

@@ -372,7 +372,7 @@ admins says so, and doing it again finishes it.
 | Save a person with relatives           | `addPerson`, `updatePerson`                                   | `lib/people.ts`      |
 | Create a member                        | `createMember(store, input, actor)`                           | `lib/members.ts`     |
 | Join through an invite                 | `joinThroughInvite(store, inviteToken, input)`                | `lib/members.ts`     |
-| Change what they follow                | `setFollow(store, viewer, follow)`, `followFromKeys`          | `lib/members.ts`     |
+| Change what they follow                | `setFollow(store, viewer, follow, followLists)`, `followFromForm` | `lib/members.ts`     |
 | Change a member's name or address      | `updateMember(store, id, { name, email }, actor)`             | `lib/members.ts`     |
 | Take access away, or give it back      | `removeAccess`, `restoreAccess(store, id, admin)`             | `lib/members.ts`     |
 | Make or unmake an administrator        | `setAdminRole(store, id, isAdmin, admin)`                     | `lib/members.ts`     |

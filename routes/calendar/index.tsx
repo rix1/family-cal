@@ -3,6 +3,7 @@ import { WelcomeTour } from "@/islands/WelcomeTour.tsx";
 import { ensureFeedToken } from "@/lib/access_links.ts";
 import { cookieValue } from "@/lib/auth_cookies.ts";
 import { getStore } from "@/lib/db.ts";
+import { featureEnabled } from "@/lib/flags.ts";
 import { ownPersonalGroup } from "@/lib/groups.ts";
 import { LANG_COOKIE, parseLocale, t } from "@/lib/i18n.ts";
 import { passkeysFor } from "@/lib/passkeys.ts";
@@ -36,7 +37,10 @@ export const handlers = define.handlers({
       editUrl: viewer.isAdmin ? "/admin/" : undefined,
       saveUrl: `/api/people/${viewer.token}`,
       eventsSaveUrl: `/api/events/${viewer.token}`,
-      subscribed: Boolean(viewer.newsletter),
+      // Undefined where the newsletter is not launched for this member.
+      subscribed: await featureEnabled(store, "newsletter", viewer)
+        ? Boolean(viewer.newsletter)
+        : undefined,
       followedGroups: viewer.groups,
       personalKey: ownList?.key ?? null,
       checklistDismissed: Boolean(viewer.checklistDismissedAt),

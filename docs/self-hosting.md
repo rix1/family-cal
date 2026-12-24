@@ -68,7 +68,8 @@ does not):
   takes are on the same disk as the database, so they do not replace this.
 - **Monthly newsletter prepare** (optional) — `deno task prepare-newsletter`
   drafts the newsletter and emails admins a review link. Sending stays manual
-  in `/admin/newsletters/`.
+  in `/admin/newsletters/`. It follows the newsletter's stage in
+  `/admin/features/`: nothing happens while that is off.
 
 ### Rolling back
 
@@ -141,7 +142,7 @@ reached over HTTPS at `BASE_URL`.
 2. Add the SPF + DKIM records Resend shows (DMARC recommended).
 3. Create an API key and set `RESEND_API_KEY` / `RESEND_FROM` in `.env`
    (`RESEND_FROM` must use the verified domain).
-4. Test: open a draft, **Send test** delivers a preview to your own inbox.
+4. Test: open a draft, **Send test** delivers a preview to the email on your own profile.
 
 Without these keys the app still works; mail is logged to the console.
 

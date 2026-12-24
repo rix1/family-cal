@@ -2,6 +2,7 @@ import { AdminShell } from "@/components/AdminShell.tsx";
 import { adminCookie, adminDenied, adminViewer } from "@/lib/admin_auth.ts";
 import { MONTH_NAMES, pad2 } from "@/lib/dates.ts";
 import { getStore } from "@/lib/db.ts";
+import { flagStage } from "@/lib/flags.ts";
 import { recordLinkSignIn } from "@/lib/login.ts";
 import { viewerIsActive } from "@/lib/model.ts";
 import { osloToday } from "@/lib/newsletter.ts";
@@ -67,6 +68,7 @@ export const handlers = define.handlers({
         people,
         viewers,
         `${t.year}-${pad2(t.month)}-${pad2(t.day)}`,
+        await flagStage(store, "newsletter"),
         feedActivities,
       ),
     });

@@ -1,4 +1,9 @@
-import { ConsoleEmailSender, getEmailSender, ResendEmailSender } from "../lib/email.ts";
+import {
+  ConsoleEmailSender,
+  EmailRefusedError,
+  getEmailSender,
+  ResendEmailSender,
+} from "../lib/email.ts";
 import { assert, assertEquals, assertRejects, assertStringIncludes } from "./asserts.ts";
 
 /** Capture the request a sender makes by stubbing global fetch. */
@@ -92,5 +97,47 @@ Deno.test("ResendEmailSender omits html when not provided", async () => {
     assertStringIncludes(stub.calls[0].url, "api.resend.com/emails");
   } finally {
     stub.restore();
+  }
+});
+
+const sender = new ResendEmailSender({ apiKey: "re_test", from: "x@updates.example.com" });
+const mail = { to: "astrid@example.com", subject: "s", text: "t", idempotencyKey: "issue/1" };
+
+Deno.test("Resend gets the idempotency key as a header", async () => {
+  const stub = withStubbedFetch(() => new Response("{}", { status: 200 }));
+  try {
+    await sender.send(mail);
+    assertEquals(stub.calls[0].headers.get("idempotency-key"), "issue/1");
+  } finally {
+    stub.restore();
+  }
+});
+
+Deno.test("a rate-limited mail waits and tries again", async () => {
+  let tries = 0;
+  const stub = withStubbedFetch(() =>
+    ++tries < 3
+      ? new Response("slow down", { status: 429, headers: { "retry-after": "0" } })
+      : new Response("{}", { status: 200 })
+  );
+  try {
+    await sender.send(mail);
+    assertEquals(stub.calls.length, 3);
+  } finally {
+    stub.restore();
+  }
+});
+
+Deno.test("only a clear no from Resend counts as refused", async () => {
+  // 409 means an earlier request used the key, and that one may have been accepted.
+  for (const [status, refused] of [[401, true], [422, true], [409, false], [500, false]] as const) {
+    const stub = withStubbedFetch(() => new Response("no", { status }));
+    try {
+      const error = await sender.send(mail).then(() => null, (error) => error);
+      assert(error instanceof Error, `${status} must throw`);
+      assertEquals(error instanceof EmailRefusedError, refused, `wrong verdict on ${status}`);
+    } finally {
+      stub.restore();
+    }
   }
 });

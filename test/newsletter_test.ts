@@ -8,12 +8,10 @@ import {
   canonicalGroups,
   clearNewsletterPreference,
   defaultSubject,
-  deleteDraft,
   draftRecipients,
   generateDraftsForMonth,
   generateMissingDrafts,
   INTRO_PLACEHOLDER,
-  markDraftSent,
   missingSegments,
   monthKey,
   monthOccasions,
@@ -22,16 +20,22 @@ import {
   parseMonthKey,
   regenerateDraft,
   segmentKey,
-  sendDraft,
-  sendTestDraft,
   setNewsletterPreference,
   subscriberSegments,
   updateDraftContent,
 } from "../lib/newsletter.ts";
+import { deleteDraft, sendDraft, sendTestDraft } from "../lib/newsletter_send.ts";
 import type { EmailMessage, EmailSender } from "../lib/email.ts";
 import type { IntroWriter } from "../lib/intro_writer.ts";
 import { assert, assertEquals, assertRejects, assertStringIncludes } from "./asserts.ts";
-import { memoryStore } from "./fixtures.ts";
+import { memoryStore as closedStore } from "./fixtures.ts";
+
+/** The newsletter as it works once it is open to all; stages are tested in newsletter_gate_test.ts. */
+async function memoryStore(...records: Parameters<typeof closedStore>) {
+  const store = await closedStore(...records);
+  await store.updateStages((stages) => ({ ...stages, newsletter: "everyone" }));
+  return store;
+}
 
 /** Captures every message instead of sending. */
 class FakeEmailSender implements EmailSender {
@@ -334,7 +338,7 @@ Deno.test("segments derive from active subscribers and their followed groups", (
     expired,
     plain,
   ];
-  const segments = subscriberSegments(viewers);
+  const segments = subscriberSegments(viewers, "everyone");
   assertEquals(segments.map((s) => s.key), ["berg-siden", "berg-siden+dahl-siden", "dahl-siden"]);
   assertEquals(segments[1].subscribers.length, 2);
 });
@@ -396,7 +400,7 @@ Deno.test("drafts (and sent records) can be deleted", async () => {
   await assertRejects(() => deleteDraft(store, draft.id, "Admin"));
 
   const [recreated] = await generateDraftsForMonth(store, JUNE, "Admin");
-  await markDraftSent(store, recreated.id, "Admin");
+  await sendDraft(store, recreated.id, "Admin", new FakeEmailSender());
   await deleteDraft(store, recreated.id, "Admin");
   assertEquals(await store.listNewsletterDrafts(), []);
   const actions = (await store.listAudit()).map((entry) => entry.action);
@@ -490,13 +494,13 @@ Deno.test("recipients stay dynamic until sent; sent drafts are immutable", async
   ]);
   const [draft] = await generateDraftsForMonth(store, JUNE, "Admin");
   assertEquals(
-    draftRecipients(await store.listViewers(), draft).map((v) => v.newsletter!.email),
+    draftRecipients(await store.listViewers(), draft, "everyone").map((v) => v.newsletter!.email),
     ["anna@example.com"],
   );
 
   // A new subscriber in the same segment joins before send and is counted.
   await store.upsertViewer(subscriber("z1", "Solveig", "solveig@example.com", ["berg-siden"]));
-  const sent = await markDraftSent(store, draft.id, "Admin");
+  const sent = await sendDraft(store, draft.id, "Admin", new FakeEmailSender());
   assertEquals(sent.status, "sent");
   assertEquals(sent.recipientCount, 2);
   assertEquals(sent.sentBy, "Admin");
@@ -506,7 +510,7 @@ Deno.test("recipients stay dynamic until sent; sent drafts are immutable", async
     updateDraftContent(store, draft.id, { subject: "x", body: "y" }, "Admin")
   );
   await assertRejects(() => regenerateDraft(store, draft.id, "Admin"));
-  await assertRejects(() => markDraftSent(store, draft.id, "Admin"));
+  await assertRejects(() => sendDraft(store, draft.id, "Admin", new FakeEmailSender()));
 });
 
 Deno.test("subscribing uses the profile email, toggles, and audits", async () => {
@@ -607,14 +611,20 @@ Deno.test("sendDraft emails each recipient with an unsubscribe footer, then free
   await assertRejects(() => sendDraft(store, draft.id, "Admin", sender));
 });
 
-Deno.test("sendTestDraft delivers a [Test] preview to one address without freezing", async () => {
+Deno.test("sendTestDraft mails a [Test] preview to the admin without freezing", async () => {
   const store = await memoryStore(PEOPLE, GROUPS, [
     subscriber("a1", "Anna", "anna@example.com", ["berg-siden"]),
   ]);
   const [draft] = await generateDraftsForMonth(store, JUNE, "Admin");
   const sender = new FakeEmailSender();
 
-  const to = await sendTestDraft(store, draft.id, "Halvor@Example.com", "Admin", sender);
+  const admin = createViewer({
+    name: "Halvor",
+    email: "Halvor@Example.com",
+    groups: [],
+    isAdmin: true,
+  });
+  const to = await sendTestDraft(store, draft.id, admin, sender);
   assertEquals(to, "halvor@example.com"); // normalized (trimmed + lowercased)
   assertEquals(sender.messages.length, 1);
   assertEquals(sender.messages[0].to, "halvor@example.com");
@@ -624,10 +634,6 @@ Deno.test("sendTestDraft delivers a [Test] preview to one address without freezi
   // Not marked sent — still editable, and no email went to the real subscriber.
   const after = await store.getNewsletterDraft(draft.id);
   assertEquals(after?.status, "draft");
-
-  // Bad address is rejected before any send.
-  await assertRejects(() => sendTestDraft(store, draft.id, "not-an-email", "Admin", sender));
-  assertEquals(sender.messages.length, 1);
 });
 
 Deno.test("sendDraft wraps the body in the local HTML template with month-derived chrome", async () => {

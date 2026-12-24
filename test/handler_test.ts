@@ -625,7 +625,8 @@ routeTest("welcome tour shows once and can subscribe to the monthly email", asyn
   assertStringIncludes(withTour.data.welcome.feedUrl, ".ics");
   assertEquals(withTour.data.welcome.hasEmail, true);
 
-  // Subscribing from the tour records the newsletter opt-in.
+  // Subscribing from the tour records the newsletter opt-in, once the newsletter is open to all.
+  await store.updateStages(() => ({ newsletter: "everyone" }));
   const subscribe = await welcomeRoute.handler.POST(
     ctx("http://localhost/api/welcome", {
       method: "POST",

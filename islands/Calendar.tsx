@@ -50,7 +50,7 @@ interface CalendarProps extends CalendarViewData {
   /** Editor endpoint for adding a single event (`/api/events/<token>`). */
   eventsSaveUrl?: string;
   logoutUrl?: string;
-  /** Whether this viewer has opted into the monthly email. */
+  /** Whether this viewer has opted into the monthly email. Undefined hides every mention of it. */
   subscribed?: boolean;
   /** Groups this viewer follows; groups outside this set show disabled in the filter. */
   followedGroups: string[];
@@ -70,7 +70,7 @@ export function Calendar({
   saveUrl,
   eventsSaveUrl,
   logoutUrl,
-  subscribed = false,
+  subscribed,
   followedGroups: initialFollowedGroups,
   personalKey: initialPersonalKey = null,
   checklistDismissed: initialChecklistDismissed = false,
@@ -828,10 +828,10 @@ export function Calendar({
                           label: t("calendar.checklist.feed"),
                           done: false,
                         },
-                        {
+                        ...(subscribed === undefined ? [] : [{
                           label: t("calendar.checklist.email"),
                           done: subscribed,
-                        },
+                        }]),
                       ].map((item) => (
                         <li key={item.label}>
                           <a
@@ -879,7 +879,9 @@ export function Calendar({
                     <span class="min-w-0 flex-1">
                       <span class="block font-medium">{t("calendar.settings")}</span>
                       <span class="mt-0.5 block text-sm text-ink-3">
-                        {t("calendar.profileSummary")}
+                        {subscribed === undefined
+                          ? t("calendar.profileSummary")
+                          : t("calendar.profileSummary.newsletter")}
                       </span>
                     </span>
                     <span

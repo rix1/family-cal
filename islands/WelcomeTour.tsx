@@ -14,7 +14,8 @@ interface WelcomeTourProps {
   hasEmail: boolean;
   /** The viewer has no passkey yet, so the tour offers one (in browsers that can). */
   offerPasskey: boolean;
-  subscribed: boolean;
+  /** Undefined leaves out the step about the monthly email. */
+  subscribed?: boolean;
   groups: Record<string, ViewGroup>;
   followedGroups: string[];
 }
@@ -50,7 +51,7 @@ export function WelcomeTour({
 }: WelcomeTourProps) {
   const [open, setOpen] = useState(true);
   const [step, setStep] = useState(0);
-  const [subscribed, setSubscribed] = useState(initialSubscribed);
+  const [subscribed, setSubscribed] = useState(initialSubscribed ?? false);
   const [subscribing, setSubscribing] = useState(false);
   const [subscribeError, setSubscribeError] = useState("");
   // Decided after mount: the server can't know what this browser supports.
@@ -171,7 +172,7 @@ export function WelcomeTour({
           </>
         ),
       },
-      {
+      ...(initialSubscribed === undefined ? [] : [{
         kicker: t("profile.newsletter.title"),
         title: t("tour.email.title"),
         body: (
@@ -216,7 +217,7 @@ export function WelcomeTour({
               )}
           </>
         ),
-      },
+      }]),
       ...(passkeyStep
         ? [{
           kicker: t("tour.passkey.kicker"),

@@ -1,5 +1,6 @@
 import { AdminShell } from "@/components/AdminShell.tsx";
 import { ConfirmPopover } from "@/components/ConfirmPopover.tsx";
+import { FeatureStageNote } from "@/components/FeatureStageNote.tsx";
 import { CopyButton } from "@/islands/CopyButton.tsx";
 import { NewsletterPreview } from "@/islands/NewsletterPreview.tsx";
 import { PendingSubmit } from "@/islands/PendingSubmit.tsx";
@@ -8,17 +9,23 @@ import { Toast } from "@/islands/Toast.tsx";
 import { adminDenied, adminViewer } from "@/lib/admin_auth.ts";
 import { getStore } from "@/lib/db.ts";
 import { getEmailSender } from "@/lib/email.ts";
+import { flagStage } from "@/lib/flags.ts";
 import { getIntroWriter } from "@/lib/intro_writer.ts";
 import {
-  deleteDraft,
   draftRecipients,
   newsletterProfileUrl,
   regenerateDraft,
   renderNewsletterEmail,
-  sendDraft,
-  sendTestDraft,
   updateDraftContent,
 } from "@/lib/newsletter.ts";
+import {
+  deleteDraft,
+  resumeSend,
+  sendDraft,
+  sendInProgress,
+  sendTestDraft,
+} from "@/lib/newsletter_send.ts";
+import type { NewsletterDelivery } from "@/lib/model.ts";
 import { ValidationError } from "@/lib/people.ts";
 import { define } from "@/utils.ts";
 import { HttpError, page } from "fresh";
@@ -43,9 +50,12 @@ export const handlers = define.handlers({
     if (!viewer) return adminDenied();
     const draft = await store.getNewsletterDraft(draftIdParam(ctx.params.id));
     if (!draft) throw new HttpError(404, "Newsletter draft was not found.");
-    const recipients = draftRecipients(await store.listViewers(), draft);
+    const stage = await flagStage(store, "newsletter");
+    const recipients = draftRecipients(await store.listViewers(), draft, stage);
     return page({
       viewer,
+      stage,
+      inProgress: sendInProgress(draft),
       draft,
       recipients: recipients.map((recipient) => ({
         name: recipient.name,
@@ -137,14 +147,12 @@ export const handlers = define.handlers({
         await sendDraft(store, id, viewer.name, getEmailSender());
         return back("sent");
       }
+      if (action === "resume") {
+        await resumeSend(store, id, viewer.name, getEmailSender());
+        return back("sent");
+      }
       if (action === "send-test") {
-        const email = await sendTestDraft(
-          store,
-          id,
-          String(form.get("email") ?? ""),
-          viewer.name,
-          getEmailSender(),
-        );
+        const email = await sendTestDraft(store, id, viewer, getEmailSender());
         return new Response(null, {
           status: 303,
           headers: {
@@ -169,9 +177,20 @@ export const handlers = define.handlers({
   },
 });
 
+const DELIVERY_LABELS: Record<NewsletterDelivery["status"], string> = {
+  pending: "Waiting",
+  sending: "Being sent",
+  sent: "Sent",
+  failed: "Not sent",
+  unclear: "No answer from the mail service, so it may or may not have arrived",
+  skipped: "Left out: no longer signed up for this",
+};
+
 export default define.page<typeof handlers>(({ data }) => {
   const { draft } = data;
-  const isSent = draft.status === "sent";
+  const isDraft = draft.status === "draft";
+  const deliveries = draft.deliveries ?? [];
+  const delivered = deliveries.filter((delivery) => delivery.status === "sent").length;
   return (
     <>
       <title>{draft.subject} | Family Calendar Admin</title>
@@ -189,8 +208,14 @@ export default define.page<typeof handlers>(({ data }) => {
             <p class="mt-1 text-ink-2">
               Segment <span class="font-medium">{draft.segment}</span>
               {" · "}
-              {isSent
+              {draft.status === "sent"
                 ? <span class="badge bg-gold-soft text-gold">Sent</span>
+                : draft.status === "sending"
+                ? (
+                  <span class="badge bg-danger-soft text-danger">
+                    {data.inProgress ? "Sending" : "Not finished"}
+                  </span>
+                )
                 : <span class="badge bg-accent-soft text-accent-2">Draft</span>}
             </p>
           </div>
@@ -199,18 +224,19 @@ export default define.page<typeof handlers>(({ data }) => {
               id={`confirm-del-${draft.id}`}
               triggerClass="btn btn-ghost"
               trigger="Delete"
-              confirmLabel={isSent ? "Delete record" : "Delete draft"}
+              confirmLabel={isDraft ? "Delete draft" : "Delete record"}
               message={
                 <>
-                  Remove this {isSent ? "sent newsletter record" : "draft"} permanently.
-                  {!isSent &&
-                    " Generating this month again recreates it while the segment still has subscribers and birthdays."}
+                  Remove this {isDraft ? "draft" : "sent newsletter record"} permanently.
+                  {isDraft
+                    ? " Generating this month again recreates it while the segment still has subscribers and birthdays."
+                    : " The record is what keeps anyone from getting this issue twice."}
                 </>
               }
             >
               <input type="hidden" name="action" value="delete" />
             </ConfirmPopover>
-            {!isSent && (
+            {isDraft && (
               <>
                 <details data-popover class="relative">
                   <summary class="btn btn-ghost cursor-pointer list-none [&::-webkit-details-marker]:hidden">
@@ -238,19 +264,9 @@ export default define.page<typeof handlers>(({ data }) => {
                   >
                     <input type="hidden" name="action" value="send-test" />
                     <p class="text-ink-2">
-                      Sends the draft's current subject and body to one address so you can preview
-                      it. Doesn't touch the recipient list or mark the draft sent.
+                      Sends the draft as it is saved now to you, at{" "}
+                      {data.viewer.email}. Nobody else gets it, and the draft stays a draft.
                     </p>
-                    <label class="grid gap-1.5 font-medium">
-                      Deliver to
-                      <input
-                        type="email"
-                        name="email"
-                        required
-                        value={data.viewer.email}
-                        class="input"
-                      />
-                    </label>
                     <PendingSubmit
                       class="btn btn-primary"
                       label="Send test"
@@ -270,7 +286,7 @@ export default define.page<typeof handlers>(({ data }) => {
                     <input type="hidden" name="action" value="send" />
                     <p class="text-ink-2">
                       Emails this to the {data.recipients.length}{" "}
-                      current recipients via Resend, then freezes the draft. This can't be undone.
+                      people listed below and freezes the draft. This can't be undone.
                     </p>
                     <PendingSubmit
                       class="btn btn-primary"
@@ -287,16 +303,62 @@ export default define.page<typeof handlers>(({ data }) => {
 
         {data.saved && <Toast message="Draft saved." />}
         {data.regenerated && <Toast message="Draft regenerated from current birthday data." />}
-        {data.sent && <Toast message="Marked as sent. The draft is now an immutable record." />}
+        {data.sent && (
+          <Toast
+            message={draft.status === "sent"
+              ? `Sent to ${draft.recipientCount ?? 0} people.`
+              : "Some mails did not go out. See the list below."}
+          />
+        )}
         {data.tested && <Toast message={`Test email sent to ${data.tested}.`} />}
 
-        {isSent && (
+        <FeatureStageNote stage={data.stage} />
+
+        {!isDraft && (
           <section class="card mt-6 p-5">
-            <p class="kicker">Send record</p>
-            <p class="mt-2 text-ink-2">
-              Sent {draft.sentAt ? new Date(draft.sentAt).toLocaleString() : "—"} by{" "}
-              {draft.sentBy ?? "—"} to {draft.recipientCount ?? 0} recipients.
-            </p>
+            <div class="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <p class="kicker">Send record</p>
+                <p class="mt-2 text-ink-2">
+                  {draft.status === "sent"
+                    ? `Sent ${draft.sentAt ? new Date(draft.sentAt).toLocaleString() : "—"} by ${
+                      draft.sentBy ?? "—"
+                    } to ${draft.recipientCount ?? 0} recipients.`
+                    : data.inProgress
+                    ? `Being sent now: ${delivered} of ${deliveries.length} so far. Reload to see more.`
+                    : `Started by ${
+                      draft.sentBy ?? "—"
+                    }: ${delivered} of ${deliveries.length} have it. Continuing mails only the rest.`}
+                </p>
+              </div>
+              {draft.status === "sending" && !data.inProgress && (
+                <form method="post">
+                  <input type="hidden" name="action" value="resume" />
+                  <PendingSubmit
+                    class="btn btn-primary"
+                    label="Send to the rest"
+                    pendingLabel="Sending…"
+                    pendingHint="Emailing those who did not get it."
+                  />
+                </form>
+              )}
+            </div>
+            {Boolean(deliveries.length) && (
+              <ul class="mt-4 grid gap-1.5 text-sm">
+                {deliveries.map((delivery) => (
+                  <li key={delivery.email} class="flex flex-wrap justify-between gap-x-3">
+                    <span>
+                      <span class="font-medium">{delivery.name}</span>{" "}
+                      <span class="text-ink-2">{delivery.email}</span>
+                    </span>
+                    <span class="text-ink-2">
+                      {DELIVERY_LABELS[delivery.status]}
+                      {delivery.error && ` (${delivery.error})`}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
         )}
 
@@ -309,7 +371,7 @@ export default define.page<typeof handlers>(({ data }) => {
                 <CopyButton value={draft.body} label="Copy Markdown" />
               </div>
             </div>
-            {isSent
+            {!isDraft
               ? (
                 <>
                   <div>
@@ -369,12 +431,12 @@ export default define.page<typeof handlers>(({ data }) => {
               <NewsletterPreview html={data.emailHtml} />
             </section>
 
-            {!isSent && (
+            {isDraft && (
               <section class="card p-5">
                 <p class="kicker">Recipients (live)</p>
                 <p class="mt-2 text-sm text-ink-3">
-                  Derived from current subscriptions until the draft is marked sent. Each recipient
-                  gets their own email via Resend, so addresses stay private.
+                  Who would get it if you sent it now. Each recipient gets their own email via
+                  Resend, so addresses stay private.
                 </p>
                 <ul class="mt-3 grid gap-1">
                   {data.recipients.map((recipient) => (

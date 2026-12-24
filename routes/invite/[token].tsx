@@ -6,6 +6,7 @@ import { t } from "@/lib/i18n.ts";
 import { emailInUse } from "@/lib/login.ts";
 import { redeemInvite } from "@/lib/invites.ts";
 import { inviteIsActive, isPersonalGroup } from "@/lib/model.ts";
+import { featureEnabled } from "@/lib/flags.ts";
 import { normalizeEmail } from "@/lib/newsletter.ts";
 import { memberNamesByGroup, ValidationError } from "@/lib/people.ts";
 import { clientKey, RateLimiter } from "@/lib/rate_limit.ts";
@@ -33,7 +34,12 @@ export const handlers = define.handlers({
     const [groups, people] = await Promise.all([store.listGroups(), store.listPeople()]);
     // Newcomers can follow branches and shared lists; unlisted lists stay private.
     const offered = groups.filter((group) => !isPersonalGroup(group) || group.listed);
-    return page({ invite, groups: offered, members: memberNamesByGroup(people) });
+    return page({
+      invite,
+      groups: offered,
+      members: memberNamesByGroup(people),
+      newsletter: await featureEnabled(store, "newsletter", null),
+    });
   },
   async POST(ctx) {
     if (!signupLimiter.check(clientKey(ctx.req, ctx.info)).allowed) {
@@ -101,7 +107,7 @@ export default define.page<typeof handlers>(({ data }) => (
         <p class="kicker mt-8">{t("invite.kicker")}</p>
         <h1 class="mt-2 text-2xl font-semibold tracking-tight">{t("invite.title")}</h1>
         <p class="mt-3 leading-relaxed text-ink-2">
-          {t("invite.intro")}
+          {data.newsletter ? t("invite.intro.newsletter") : t("invite.intro")}
         </p>
         <p class="mt-2 text-sm leading-relaxed text-ink-3">
           {t("invite.noPasswords")}
@@ -131,7 +137,7 @@ export default define.page<typeof handlers>(({ data }) => (
               placeholder={t("login.emailPlaceholder")}
             />
             <span class="text-sm font-normal text-ink-3">
-              {t("invite.emailHint")}
+              {data.newsletter ? t("invite.emailHint.newsletter") : t("invite.emailHint")}
             </span>
           </label>
 

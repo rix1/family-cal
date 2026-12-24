@@ -9,6 +9,7 @@
  * records the caller just created.
  */
 
+import type { StoredStages } from "./flags.ts";
 import type {
   AuditEntry,
   FamilyEvent,
@@ -32,6 +33,7 @@ const EVENTS = "events";
 const AUDIT = "audit";
 const NEWSLETTER_DRAFTS = "newsletter_drafts";
 const FEED_ACTIVITY = "feed_activity";
+const FEATURE_STAGES = "feature_stages";
 
 /** Returns the record to store, or null to leave it as it is. */
 export type Change<T> = (current: T) => T | null;
@@ -258,8 +260,27 @@ export class Store {
     return this.#updateExisting([NEWSLETTER_DRAFTS, id], change);
   }
 
-  async deleteNewsletterDraft(id: string): Promise<void> {
-    await this.#kv.delete([NEWSLETTER_DRAFTS, id]);
+  /** Deletes only a draft that `mayDelete` accepts, and returns it; null when it did not. */
+  async deleteNewsletterDraft(
+    id: string,
+    mayDelete: (draft: NewsletterDraft) => boolean = () => true,
+  ): Promise<NewsletterDraft | null> {
+    const key = [NEWSLETTER_DRAFTS, id];
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      const current = await this.#kv.get<NewsletterDraft>(key);
+      if (current.value === null || !mayDelete(current.value)) return null;
+      if ((await this.#kv.atomic().check(current).delete(key).commit()).ok) return current.value;
+    }
+    throw new Error("Gave up deleting a newsletter: too many concurrent writes");
+  }
+
+  /** Launch stages of the features in `flags.ts`, which holds the defaults. */
+  async getStages(): Promise<StoredStages> {
+    return await this.#get<StoredStages>([FEATURE_STAGES]) ?? {};
+  }
+
+  updateStages(change: Change<StoredStages>): Promise<StoredStages | null> {
+    return this.#update<StoredStages>([FEATURE_STAGES], (current) => change(current ?? {}));
   }
 
   async appendAudit(entry: AuditEntry): Promise<void> {

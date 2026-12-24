@@ -6,6 +6,7 @@
  */
 
 import { ageAtDate, splitDate } from "@/lib/dates.ts";
+import type { Stage } from "@/lib/flags.ts";
 import { lastSubscriptionFetch, SYNC_WINDOW_DAYS } from "@/lib/feed_activity.ts";
 import { type FeedActivity, type Person, type Viewer, viewerIsActive } from "@/lib/model.ts";
 import { activeSubscribers } from "@/lib/newsletter.ts";
@@ -34,6 +35,7 @@ export interface FamilyStats {
   busiestMonth: { month: number; count: number } | null;
   /** Living members who share an age, grouped, oldest age first. */
   sameAge: SameAgeGroup[];
+  /** Signed up for the newsletter and covered by its launch stage. */
   subscribers: number;
   activeViewers: number;
   /** Feeds a calendar app fetched within the sync window — live subscriptions. */
@@ -44,6 +46,7 @@ export function familyStats(
   people: Person[],
   viewers: Viewer[],
   today: string,
+  newsletterStage: Stage,
   feedActivities: FeedActivity[] = [],
 ): FamilyStats {
   const living = people.filter((p) => !p.died);
@@ -103,7 +106,7 @@ export function familyStats(
     youngest: ages.at(-1) ?? null,
     busiestMonth,
     sameAge,
-    subscribers: activeSubscribers(viewers).length,
+    subscribers: activeSubscribers(viewers, newsletterStage).length,
     activeViewers: viewers.filter(viewerIsActive).length,
     syncedFeeds,
   };

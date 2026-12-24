@@ -8,8 +8,8 @@ import {
   viewerByFeedToken,
 } from "../lib/access_links.ts";
 import type { GroupInfo, Viewer } from "../lib/model.ts";
-import { SeedStore } from "../lib/store.ts";
 import { assert, assertEquals, assertRejects } from "./asserts.ts";
+import { memoryStore } from "./fixtures.ts";
 
 const GROUPS: GroupInfo[] = [
   { key: "no", label: "Family", color: "blue" },
@@ -24,7 +24,7 @@ Deno.test("setViewerGroups normalizes, validates and audits the follow-list", as
     isAdmin: false,
     token: "solveig",
   });
-  const store = new SeedStore([], GROUPS, [viewer]);
+  const store = await memoryStore([], GROUPS, [viewer]);
 
   const updated = await setViewerGroups(store, viewer, [" dk ", "no", "dk", ""]);
   assertEquals(updated.groups, ["dk", "no"]); // deduped, trimmed, sorted
@@ -54,7 +54,7 @@ Deno.test("issuing a replacement expires active links for the same viewer name",
   const alreadyExpired = { ...oldViewer, token: "older-token", expiredAt: "2025-01-01T00:00:00Z" };
   const otherViewer = { ...oldViewer, token: "other-token", name: "Åse" };
   const replacement = { ...oldViewer, token: "new-token", name: " solveig " };
-  const store = new SeedStore([], [], [oldViewer, alreadyExpired, otherViewer]);
+  const store = await memoryStore([], [], [oldViewer, alreadyExpired, otherViewer]);
 
   const expired = await expirePreviousViewerLinks(
     store,
@@ -117,7 +117,7 @@ Deno.test("ensureFeedToken backfills a legacy viewer once, then is stable", asyn
     groups: [],
     isAdmin: false,
   };
-  const store = new SeedStore([], [], [legacy]);
+  const store = await memoryStore([], [], [legacy]);
 
   const first = await ensureFeedToken(store, legacy);
   assert(/^[A-Za-z0-9_-]{32}$/.test(first));
@@ -140,7 +140,7 @@ Deno.test("viewerByFeedToken resolves only the active owner", async () => {
     ...createViewer({ name: "B", email: "b@example.com", groups: [], isAdmin: false, token: "b" }),
     expiredAt: "2025-01-01T00:00:00Z",
   };
-  const store = new SeedStore([], [], [active, expired]);
+  const store = await memoryStore([], [], [active, expired]);
 
   assertEquals((await viewerByFeedToken(store, active.feedToken!))?.token, "a");
   assertEquals(await viewerByFeedToken(store, expired.feedToken!), null);
@@ -155,7 +155,7 @@ Deno.test("re-issuing a link carries the feed token forward", async () => {
     isAdmin: false,
     token: "old",
   });
-  const store = new SeedStore([], [], [old]);
+  const store = await memoryStore([], [], [old]);
   const replacement = createViewer({
     name: "Solveig",
     email: "solveig@example.com",

@@ -5,8 +5,8 @@ import {
   recordFeedFetch,
 } from "../lib/feed_activity.ts";
 import type { FeedActivity } from "../lib/model.ts";
-import { SeedStore } from "../lib/store.ts";
 import { assert, assertEquals } from "./asserts.ts";
+import { memoryStore } from "./fixtures.ts";
 
 Deno.test("classifyAgent buckets real-world calendar fetchers", () => {
   assertEquals(classifyAgent("Google-Calendar-Importer"), "google");
@@ -25,7 +25,7 @@ const t0 = new Date("2026-06-01T12:00:00Z");
 const minutesLater = (min: number) => new Date(t0.getTime() + min * 60 * 1000);
 
 Deno.test("recordFeedFetch creates the rolling record on first fetch", async () => {
-  const store = new SeedStore();
+  const store = await memoryStore();
   await recordFeedFetch(store, "feed-1", {
     userAgent: "Google-Calendar-Importer",
     etag: '"aaa"',
@@ -39,7 +39,7 @@ Deno.test("recordFeedFetch creates the rolling record on first fetch", async () 
 });
 
 Deno.test("recordFeedFetch throttles repeat fetches with unchanged content", async () => {
-  const store = new SeedStore();
+  const store = await memoryStore();
   const fetch = { userAgent: "Google-Calendar-Importer", etag: '"aaa"' };
   await recordFeedFetch(store, "feed-1", { ...fetch, now: t0 });
   await recordFeedFetch(store, "feed-1", { ...fetch, now: minutesLater(30) });
@@ -54,7 +54,7 @@ Deno.test("recordFeedFetch throttles repeat fetches with unchanged content", asy
 });
 
 Deno.test("recordFeedFetch writes through the throttle on content change or new agent", async () => {
-  const store = new SeedStore();
+  const store = await memoryStore();
   await recordFeedFetch(store, "feed-1", {
     userAgent: "Google-Calendar-Importer",
     etag: '"aaa"',

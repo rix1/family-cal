@@ -65,9 +65,11 @@ graph TD
 
 ### 1. Structured store
 
-Holds the canonical data. See the data model below. The store is reached through
-a thin data-access interface so the concrete engine (D1/Turso/Postgres/SQLite)
-can be swapped without touching the generator or API.
+Holds the canonical data. See the data model below. One class, `Store`
+(`lib/store.ts`), wraps Deno KV; tests open it on `":memory:"`. Anything that
+reads a record, changes it and writes it back goes through an `update…` method,
+which commits only if the record is unchanged since it was read and otherwise
+applies the change again to the newer one.
 
 ### 2. Generator (serverless function)
 

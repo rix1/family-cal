@@ -1,6 +1,5 @@
 import { environment } from "@/lib/env.ts";
-import { KvStore } from "@/lib/kv_store.ts";
-import type { Store } from "@/lib/store.ts";
+import { Store } from "@/lib/store.ts";
 
 let storePromise: Promise<Store> | null = null;
 
@@ -43,7 +42,7 @@ export async function resolveKvPath(options: { createIfMissing?: boolean } = {})
 }
 
 export function getStore(): Promise<Store> {
-  storePromise ??= resolveKvPath().then((path) => KvStore.create(path));
+  storePromise ??= resolveKvPath().then((path) => Store.open(path));
   return storePromise;
 }
 
@@ -51,6 +50,6 @@ export function getStore(): Promise<Store> {
 export async function closeStoreForTests(): Promise<void> {
   if (!storePromise) return;
   const store = await storePromise;
-  if ("close" in store && typeof store.close === "function") store.close();
+  store.close();
   storePromise = null;
 }

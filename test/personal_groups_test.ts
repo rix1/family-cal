@@ -1,9 +1,14 @@
 import { closeStoreForTests, getStore } from "../lib/db.ts";
-import { NEW_BRANCH_PREFIX, PERSONAL_AFFILIATION } from "../lib/groups.ts";
+import {
+  ensureBranch,
+  ensurePersonalGroup,
+  NEW_BRANCH_PREFIX,
+  PERSONAL_AFFILIATION,
+} from "../lib/groups.ts";
 import { isPersonalGroup } from "../lib/model.ts";
 import { calendarViewData } from "../lib/view_data.ts";
 import { assert, assertEquals, assertStringIncludes } from "./asserts.ts";
-import { populateTestStore, TEST_GROUPS } from "./fixtures.ts";
+import { memoryStore, populateTestStore, TEST_GROUPS, TEST_VIEWERS } from "./fixtures.ts";
 
 Deno.env.set("KV_PATH", ":memory:");
 
@@ -280,4 +285,33 @@ routeTest("admin group save keeps personal lists despite full replacement", asyn
   const after = await store.listGroups();
   assertEquals(after.filter(isPersonalGroup).length, 1);
   assertEquals(after.filter((g) => !isPersonalGroup(g)).length, TEST_GROUPS.length);
+});
+
+Deno.test("branches created at the same time are all kept, and the same one only once", async () => {
+  const store = await memoryStore([], TEST_GROUPS, TEST_VIEWERS);
+  const [everyone, danish] = TEST_VIEWERS;
+  await Promise.all([
+    ensureBranch(store, everyone, "Bestemors side"),
+    ensureBranch(store, danish, "Svensk gren"),
+    ensureBranch(store, everyone, "Svensk gren"),
+    ensurePersonalGroup(store, danish),
+    ensurePersonalGroup(store, danish),
+  ]);
+
+  const labels = (await store.listGroups()).map(({ label }) => label).sort();
+  assertEquals(labels, [
+    "Bestemors side",
+    "Danish family",
+    "Danishs folk",
+    "Family",
+    "Svensk gren",
+  ]);
+  // Following is a read-then-write too: neither new branch was lost.
+  assertEquals((await store.getViewer(everyone.token))?.groups, [
+    "bestemors-side",
+    "dk",
+    "no",
+    "svensk-gren",
+  ]);
+  assertEquals((await store.getViewer(danish.token))?.groups.includes("svensk-gren"), true);
 });

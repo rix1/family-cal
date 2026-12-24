@@ -4,6 +4,7 @@ import { createViewer } from "@/lib/access_links.ts";
 import { getStore } from "@/lib/db.ts";
 import { t } from "@/lib/i18n.ts";
 import { emailInUse } from "@/lib/login.ts";
+import { redeemInvite } from "@/lib/invites.ts";
 import { inviteIsActive, isPersonalGroup } from "@/lib/model.ts";
 import { normalizeEmail } from "@/lib/newsletter.ts";
 import { memberNamesByGroup, ValidationError } from "@/lib/people.ts";
@@ -72,9 +73,9 @@ export const handlers = define.handlers({
     // viewers here (that would let a redeemer lock out an admin). Each signup is
     // an independent capability; the viewer token makes the audit entry unambiguous.
     const viewer = createViewer({ name, email, groups, isAdmin: invite.isAdmin });
-    await store.upsertViewer(viewer);
-    // Count this redemption so a signup limit (if set) is enforced on the next open.
-    await store.upsertInvite({ ...invite, uses: (invite.uses ?? 0) + 1 });
+    if (!await redeemInvite(store, invite.token, viewer)) {
+      throw new HttpError(410, t("invite.error.expired"));
+    }
     await store.appendAudit({
       at: new Date().toISOString(),
       actor: name,

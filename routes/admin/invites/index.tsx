@@ -46,8 +46,12 @@ export const handlers = define.handlers({
       if (!token) throw new HttpError(400, "Invite token is required.");
       const invite = await store.getInvite(token);
       if (!invite) throw new HttpError(404, "Invite was not found.");
-      if (inviteIsActive(invite)) {
-        await store.upsertInvite({ ...invite, expiresAt: new Date().toISOString() });
+      const expired = await store.updateInvite(
+        token,
+        (current) =>
+          inviteIsActive(current) ? { ...current, expiresAt: new Date().toISOString() } : null,
+      );
+      if (expired) {
         await store.appendAudit({
           at: new Date().toISOString(),
           actor: viewer.name,

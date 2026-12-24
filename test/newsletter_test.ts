@@ -30,8 +30,8 @@ import {
 } from "../lib/newsletter.ts";
 import type { EmailMessage, EmailSender } from "../lib/email.ts";
 import type { IntroWriter } from "../lib/intro_writer.ts";
-import { SeedStore } from "../lib/store.ts";
 import { assert, assertEquals, assertRejects, assertStringIncludes } from "./asserts.ts";
+import { memoryStore } from "./fixtures.ts";
 
 /** Captures every message instead of sending. */
 class FakeEmailSender implements EmailSender {
@@ -291,7 +291,7 @@ Deno.test("segments derive from active subscribers and their followed groups", (
 });
 
 Deno.test("draft generation skips segments without birthdays and has no idempotency key", async () => {
-  const store = new SeedStore(PEOPLE, GROUPS, [
+  const store = await memoryStore(PEOPLE, GROUPS, [
     subscriber("a1", "Anna", "anna@example.com", ["berg-siden", "dahl-siden"]),
     subscriber("b1", "Bo", "bo@example.com", ["dahl-siden"]),
     subscriber("e1", "Eli", "eli@example.com", ["berg-siden"]),
@@ -313,7 +313,7 @@ Deno.test("draft generation skips segments without birthdays and has no idempote
 });
 
 Deno.test("draft generation also covers segments with only a remembrance or an occasion", async () => {
-  const store = new SeedStore(
+  const store = await memoryStore(
     [...PEOPLE, ...REMEMBERED],
     GROUPS,
     [subscriber("a1", "Anna", "anna@example.com", ["berg-siden"])],
@@ -338,7 +338,7 @@ Deno.test("draft generation also covers segments with only a remembrance or an o
 });
 
 Deno.test("drafts (and sent records) can be deleted", async () => {
-  const store = new SeedStore(PEOPLE, GROUPS, [
+  const store = await memoryStore(PEOPLE, GROUPS, [
     subscriber("a1", "Anna", "anna@example.com", ["berg-siden"]),
   ]);
   const [draft] = await generateDraftsForMonth(store, JUNE, "Admin");
@@ -355,7 +355,7 @@ Deno.test("drafts (and sent records) can be deleted", async () => {
 });
 
 Deno.test("missingSegments names segments with birthdays but no draft yet", async () => {
-  const store = new SeedStore(PEOPLE, GROUPS, [
+  const store = await memoryStore(PEOPLE, GROUPS, [
     subscriber("a1", "Anna", "anna@example.com", ["berg-siden", "dahl-siden"]),
     subscriber("b1", "Bo", "bo@example.com", ["dahl-siden"]),
     subscriber("e1", "Eli", "eli@example.com", ["berg-siden"]),
@@ -372,7 +372,7 @@ Deno.test("missingSegments names segments with birthdays but no draft yet", asyn
 });
 
 Deno.test("manual edits persist; regeneration discards them after confirmation", async () => {
-  const store = new SeedStore(PEOPLE, GROUPS, [
+  const store = await memoryStore(PEOPLE, GROUPS, [
     subscriber("a1", "Anna", "anna@example.com", ["berg-siden"]),
   ]);
   const [draft] = await generateDraftsForMonth(store, JUNE, "Admin");
@@ -394,7 +394,7 @@ Deno.test("manual edits persist; regeneration discards them after confirmation",
 });
 
 Deno.test("regenerateDraft reports progress milestones in order (drives the UI checklist)", async () => {
-  const store = new SeedStore(PEOPLE, GROUPS, [
+  const store = await memoryStore(PEOPLE, GROUPS, [
     subscriber("a1", "Anna", "anna@example.com", ["berg-siden"]),
   ]);
   const [draft] = await generateDraftsForMonth(store, JUNE, "Admin");
@@ -404,7 +404,7 @@ Deno.test("regenerateDraft reports progress milestones in order (drives the UI c
 });
 
 Deno.test("title: model suggestion is stored; manual edits and clearing work", async () => {
-  const store = new SeedStore(PEOPLE, GROUPS, [
+  const store = await memoryStore(PEOPLE, GROUPS, [
     subscriber("a1", "Anna", "anna@example.com", ["berg-siden"]),
   ]);
   const titled: IntroWriter = {
@@ -436,7 +436,7 @@ Deno.test("title: model suggestion is stored; manual edits and clearing work", a
 });
 
 Deno.test("recipients stay dynamic until sent; sent drafts are immutable", async () => {
-  const store = new SeedStore(PEOPLE, GROUPS, [
+  const store = await memoryStore(PEOPLE, GROUPS, [
     subscriber("a1", "Anna", "anna@example.com", ["berg-siden"]),
   ]);
   const [draft] = await generateDraftsForMonth(store, JUNE, "Admin");
@@ -477,7 +477,7 @@ Deno.test("subscribing uses the profile email, toggles, and audits", async () =>
     groups: ["berg-siden"],
     isAdmin: false,
   };
-  const store = new SeedStore(PEOPLE, GROUPS, [anna, noEmail]);
+  const store = await memoryStore(PEOPLE, GROUPS, [anna, noEmail]);
 
   // Cannot subscribe without a profile email.
   await assertRejects(() => setNewsletterPreference(store, noEmail));
@@ -500,7 +500,7 @@ Deno.test("subscribing uses the profile email, toggles, and audits", async () =>
 });
 
 Deno.test("the intro writer fills the prose; failures fall back to the placeholder", async () => {
-  const store = new SeedStore(PEOPLE, GROUPS, [
+  const store = await memoryStore(PEOPLE, GROUPS, [
     subscriber("a1", "Anna", "anna@example.com", ["berg-siden"]),
   ]);
   const [withAi] = await generateDraftsForMonth(store, JUNE, "Admin", fixedIntro);
@@ -518,7 +518,7 @@ Deno.test("the intro writer fills the prose; failures fall back to the placehold
   );
 
   const failing: IntroWriter = { write: () => Promise.reject(new Error("boom")) };
-  const store2 = new SeedStore(PEOPLE, GROUPS, [
+  const store2 = await memoryStore(PEOPLE, GROUPS, [
     subscriber("a1", "Anna", "anna@example.com", ["berg-siden"]),
   ]);
   const [fallback] = await generateDraftsForMonth(store2, JUNE, "Admin", failing);
@@ -526,7 +526,7 @@ Deno.test("the intro writer fills the prose; failures fall back to the placehold
 });
 
 Deno.test("generateMissingDrafts is idempotent", async () => {
-  const store = new SeedStore(PEOPLE, GROUPS, [
+  const store = await memoryStore(PEOPLE, GROUPS, [
     subscriber("a1", "Anna", "anna@example.com", ["berg-siden"]),
   ]);
   const first = await generateMissingDrafts(store, JUNE, "Scheduler");
@@ -537,7 +537,7 @@ Deno.test("generateMissingDrafts is idempotent", async () => {
 });
 
 Deno.test("sendDraft emails each recipient with an unsubscribe footer, then freezes", async () => {
-  const store = new SeedStore(PEOPLE, GROUPS, [
+  const store = await memoryStore(PEOPLE, GROUPS, [
     subscriber("a1", "Anna", "anna@example.com", ["berg-siden"]),
     subscriber("z1", "Solveig", "solveig@example.com", ["berg-siden"]),
   ]);
@@ -559,7 +559,7 @@ Deno.test("sendDraft emails each recipient with an unsubscribe footer, then free
 });
 
 Deno.test("sendTestDraft delivers a [Test] preview to one address without freezing", async () => {
-  const store = new SeedStore(PEOPLE, GROUPS, [
+  const store = await memoryStore(PEOPLE, GROUPS, [
     subscriber("a1", "Anna", "anna@example.com", ["berg-siden"]),
   ]);
   const [draft] = await generateDraftsForMonth(store, JUNE, "Admin");
@@ -582,7 +582,7 @@ Deno.test("sendTestDraft delivers a [Test] preview to one address without freezi
 });
 
 Deno.test("sendDraft wraps the body in the local HTML template with month-derived chrome", async () => {
-  const store = new SeedStore(PEOPLE, GROUPS, [
+  const store = await memoryStore(PEOPLE, GROUPS, [
     subscriber("a1", "Anna", "anna@example.com", ["berg-siden"]),
   ]);
   const [draft] = await generateDraftsForMonth(store, JUNE, "Admin");
@@ -604,7 +604,7 @@ Deno.test("link rotation carries the latest newsletter preference forward", asyn
   const older = subscriber("o1", "Anna Berg", "anna@example.com", ["berg-siden"]);
   const newer = subscriber("n1", "Anna Berg", "anna2@example.com", ["dahl-siden"]);
   newer.newsletter!.updatedAt = "2026-05-01T00:00:00.000Z";
-  const store = new SeedStore([], GROUPS, [older, newer]);
+  const store = await memoryStore([], GROUPS, [older, newer]);
 
   const replacement = createViewer({
     name: "anna berg",

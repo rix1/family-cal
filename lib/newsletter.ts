@@ -945,15 +945,15 @@ export async function setNewsletterPreference(store: Store, viewer: Viewer): Pro
   const email = normalizeEmail(viewer.email);
 
   const now = new Date().toISOString();
-  const next: Viewer = {
-    ...viewer,
+  const next = await store.updateViewer(viewer.token, (current) => ({
+    ...current,
     newsletter: {
       email,
-      subscribedAt: viewer.newsletter?.subscribedAt ?? now,
+      subscribedAt: current.newsletter?.subscribedAt ?? now,
       updatedAt: now,
     },
-  };
-  await store.upsertViewer(next);
+  }));
+  if (!next) throw new ValidationError("viewer not found");
   await store.appendAudit({
     at: now,
     actor: viewer.name,
@@ -974,9 +974,8 @@ export async function clearNewsletterPreference(
   actor = viewer.name,
 ): Promise<Viewer> {
   if (!viewer.newsletter) return viewer;
-  const { newsletter: _, ...rest } = viewer;
-  const next: Viewer = { ...rest };
-  await store.upsertViewer(next);
+  const next = await store.updateViewer(viewer.token, ({ newsletter: _, ...rest }) => rest);
+  if (!next) throw new ValidationError("viewer not found");
   await store.appendAudit({
     at: new Date().toISOString(),
     actor,

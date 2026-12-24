@@ -1,12 +1,12 @@
-import { KvStore } from "../lib/kv_store.ts";
+import { Store } from "../lib/store.ts";
 import { assert, assertEquals } from "./asserts.ts";
 
-async function freshStore(): Promise<KvStore> {
+async function freshStore(): Promise<Store> {
   // ":memory:" gives each test an isolated, ephemeral KV.
-  return await KvStore.create(":memory:");
+  return await Store.open(":memory:");
 }
 
-Deno.test("KvStore is empty on first open", async () => {
+Deno.test("Store is empty on first open", async () => {
   const store = await freshStore();
   try {
     assertEquals(await store.listPeople(), []);
@@ -20,7 +20,7 @@ Deno.test("KvStore is empty on first open", async () => {
   }
 });
 
-Deno.test("KvStore upsert/get/delete round-trips a person", async () => {
+Deno.test("Store upsert/get/delete round-trips a person", async () => {
   const store = await freshStore();
   try {
     await store.upsertPerson({
@@ -50,7 +50,7 @@ Deno.test("KvStore upsert/get/delete round-trips a person", async () => {
   }
 });
 
-Deno.test("KvStore setGroups replaces group configuration", async () => {
+Deno.test("Store setGroups replaces group configuration", async () => {
   const store = await freshStore();
   try {
     await store.setGroups([{ key: "family", label: "Family", color: "teal" }]);
@@ -60,7 +60,7 @@ Deno.test("KvStore setGroups replaces group configuration", async () => {
   }
 });
 
-Deno.test("KvStore audit is most-recent-first", async () => {
+Deno.test("Store audit is most-recent-first", async () => {
   const store = await freshStore();
   try {
     await store.appendAudit({
@@ -84,7 +84,7 @@ Deno.test("KvStore audit is most-recent-first", async () => {
   }
 });
 
-Deno.test("KvStore upsertViewer persists issued capabilities", async () => {
+Deno.test("Store upsertViewer persists issued capabilities", async () => {
   const store = await freshStore();
   try {
     await store.upsertViewer({
@@ -108,7 +108,7 @@ Deno.test("KvStore upsertViewer persists issued capabilities", async () => {
   }
 });
 
-Deno.test("KvStore persists newsletter drafts", async () => {
+Deno.test("Store persists newsletter drafts", async () => {
   const store = await freshStore();
   try {
     assertEquals(await store.listNewsletterDrafts(), []);
@@ -134,7 +134,7 @@ Deno.test("KvStore persists newsletter drafts", async () => {
   }
 });
 
-Deno.test("KvStore persists invite capabilities", async () => {
+Deno.test("Store persists invite capabilities", async () => {
   const store = await freshStore();
   try {
     const invite = {
@@ -153,7 +153,7 @@ Deno.test("KvStore persists invite capabilities", async () => {
   }
 });
 
-Deno.test("KvStore round-trips passkeys", async () => {
+Deno.test("Store round-trips passkeys", async () => {
   const store = await freshStore();
   try {
     const passkey = {
@@ -177,7 +177,7 @@ Deno.test("KvStore round-trips passkeys", async () => {
   }
 });
 
-Deno.test("KvStore round-trips login tokens", async () => {
+Deno.test("Store round-trips login tokens", async () => {
   const store = await freshStore();
   try {
     const loginToken = {
@@ -190,8 +190,42 @@ Deno.test("KvStore round-trips login tokens", async () => {
     assertEquals(await store.getLoginToken("magic"), null);
     await store.upsertLoginToken(loginToken);
     assertEquals(await store.getLoginToken("magic"), loginToken);
-    await store.deleteLoginToken("magic");
-    assertEquals(await store.getLoginToken("magic"), null);
+  } finally {
+    store.close();
+  }
+});
+
+Deno.test("concurrent updates of one record all land, each on the newest version", async () => {
+  const store = await freshStore();
+  try {
+    await store.setGroups([]);
+    const keys = Array.from({ length: 25 }, (_, index) => `gren-${index}`);
+    await Promise.all(
+      keys.map((key) =>
+        store.updateGroups((groups) => [...groups, { key, label: key, color: "blue" }])
+      ),
+    );
+    assertEquals((await store.listGroups()).map(({ key }) => key).sort(), [...keys].sort());
+  } finally {
+    store.close();
+  }
+});
+
+Deno.test("an update leaves missing and declined records alone", async () => {
+  const store = await freshStore();
+  try {
+    assertEquals(await store.updateViewer("missing", (viewer) => ({ ...viewer, name: "X" })), null);
+    assertEquals(await store.listViewers(), []);
+
+    await store.upsertViewer({
+      token: "kari",
+      name: "Kari",
+      email: "kari@example.com",
+      groups: [],
+      isAdmin: false,
+    });
+    assertEquals(await store.updateViewer("kari", () => null), null);
+    assertEquals((await store.getViewer("kari"))?.name, "Kari");
   } finally {
     store.close();
   }

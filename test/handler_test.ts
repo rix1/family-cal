@@ -21,10 +21,8 @@ const adminGroupsRoute = await import("../routes/admin/groups/index.tsx");
 const adminInvitesRoute = await import("../routes/admin/invites/index.tsx");
 const adminPeopleRoute = await import("../routes/admin/people/index.tsx");
 const adminViewersRoute = await import("../routes/admin/viewers/index.tsx");
-const dataRoute = await import("../routes/api/data/[token].ts");
 const peopleRoute = await import("../routes/api/people/[token].ts");
 const eventsRoute = await import("../routes/api/events/[token].ts");
-const auditRoute = await import("../routes/api/audit/[token].ts");
 const welcomeRoute = await import("../routes/api/welcome.ts");
 const calRoute = await import("../routes/cal/[token].ics.ts");
 const main = await import("../main.ts");
@@ -133,23 +131,6 @@ routeTest("scoped token subsets people; unknown token is 404", async () => {
   await bad.text();
 });
 
-routeTest("GET /api/data/<token> scopes data and rejects unknown tokens", async () => {
-  const res = await dataRoute.handler.GET(
-    ctx("http://localhost/api/data/view-dk", {}, { token: "view-dk" }),
-  );
-  assertEquals(res.status, 200);
-  const data = await res.json();
-  assert(Array.isArray(data.people) && data.people.length > 0);
-  assert(data.people.every((person: { affiliation: string }) => person.affiliation === "dk"));
-  assert(data.groups && Object.keys(data.groups).length === 2);
-  assert(Array.isArray(data.holidays) && data.holidays.length > 0);
-
-  const bad = await dataRoute.handler.GET(
-    ctx("http://localhost/api/data/nope", {}, { token: "nope" }),
-  );
-  assertEquals(bad.status, 404);
-});
-
 routeTest(
   "admin token persists and attributes changes, member token cannot bulk-replace",
   async () => {
@@ -191,14 +172,9 @@ routeTest(
     const { people } = await res.json();
     assertEquals(people.length, 1);
 
-    const audit = await (
-      await auditRoute.handler.GET(
-        ctx("http://localhost/api/audit/admin", {}, { token: "admin" }),
-      )
-    ).json();
-    assert(audit.audit.length > 0, "changes should be audited");
-    assert(audit.audit.some((a: { action: string }) => a.action === "delete"));
-    assert(audit.audit.every((a: { actor: string }) => a.actor === "Family admin"));
+    const audit = await (await getStore()).listAudit();
+    assert(audit.some((entry) => entry.action === "delete"), "changes should be audited");
+    assert(audit.every((entry) => entry.actor === "Family admin"));
   },
 );
 
@@ -814,12 +790,6 @@ routeTest("expired capabilities return a specific expired response", async () =>
     isAdmin: true,
     expiredAt: "2026-06-06T12:00:00Z",
   });
-
-  const data = await dataRoute.handler.GET(
-    ctx("http://localhost/api/data/expired", {}, { token: "expired" }),
-  );
-  assertEquals(data.status, 410);
-  assertStringIncludes((await data.json()).error, "expired");
 
   const calendar = await calRoute.handler.GET(
     ctx("http://localhost/cal/expired.ics", {}, { token: "expired" }),

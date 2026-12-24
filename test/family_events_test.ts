@@ -3,8 +3,8 @@ import { addEvent, normalizeEvent } from "@/lib/family_events.ts";
 import { occasionEvents } from "@/lib/events.ts";
 import { ValidationError } from "@/lib/people.ts";
 import type { FamilyEvent, Person } from "@/lib/model.ts";
-import { SeedStore } from "@/lib/store.ts";
 import { calendarViewData } from "@/lib/view_data.ts";
+import { memoryStore } from "./fixtures.ts";
 
 const people: Person[] = [
   { id: "solveig", name: "Solveig", born: "1992-05-13", died: null, affiliation: "no", notes: "" },
@@ -94,7 +94,7 @@ Deno.test("calendarViewData subsets events by the viewer's groups", async () => 
     groups: ["no"],
     notes: "",
   };
-  const store = new SeedStore(
+  const store = await memoryStore(
     people,
     [{ key: "no", label: "Norge", color: "blue" }, { key: "dk", label: "Danmark", color: "rose" }],
     [],
@@ -113,7 +113,7 @@ Deno.test("calendarViewData subsets events by the viewer's groups", async () => 
 });
 
 Deno.test("addEvent validates, stores and audits a new event", async () => {
-  const store = new SeedStore(
+  const store = await memoryStore(
     [],
     [{ key: "no", label: "Norge", color: "blue" }],
     [],

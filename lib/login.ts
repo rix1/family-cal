@@ -173,7 +173,10 @@ export async function signOutEverywhere(
   for (const other of await store.listViewers()) {
     if (other.token === replacement.token || !viewerIsActive(other)) continue;
     if (viewerEmail(other) === email) {
-      await store.upsertViewer({ ...other, expiredAt: nowIso });
+      await store.updateViewer(
+        other.token,
+        (current) => viewerIsActive(current) ? { ...current, expiredAt: nowIso } : null,
+      );
     }
   }
   await store.appendAudit({
@@ -197,16 +200,18 @@ export async function completeLogin(
   userAgent: string | null = null,
   now = new Date(),
 ): Promise<Viewer> {
-  if (!loginTokenIsActive(loginToken, now)) {
-    throw new ValidationError("this sign-in link is invalid or has expired");
-  }
   const target = await store.getViewer(loginToken.viewerToken);
   if (!target || !viewerIsActive(target)) {
     throw new ValidationError("this sign-in link is no longer valid");
   }
 
   const nowIso = now.toISOString();
-  await store.upsertLoginToken({ ...loginToken, usedAt: nowIso });
+  // Claim it in one step: of two devices opening the link at once, one gets in.
+  const claimed = await store.updateLoginToken(
+    loginToken.token,
+    (current) => loginTokenIsActive(current, now) ? { ...current, usedAt: nowIso } : null,
+  );
+  if (!claimed) throw new ValidationError("this sign-in link is invalid or has expired");
   await store.appendAudit({
     at: nowIso,
     actor: target.name,

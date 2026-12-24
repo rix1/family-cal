@@ -44,8 +44,14 @@ export function createViewer(options: AccessLinkOptions): Viewer {
  */
 export async function ensureFeedToken(store: Store, viewer: Viewer): Promise<string> {
   if (viewer.feedToken) return viewer.feedToken;
-  const feedToken = randomToken();
-  await store.upsertViewer({ ...viewer, feedToken });
+  let feedToken = randomToken();
+  await store.updateViewer(viewer.token, (current) => {
+    if (current.feedToken) {
+      feedToken = current.feedToken;
+      return null;
+    }
+    return { ...current, feedToken };
+  });
   return feedToken;
 }
 
@@ -67,8 +73,11 @@ export async function setViewerGroups(
   for (const group of next) {
     if (!known.has(group)) throw new ValidationError(`unknown group "${group}"`);
   }
-  const updated: Viewer = { ...viewer, groups: next };
-  await store.upsertViewer(updated);
+  const updated = await store.updateViewer(viewer.token, (current) => ({
+    ...current,
+    groups: next,
+  }));
+  if (!updated) throw new ValidationError("viewer not found");
   await store.appendAudit({
     at: new Date().toISOString(),
     actor: viewer.name,
@@ -119,7 +128,10 @@ export async function expirePreviousViewerLinks(
   const inheritedFeedToken = matching.find((existing) => existing.feedToken)?.feedToken;
   if (inheritedFeedToken) viewer.feedToken = inheritedFeedToken;
   for (const existing of matching) {
-    await store.upsertViewer({ ...existing, expiredAt });
+    await store.updateViewer(
+      existing.token,
+      (current) => viewerIsActive(current) ? { ...current, expiredAt } : null,
+    );
   }
   return matching;
 }

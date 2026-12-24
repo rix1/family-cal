@@ -7,9 +7,9 @@
  */
 
 import { resolveKvPath } from "@/lib/db.ts";
-import { KvStore } from "@/lib/kv_store.ts";
+import { Store } from "@/lib/store.ts";
 
-const store = await KvStore.create(await resolveKvPath());
+const store = await Store.open(await resolveKvPath());
 try {
   const viewers = await store.listViewers();
   if (!Deno.args.includes("--yes")) {

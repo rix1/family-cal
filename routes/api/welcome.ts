@@ -34,15 +34,21 @@ export const handler = define.handlers({
       return json({ subscribed: true });
     }
     if (payload.action === "done") {
-      if (!viewer.welcomedAt) {
-        await store.upsertViewer({ ...viewer, welcomedAt: new Date().toISOString() });
-      }
+      await store.updateViewer(
+        viewer.token,
+        (current) =>
+          current.welcomedAt ? null : { ...current, welcomedAt: new Date().toISOString() },
+      );
       return json({ done: true });
     }
     if (payload.action === "dismiss-checklist") {
-      if (!viewer.checklistDismissedAt) {
-        await store.upsertViewer({ ...viewer, checklistDismissedAt: new Date().toISOString() });
-      }
+      await store.updateViewer(
+        viewer.token,
+        (current) =>
+          current.checklistDismissedAt
+            ? null
+            : { ...current, checklistDismissedAt: new Date().toISOString() },
+      );
       return json({ dismissed: true });
     }
     return json({ error: "unknown action" }, 400);

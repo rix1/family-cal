@@ -71,8 +71,12 @@ export const handlers = define.handlers({
       }
       const viewer = await store.getViewer(token);
       if (!viewer) throw new HttpError(404, "Viewer link was not found.");
-      if (viewerIsActive(viewer)) {
-        await store.upsertViewer({ ...viewer, expiredAt: new Date().toISOString() });
+      const expired = await store.updateViewer(
+        token,
+        (current) =>
+          viewerIsActive(current) ? { ...current, expiredAt: new Date().toISOString() } : null,
+      );
+      if (expired) {
         await store.appendAudit({
           at: new Date().toISOString(),
           actor: actor.name,

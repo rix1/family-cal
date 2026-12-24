@@ -1,13 +1,12 @@
 import { buildFeed, feedEtag } from "../lib/feed.ts";
-import { SeedStore } from "../lib/store.ts";
 import { assert, assertEquals, assertStringIncludes } from "./asserts.ts";
-import { TEST_GROUPS, TEST_PEOPLE, TEST_VIEWERS } from "./fixtures.ts";
+import { memoryStore, TEST_GROUPS, TEST_PEOPLE, TEST_VIEWERS } from "./fixtures.ts";
 
 const fixedNow = new Date(Date.UTC(2026, 5, 1));
 const fixedStamp = new Date(Date.UTC(2026, 5, 1, 0, 0, 0));
 
 Deno.test("buildFeed produces a well-formed calendar from the seed store", async () => {
-  const ics = await buildFeed(new SeedStore(TEST_PEOPLE, TEST_GROUPS, TEST_VIEWERS), {
+  const ics = await buildFeed(await memoryStore(TEST_PEOPLE, TEST_GROUPS, TEST_VIEWERS), {
     now: fixedNow,
     dtstamp: fixedStamp,
   });
@@ -34,7 +33,7 @@ Deno.test("buildFeed produces a well-formed calendar from the seed store", async
 });
 
 Deno.test("buildFeed group filter subsets people (the per-viewer seam)", async () => {
-  const dkOnly = await buildFeed(new SeedStore(TEST_PEOPLE, TEST_GROUPS, TEST_VIEWERS), {
+  const dkOnly = await buildFeed(await memoryStore(TEST_PEOPLE, TEST_GROUPS, TEST_VIEWERS), {
     groups: ["dk"],
     now: fixedNow,
     dtstamp: fixedStamp,
@@ -47,7 +46,7 @@ Deno.test("buildFeed group filter subsets people (the per-viewer seam)", async (
 });
 
 Deno.test("feedEtag is deterministic and tracks content, not timestamps", async () => {
-  const store = new SeedStore(TEST_PEOPLE, TEST_GROUPS, TEST_VIEWERS);
+  const store = await memoryStore(TEST_PEOPLE, TEST_GROUPS, TEST_VIEWERS);
   const first = await feedEtag(store, { now: fixedNow });
   assert(/^"[0-9a-f]{32}"$/.test(first), "quoted hex etag for HTTP headers");
   assertEquals(await feedEtag(store, { now: fixedNow }), first, "same content, same tag");
@@ -67,7 +66,7 @@ Deno.test("feedEtag is deterministic and tracks content, not timestamps", async 
 });
 
 Deno.test("buildFeed holiday window scales with past/future years", async () => {
-  const wide = await buildFeed(new SeedStore(TEST_PEOPLE, TEST_GROUPS, TEST_VIEWERS), {
+  const wide = await buildFeed(await memoryStore(TEST_PEOPLE, TEST_GROUPS, TEST_VIEWERS), {
     now: fixedNow,
     dtstamp: fixedStamp,
     pastYears: 0,

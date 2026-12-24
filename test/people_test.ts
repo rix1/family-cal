@@ -5,9 +5,8 @@ import {
   updatePerson,
   ValidationError,
 } from "../lib/people.ts";
-import { SeedStore } from "../lib/store.ts";
 import { assert, assertEquals } from "./asserts.ts";
-import { TEST_GROUPS, TEST_PEOPLE, TEST_VIEWERS } from "./fixtures.ts";
+import { memoryStore, TEST_GROUPS, TEST_PEOPLE, TEST_VIEWERS } from "./fixtures.ts";
 
 const groups = new Set(["no", "dk"]);
 
@@ -83,7 +82,7 @@ Deno.test("normalizePerson rejects MM-DD as a death date", () => {
 });
 
 Deno.test("applyPeople performs a full replace with audit", async () => {
-  const store = new SeedStore(TEST_PEOPLE, TEST_GROUPS, TEST_VIEWERS);
+  const store = await memoryStore(TEST_PEOPLE, TEST_GROUPS, TEST_VIEWERS);
   const before = (await store.listPeople()).length;
   assert(before > 2);
 
@@ -105,7 +104,7 @@ Deno.test("applyPeople performs a full replace with audit", async () => {
 });
 
 Deno.test("applyPeople rejects duplicate ids", async () => {
-  const store = new SeedStore(TEST_PEOPLE, TEST_GROUPS, TEST_VIEWERS);
+  const store = await memoryStore(TEST_PEOPLE, TEST_GROUPS, TEST_VIEWERS);
   let threw = false;
   try {
     await applyPeople(
@@ -120,7 +119,7 @@ Deno.test("applyPeople rejects duplicate ids", async () => {
 });
 
 Deno.test("addPerson creates one person, assigns an id, and audits a create", async () => {
-  const store = new SeedStore(TEST_PEOPLE, TEST_GROUPS, TEST_VIEWERS);
+  const store = await memoryStore(TEST_PEOPLE, TEST_GROUPS, TEST_VIEWERS);
   const before = (await store.listPeople()).length;
 
   const created = await addPerson(
@@ -140,7 +139,7 @@ Deno.test("addPerson creates one person, assigns an id, and audits a create", as
 });
 
 Deno.test("addPerson rejects a duplicate id and an empty name", async () => {
-  const store = new SeedStore(TEST_PEOPLE, TEST_GROUPS, TEST_VIEWERS);
+  const store = await memoryStore(TEST_PEOPLE, TEST_GROUPS, TEST_VIEWERS);
   let threw = false;
   try {
     await addPerson(store, { id: "solveig", name: "Clash", affiliation: "no" }, "x");
@@ -159,7 +158,7 @@ Deno.test("addPerson rejects a duplicate id and an empty name", async () => {
 });
 
 Deno.test("updatePerson changes one person and audits the editor", async () => {
-  const store = new SeedStore(TEST_PEOPLE, TEST_GROUPS, TEST_VIEWERS);
+  const store = await memoryStore(TEST_PEOPLE, TEST_GROUPS, TEST_VIEWERS);
   const before = (await store.listPeople()).length;
   const updated = await updatePerson(
     store,

@@ -34,7 +34,7 @@ export async function resolveKvPath(options: { createIfMissing?: boolean } = {})
     if (!exists) {
       throw new Error(
         `No dev database at ${path}. Run \`deno task subset\` to copy production, ` +
-          "or `ENVIRONMENT=DEV deno task seed` for a fresh one.",
+          "or `deno task seed` for a fresh one.",
       );
     }
   }

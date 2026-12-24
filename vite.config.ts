@@ -19,6 +19,16 @@ logger.warnOnce = (msg, options) => {
   warnOnce(msg, options);
 };
 
+// The production checkout is also where development happens, so family data,
+// secrets and old database copies lie beside the source. Setting `deny` replaces
+// Vite's own list; the first line repeats it.
+const NEVER_SERVED = [
+  ...[".env", ".env.*", "*.{crt,pem}", "**/.git/**"],
+  ...["**/.data/**", "*.sqlite3*", "*.db", "*.db-*", "*.partial"],
+  ...["*.csv", "_chat.txt", "**/seed/**", `${Deno.cwd()}/private/**`],
+  ...["*.key", "*.p12", "*.plist", "*.log", ".deploy-commit"],
+];
+
 export default defineConfig({
   customLogger: logger,
   // Baked into the bundles at build time so /health can report which commit is
@@ -29,6 +39,8 @@ export default defineConfig({
   plugins: [tailwindcss(), fresh()],
   server: {
     port: 8000,
-    host: "0.0.0.0",
+    // This machine only. `deno task dev:lan` opens it to phones on the same network.
+    host: "127.0.0.1",
+    fs: { deny: NEVER_SERVED },
   },
 });

@@ -1,6 +1,6 @@
 import { accessUrls, createViewer, expirePreviousViewerLinks } from "@/lib/access_links.ts";
-import { resolveKvPath } from "@/lib/db.ts";
 import { Store } from "@/lib/store.ts";
+import { runScript, writableDatabase } from "./target.ts";
 
 function option(name: string): string | undefined {
   const index = Deno.args.indexOf(name);
@@ -16,11 +16,7 @@ function usage(): never {
 
 if (Deno.args.includes("--help")) usage();
 
-// Issuing links is usually a testing action, so this script targets the dev
-// database unless --prod says otherwise — overriding whatever .env declares.
 const prod = Deno.args.includes("--prod");
-Deno.env.set("ENVIRONMENT", prod ? "PROD" : "DEV");
-
 const name = option("--name");
 const email = option("--email");
 if (!name || !email) usage();
@@ -40,25 +36,29 @@ const viewer = createViewer({
   isAdmin: Deno.args.includes("--admin"),
 });
 
-const store = await Store.open(await resolveKvPath());
-try {
-  const knownGroups = new Set((await store.listGroups()).map((group) => group.key));
-  const invalidGroups = groups.filter((group) => !knownGroups.has(group));
-  if (invalidGroups.length) {
-    console.error(`Unknown groups: ${invalidGroups.join(", ")}`);
-    Deno.exit(1);
-  }
+await runScript(async () => {
+  const store = await Store.open(
+    await writableDatabase({ action: `issue a link for ${name}` }),
+  );
+  try {
+    const knownGroups = new Set((await store.listGroups()).map((group) => group.key));
+    const invalidGroups = groups.filter((group) => !knownGroups.has(group));
+    if (invalidGroups.length) {
+      console.error(`Unknown groups: ${invalidGroups.join(", ")}`);
+      Deno.exit(1);
+    }
 
-  const matchingViewers = await expirePreviousViewerLinks(store, viewer);
-  await store.upsertViewer(viewer);
-  const urls = accessUrls(viewer, baseUrl);
-  console.log(`Issued ${prod ? "PROD" : "dev"} access for ${viewer.name}`);
-  if (matchingViewers.length) {
-    console.log(`Expired ${matchingViewers.length} previous link(s) for ${viewer.name}`);
+    const matchingViewers = await expirePreviousViewerLinks(store, viewer);
+    await store.upsertViewer(viewer);
+    const urls = accessUrls(viewer, baseUrl);
+    console.log(`Issued ${prod ? "PROD" : "dev"} access for ${viewer.name}`);
+    if (matchingViewers.length) {
+      console.log(`Expired ${matchingViewers.length} previous link(s) for ${viewer.name}`);
+    }
+    console.log(`Calendar: ${urls.calendar}`);
+    console.log(`iCal: ${urls.ical}`);
+    if (urls.admin) console.log(`Admin: ${urls.admin}`);
+  } finally {
+    store.close();
   }
-  console.log(`Calendar: ${urls.calendar}`);
-  console.log(`iCal: ${urls.ical}`);
-  if (urls.admin) console.log(`Admin: ${urls.admin}`);
-} finally {
-  store.close();
-}
+});

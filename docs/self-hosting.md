@@ -50,19 +50,63 @@ your init system. On macOS that's a per-user LaunchAgent, roughly:
 
 `RunAtLoad` + `KeepAlive` give start-at-login and restart-on-crash; on Linux use
 a systemd unit with `Restart=always`. Deploy updates with `deno task deploy` —
-it type-checks, tests, builds to `_prod/`, restarts the service, and gates on
-`/health` so a broken tree never replaces the running app (edit the `deploy`
-task in `deno.json` to match your service name).
+it type-checks, tests, builds to `_prod/`, backs up the database, restarts the
+service, and gates on `/health` (edit the `deploy` task in `deno.json` to match
+your service name). If the check, the build or the backup fails, the service is
+not restarted.
+
+`deno task start` listens on `127.0.0.1` only, so the calendar is reachable
+through the HTTPS origin in section 4 and not directly from the local network.
+If your service runs `deno serve` itself, give it `--host 127.0.0.1` too.
 
 Two scheduled jobs are worth adding (launchd calendar jobs or systemd timers —
 prefer schedulers that catch up runs missed while the machine slept, which cron
 does not):
 
 - **Nightly backup** — an online `sqlite3 .backup` of `.data/kv.sqlite3` into
-  any synced/offsite folder, pruned to the last ~30 copies.
+  any synced/offsite folder, pruned to the last ~30 copies. The backups a deploy
+  takes are on the same disk as the database, so they do not replace this.
 - **Monthly newsletter prepare** (optional) — `deno task prepare-newsletter`
   drafts the newsletter and emails admins a review link. Sending stays manual
   in `/admin/newsletters/`.
+
+### Rolling back
+
+A new version may upgrade the database when it starts, and an older version may
+not understand the result. So going back means putting back both the code and the
+data. Anything added to the calendar after the deploy is lost.
+
+Each deploy leaves `.data/backups/deploy-<time>-from-<commit>.sqlite3`, where
+`<commit>` is the version that was running until then. The newest 10 are kept.
+Pick the one from before the bad deploy, then:
+
+```sh
+# 1. Stop the service, so nothing writes to the database.
+launchctl bootout gui/$(id -u)/<your service>
+
+# 2. Move the current database aside. All three files belong together.
+mkdir -p .data/rolled-back
+mv .data/kv.sqlite3* .data/rolled-back/
+
+# 3. Put the backup in its place. Copy it, so the backup itself stays intact.
+cp .data/backups/deploy-<time>-from-<commit>.sqlite3 .data/kv.sqlite3
+
+# 4. Build the version that wrote it.
+git switch --detach <commit>
+deno install
+DEPLOY_COMMIT=$(git describe --always) deno task build --outDir _prod
+
+# 5. Start again and check that it answers with that commit.
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/<your service>.plist
+curl http://localhost:8000/health
+```
+
+If only the code is bad and the new version did not change how data is stored,
+skip steps 2 and 3 and nothing is lost. The release notes in the pull request say
+whether it did.
+
+To look at a backup without touching the live calendar, copy it somewhere else
+and point `KV_PATH` at the copy.
 
 ## 4. Public HTTPS origin
 
@@ -131,7 +175,8 @@ live logs) is in `deploy/grafana-dashboard-family-cal.json`.
 `seed/people.csv` is gitignored — your real family data stays local. Place your
 CSVs under `seed/` (see the tracked `seed/groups.csv` / `seed/viewers.csv` for
 the format, or `seed/demo/` for a complete fictional example) and run
-`deno task seed` once. Issue access links with `deno task issue-link`.
+`deno task seed --prod` once. Issue access links with
+`deno task issue-link --prod`.
 
 ## 8. Resilience checklist
 

@@ -747,7 +747,7 @@ html[data-theme="dark"] {
    The fake input's placeholder (ph) gives way to a name (t1/t2), the
    matching branch pill lights up (s1/s2), and the person's avatar pops
    in among that branch's members (n1/n2) while the row flashes a ring in
-   the branch color (g1/g2). Rikard lands in the teal branch, Dorthe in
+   the branch color (g1/g2). Emil lands in the teal branch, Astrid in
    the pink one; both stay put until everything clears at 90–95% so the
    loop restarts cleanly.
 
@@ -1049,7 +1049,7 @@ html[data-theme="dark"] {
     transition-duration: 1ms;
   }
 
-  /* Freeze-frame instead of the loop: the form filled in with Rikard,
+  /* Freeze-frame instead of the loop: the form filled in with Emil,
      his branch pill lit, and both arrivals already in their branch's
      avatar stack. Carets and pulses stay off. */
   .hiw-t1,

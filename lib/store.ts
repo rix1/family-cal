@@ -26,6 +26,8 @@ import type {
 import { requireCurrentSchema, upgradeSchema } from "./upgrade.ts";
 
 const PEOPLE = "people";
+/** Counts joint changes of people, so two of them can't be made at once. */
+const PEOPLE_TURN = "people_turn";
 const GROUPS = "groups";
 const MEMBERS = "members";
 const SESSIONS = "sessions";
@@ -148,6 +150,36 @@ export class Store {
 
   updatePerson(id: string, change: Change<Person>): Promise<Person | null> {
     return this.#updateExisting([PEOPLE, id], change);
+  }
+
+  /**
+   * Change people who depend on each other, all of them or none. `change` gets
+   * everyone and returns the records to write, or null to leave them all. Every
+   * change of parents or partners goes through here: these changes are made one
+   * at a time, so what `change` checked still holds when it is stored.
+   */
+  async updatePeople(
+    change: (people: Map<string, Person>) => Person[] | null,
+  ): Promise<Person[] | null> {
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      const turn = await this.#kv.get<number>([PEOPLE_TURN]);
+      const entries = new Map<string, Deno.KvEntry<Person>>();
+      for await (const entry of this.#kv.list<Person>({ prefix: [PEOPLE] })) {
+        entries.set(entry.value.id, entry);
+      }
+      const next = change(new Map([...entries].map(([id, entry]) => [id, entry.value])));
+      if (next === null) return null;
+      const operation = this.#kv.atomic().check(turn).set([PEOPLE_TURN], (turn.value ?? 0) + 1);
+      for (const person of next) {
+        const key = [PEOPLE, person.id];
+        operation
+          .check({ key, versionstamp: entries.get(person.id)?.versionstamp ?? null })
+          .set(key, person);
+      }
+      if ((await operation.commit()).ok) return next;
+      await new Promise((resolve) => setTimeout(resolve, Math.random() * Math.min(attempt, 20)));
+    }
+    throw new Error("Gave up updating people: too many concurrent writes");
   }
 
   async deletePerson(id: string): Promise<void> {

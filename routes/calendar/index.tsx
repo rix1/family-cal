@@ -35,6 +35,8 @@ export const handlers = define.handlers({
     const showWelcome = !viewer.welcomedAt || ctx.url.searchParams.get("welcome") === "1";
     return page({
       calendar,
+      // Only someone they still have access to.
+      me: calendar.people.find((person) => person.id === viewer.personId)?.id ?? null,
       viewerName: viewer.name,
       editUrl: viewer.isAdmin ? "/admin/" : undefined,
       saveUrl: "/api/people",
@@ -63,6 +65,7 @@ export default define.page<typeof handlers>(({ data }) => (
     <Calendar
       {...data.calendar}
       viewerName={data.viewerName}
+      me={data.me}
       editUrl={data.editUrl}
       saveUrl={data.saveUrl}
       eventsSaveUrl={data.eventsSaveUrl}

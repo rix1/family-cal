@@ -4,7 +4,7 @@
  * access.ts.
  */
 
-import { visibleGroups } from "./access.ts";
+import { accessibleKeys, visibleGroups } from "./access.ts";
 import { normalizeEmail } from "./email.ts";
 import {
   type Follow,
@@ -125,6 +125,25 @@ export async function removeAccess(store: Store, id: string, actor: string): Pro
     detail: `Expired access for ${removed.name}`,
   });
   return true;
+}
+
+/** Say which person in the calendar this member is, or null for none. */
+export async function setOwnPerson(
+  store: Store,
+  viewer: Viewer,
+  personId: string | null,
+): Promise<void> {
+  if (personId !== null) {
+    const person = await store.getPerson(personId);
+    const accessible = accessibleKeys(viewer, await store.listGroups());
+    if (!person || !accessible.has(person.affiliation)) {
+      throw new ValidationError("person not found", { key: "validation.personNotFound" });
+    }
+  }
+  await store.updateViewer(viewer.id, ({ personId: _, ...current }) => ({
+    ...current,
+    ...(personId === null ? {} : { personId }),
+  }));
 }
 
 /** The active members with this address; more than one when a couple shares it. */

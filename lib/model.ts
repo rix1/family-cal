@@ -32,6 +32,15 @@ export interface Person {
   affiliation: string;
   /** Free text for informal color ("praktikant for Sigurd"). */
   notes: string;
+  /**
+   * Ids of their parents: two at most, unless people with different access
+   * entered different ones. Change relations through lib/relations.ts, and
+   * leave out those a viewer can't see with `visiblePeople`. An id may point to
+   * someone who has been deleted; it is ignored, and works again if they return.
+   */
+  parents?: string[];
+  /** Ids of their partner, stored on both. One, with the same exception. */
+  partners?: string[];
 }
 
 export interface GroupInfo {
@@ -130,6 +139,8 @@ export interface Viewer {
    * under an earlier number no longer work. Absent = 0.
    */
   signInEpoch?: number;
+  /** The person in the calendar who is this member ("Dette er meg"). */
+  personId?: string;
   /** The secret part of the calendar subscription address. Read-only access, replaceable. */
   feedToken: string;
   /** Hashes of older calendar addresses that still work, until the address is replaced. */

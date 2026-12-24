@@ -34,6 +34,8 @@ const shownByDefault = (type: string) => type !== "memorial";
 
 interface CalendarProps extends CalendarViewData {
   viewerName: string;
+  /** The person who is this viewer, once they have said so. */
+  me?: string | null;
   editUrl?: string;
   saveUrl?: string;
   /** Editor endpoint for adding a single event (`/api/events`). */
@@ -61,6 +63,7 @@ export function Calendar({
   people: initialPeople,
   holidays,
   events: initialOccasions,
+  me: initialMe = null,
   editUrl,
   saveUrl,
   eventsSaveUrl,
@@ -77,6 +80,7 @@ export function Calendar({
   const [followedGroups, setFollowedGroups] = useState(initialFollowedGroups);
   const [personalKey, setPersonalKey] = useState(initialPersonalKey);
   const [people, setPeople] = useState(initialPeople);
+  const [me, setMe] = useState(initialMe);
   const [occasions, setOccasions] = useState(initialOccasions);
   const [checklistDismissed, setChecklistDismissed] = useState(initialChecklistDismissed);
   const [query, setQuery] = useState("");
@@ -169,12 +173,8 @@ export function Calendar({
   const openPerson = (person: ViewPerson) => sheet.show({ kind: "person", person });
   const openAdd = saveUrl || eventsSaveUrl ? () => sheet.show({ kind: "choose" }) : undefined;
 
-  function onPersonSaved(saved: ViewPerson, newGroup?: SavedGroup) {
-    setPeople((current) =>
-      current.some((p) => p.id === saved.id)
-        ? current.map((p) => (p.id === saved.id ? saved : p))
-        : [...current, saved]
-    );
+  function onPersonSaved(saved: ViewPerson, everyone: ViewPerson[], newGroup?: SavedGroup) {
+    setPeople(everyone);
     if (newGroup) {
       // The save created (or resolved to) a group this page didn't know about:
       // register it, follow it, and switch it on in the filter so the person
@@ -194,6 +194,23 @@ export function Calendar({
         ? t("calendar.toast.savedNewBranch", { name: saved.name, group: newGroup.label })
         : t("calendar.toast.saved", { name: saved.name }),
     );
+  }
+
+  async function saveMe(personId: string | null) {
+    try {
+      const response = await fetch("/api/me", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ personId }),
+      });
+      if (!response.ok) {
+        return setToast(t("common.error.saveFailed", { status: response.status }));
+      }
+      setMe(personId);
+      setToast(t(personId ? "me.saved" : "me.removed"));
+    } catch {
+      setToast(t("common.error.network"));
+    }
   }
 
   function onEventSaved(saved: ViewEvent) {
@@ -416,6 +433,8 @@ export function Calendar({
             : null}
           groups={groups}
           people={people}
+          me={me}
+          onMe={saveMe}
           personalKey={personalKey}
           saveUrl={saveUrl}
           eventsSaveUrl={eventsSaveUrl}

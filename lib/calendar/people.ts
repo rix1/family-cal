@@ -1,5 +1,21 @@
 import { ageAtDate, nextOccurrence, splitDate } from "@/lib/dates.ts";
+import type { Person } from "@/lib/model.ts";
 import type { ViewPerson } from "@/lib/view_data.ts";
+
+/** A person as the pages show them. Relations must already be limited to visible people. */
+export function toViewPerson(person: Person): ViewPerson {
+  return {
+    id: person.id,
+    name: person.name,
+    date: person.born || "",
+    type: "birthday",
+    affiliation: person.affiliation,
+    notes: person.notes || "",
+    died: person.died || "",
+    ...(person.parents ? { parents: person.parents } : {}),
+    ...(person.partners ? { partners: person.partners } : {}),
+  };
+}
 
 function birthYear(person: ViewPerson): number | null {
   return splitDate(person.date)?.year ?? null;

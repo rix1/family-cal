@@ -8,6 +8,8 @@ import {
   type Person,
   type Viewer,
 } from "@/lib/model.ts";
+import { toViewPerson } from "@/lib/calendar/people.ts";
+import { visiblePeople } from "@/lib/relations.ts";
 import type { Store } from "@/lib/store.ts";
 
 export interface ViewGroup {
@@ -26,6 +28,9 @@ export interface ViewPerson {
   affiliation: string;
   notes: string;
   died: string;
+  /** Ids of relatives the viewer has access to as well; absent when there are none. */
+  parents?: string[];
+  partners?: string[];
 }
 
 export interface ViewHoliday {
@@ -64,16 +69,14 @@ function groupsToMap(groups: GroupInfo[]): Record<string, ViewGroup> {
   ]));
 }
 
-function peopleToView(people: Person[]): ViewPerson[] {
-  return people.map((p) => ({
-    id: p.id,
-    name: p.name,
-    date: p.born || "",
-    type: "birthday",
-    affiliation: p.affiliation,
-    notes: p.notes || "",
-    died: p.died || "",
-  }));
+/** Every person `viewer` has access to, as the pages show them. */
+export async function viewPeople(store: Store, viewer: Viewer): Promise<ViewPerson[]> {
+  const accessible = accessibleKeys(viewer, await store.listGroups());
+  return peopleToView(await store.listPeople(), accessible);
+}
+
+function peopleToView(people: Person[], accessible: Set<string>): ViewPerson[] {
+  return visiblePeople(people, (person) => accessible.has(person.affiliation)).map(toViewPerson);
 }
 
 function holidayWindow(): ViewHoliday[] {
@@ -108,7 +111,7 @@ export async function calendarViewData(store: Store, viewer: Viewer): Promise<Ca
     // disabled; other people's private lists aren't mentioned at all.
     groups: groupsToMap(visibleGroups(groups, viewer)),
     // A person belongs to one group; an event can surface to several.
-    people: peopleToView(people.filter((person) => accessible.has(person.affiliation))),
+    people: peopleToView(people, accessible),
     holidays: holidayWindow(),
     events: eventsToView(events.filter((event) => event.groups.some((g) => accessible.has(g)))),
   };

@@ -1,6 +1,10 @@
 import { NEW_BRANCH_PREFIX, PERSONAL_AFFILIATION } from "@/lib/groups.ts";
 import { activeMention, insertMention, type MentionMatch } from "@/lib/mentions.ts";
 import { DateField } from "@/components/DateField.tsx";
+import { RelativesField } from "@/components/RelativesField.tsx";
+import { toViewPerson } from "@/lib/calendar/people.ts";
+import type { RelativeInput } from "@/lib/people.ts";
+import { MAX_PARENTS, MAX_PARTNERS } from "@/lib/relations.ts";
 import {
   type DateEntry,
   diedBeforeBorn,
@@ -18,6 +22,8 @@ interface PersonDraft {
   died: DateEntry;
   affiliation: string;
   notes: string;
+  parents: RelativeInput[];
+  partners: RelativeInput[];
 }
 
 interface MentionMenu {
@@ -40,7 +46,8 @@ interface Props {
   people: ViewPerson[];
   /** Editor API endpoint (`/api/people`). */
   saveUrl: string;
-  onSaved: (person: ViewPerson, newGroup?: SavedGroup) => void;
+  /** `everyone` is all the viewer sees after the save, which may have changed relatives. */
+  onSaved: (person: ViewPerson, everyone: ViewPerson[], newGroup?: SavedGroup) => void;
   onCancel: () => void;
 }
 
@@ -49,25 +56,6 @@ interface AffiliationOption {
   label: string;
   /** "branch" files under a family branch; "personal" under the viewer's own list; "new" creates a branch. */
   kind: "branch" | "personal" | "new";
-}
-
-function toViewPerson(saved: {
-  id: string;
-  name: string;
-  born?: string | null;
-  died?: string | null;
-  affiliation?: string;
-  notes?: string;
-}): ViewPerson {
-  return {
-    id: saved.id,
-    name: saved.name,
-    date: saved.born || "",
-    died: saved.died || "",
-    affiliation: saved.affiliation || "",
-    notes: saved.notes || "",
-    type: "birthday",
-  };
 }
 
 /**
@@ -83,17 +71,29 @@ export function PersonForm(
   const branchKeys = Object.entries(groups)
     .filter(([, group]) => group.kind !== "personal")
     .map(([key]) => key);
+  // Their relatives as they are now; someone else's save may have changed them.
+  const before = people.find((other) => other.id === person?.id);
   const [draft, setDraft] = useState<PersonDraft>(() => ({
     name: person?.name ?? "",
     born: toDateEntry(person?.date),
     died: toDateEntry(person?.died),
     affiliation: person?.affiliation ?? branchKeys[0] ?? "",
     notes: person?.notes ?? "",
+    parents: before?.parents ?? [],
+    partners: before?.partners ?? [],
   }));
+  // Names typed but not chosen yet.
+  const [parentQuery, setParentQuery] = useState("");
+  const [partnerQuery, setPartnerQuery] = useState("");
   const [menu, setMenu] = useState<MentionMenu | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [triedSaving, setTriedSaving] = useState(false);
+  const [changedParents, setChangedParents] = useState(false);
+  const [changedPartners, setChangedPartners] = useState(false);
+  const others = people.filter((other) => other.id !== person?.id);
+  const unchosen = (query: string) =>
+    triedSaving && query.trim() ? t("relatives.unchosen", { name: query.trim() }) : null;
   const nameInput = useRef<HTMLInputElement | null>(null);
   const notesInput = useRef<HTMLTextAreaElement | null>(null);
 
@@ -214,6 +214,11 @@ export function PersonForm(
       return;
     }
     if (!draft.affiliation) return setError(t("validation.branchRequired"));
+    if (parentQuery.trim() || partnerQuery.trim()) {
+      document.getElementById(`person-form-${parentQuery.trim() ? "parents" : "partners"}`)
+        ?.focus();
+      return;
+    }
 
     setSaving(true);
     const personInput = {
@@ -222,6 +227,9 @@ export function PersonForm(
       died: died.value || null,
       affiliation: draft.affiliation,
       notes: draft.notes,
+      // Left out when untouched, so a form opened a while ago undoes nothing.
+      parents: changedParents ? draft.parents : undefined,
+      partners: changedPartners ? draft.partners : undefined,
     };
     try {
       const response = await fetch(saveUrl, {
@@ -241,7 +249,7 @@ export function PersonForm(
         );
         return;
       }
-      onSaved(toViewPerson(body.person), body.group ?? undefined);
+      onSaved(toViewPerson(body.person), body.people, body.group ?? undefined);
     } catch {
       setError(t("common.error.network"));
     } finally {
@@ -364,6 +372,37 @@ export function PersonForm(
             : t("personForm.affiliation.hintBranch")}
         </p>
       </div>
+      <RelativesField
+        id="person-form-parents"
+        legend={t("family.parents")}
+        label={t("relatives.findParent")}
+        hint={t("relatives.parentsHint")}
+        value={draft.parents}
+        max={MAX_PARENTS}
+        people={others}
+        query={parentQuery}
+        onQuery={setParentQuery}
+        onChange={(parents) => {
+          setChangedParents(true);
+          setDraft((current) => ({ ...current, parents }));
+        }}
+        error={unchosen(parentQuery)}
+      />
+      <RelativesField
+        id="person-form-partners"
+        legend={t("family.partners")}
+        label={t("relatives.findPartner")}
+        value={draft.partners}
+        max={MAX_PARTNERS}
+        people={others}
+        query={partnerQuery}
+        onQuery={setPartnerQuery}
+        onChange={(partners) => {
+          setChangedPartners(true);
+          setDraft((current) => ({ ...current, partners }));
+        }}
+        error={unchosen(partnerQuery)}
+      />
       <div class="relative grid gap-1.5 font-medium">
         <label for="person-form-notes">{t("common.notes")}</label>
         <textarea

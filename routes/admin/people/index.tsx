@@ -3,6 +3,7 @@ import { Editor } from "@/islands/Editor.tsx";
 import { adminDenied, adminViewer } from "@/lib/admin_auth.ts";
 import { othersPrivateKeys } from "@/lib/access.ts";
 import { getStore } from "@/lib/db.ts";
+import { visiblePeople } from "@/lib/relations.ts";
 import { define } from "@/utils.ts";
 import { page } from "fresh";
 
@@ -15,7 +16,7 @@ export const handlers = define.handlers({
     const hidden = othersPrivateKeys(viewer, groups);
     return page({
       groups: groups.filter((group) => !hidden.has(group.key)),
-      people: people.filter((person) => !hidden.has(person.affiliation)),
+      people: visiblePeople(people, (person) => !hidden.has(person.affiliation)),
       viewer,
       focusPersonId: ctx.url.searchParams.get("person") ?? "",
     });

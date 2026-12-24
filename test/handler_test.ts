@@ -9,6 +9,7 @@ Deno.env.set("KV_PATH", ":memory:");
 
 const aboutRoute = await import("../routes/about.tsx");
 const calendarPageRoute = await import("../routes/calendar/index.tsx");
+const printRoute = await import("../routes/calendar/print.tsx");
 const healthRoute = await import("../routes/health.ts");
 const indexRoute = await import("../routes/index.tsx");
 const inviteRoute = await import("../routes/invite/[token].tsx");
@@ -50,6 +51,37 @@ function routeTest(name: string, fn: () => void | Promise<void>) {
 function responseCookies(response: Response): string {
   return response.headers.getSetCookie().map((cookie) => cookie.split(";")[0]).join("; ");
 }
+
+routeTest(
+  "GET /calendar/print shows only what the viewer follows, for this year or next",
+  async () => {
+    const cookie = responseCookies(
+      await viewRoute.handlers.GET(
+        ctx("http://localhost/view/view-dk", {}, { token: "view-dk" }),
+      ) as Response,
+    );
+    const open = async (query = "") => {
+      const res = await printRoute.handlers.GET(
+        ctx(`http://localhost/calendar/print${query}`, { headers: { cookie } }),
+      );
+      assert(!(res instanceof Response));
+      return res.data;
+    };
+    const data = await open();
+    assertEquals(data.people.map((person) => person.name).sort(), ["Henrik", "Mette"]);
+    assertEquals(data.remembrances, false);
+
+    const [thisYear, nextYear] = data.years;
+    assertEquals((await open(`?year=${thisYear}`)).year, thisYear);
+    assertEquals((await open(`?year=${nextYear}&remembrances=1`)).year, nextYear);
+    assertEquals((await open(`?year=${nextYear}&remembrances=1`)).remembrances, true);
+    assertEquals((await open("?year=1900")).year, data.year, "other years fall back");
+
+    await assertRejects(
+      async () => await printRoute.handlers.GET(ctx("http://localhost/calendar/print")),
+    );
+  },
+);
 
 routeTest("GET /cal/<token>.ics returns that viewer's calendar", async () => {
   const res = await calRoute.handler.GET(

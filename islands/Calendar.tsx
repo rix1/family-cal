@@ -18,6 +18,7 @@ import { FindBar, type ListView } from "@/components/calendar/FindBar.tsx";
 import { GettingStarted } from "@/components/calendar/GettingStarted.tsx";
 import { PlusIcon, SearchIcon } from "@/components/calendar/icons.tsx";
 import { PeopleList, SearchResults } from "@/components/calendar/PeopleList.tsx";
+import { PrintLink } from "@/components/calendar/PrintLink.tsx";
 import { PersonSheet } from "@/components/calendar/PersonSheet.tsx";
 import { Timeline } from "@/components/calendar/timeline.tsx";
 import { ComingUp, Today, TODAY_HEADING_ID } from "@/components/calendar/Today.tsx";
@@ -259,12 +260,15 @@ export function Calendar({
         adminUrl={editUrl}
         logoutUrl={logoutUrl}
         menuChildren={
-          <a href="/calendar/?welcome=1">
-            <MenuIcon>
-              <path d="M20 12a8 8 0 1 1-2.5-5.8M18.8 3V8.2H14" />
-            </MenuIcon>
-            {t("calendar.showTour")}
-          </a>
+          <>
+            <PrintLink />
+            <a href="/calendar/?welcome=1">
+              <MenuIcon>
+                <path d="M20 12a8 8 0 1 1-2.5-5.8M18.8 3V8.2H14" />
+              </MenuIcon>
+              {t("calendar.showTour")}
+            </a>
+          </>
         }
       >
         <button

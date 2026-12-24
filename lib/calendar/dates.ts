@@ -39,6 +39,8 @@ function cachedFormat(options: Intl.DateTimeFormatOptions): () => Intl.DateTimeF
   };
 }
 
+/** "man. 15." — day column on the printed calendar */
+export const dayFormat = cachedFormat({ weekday: "short", day: "numeric" });
 /** "mandag" */
 export const weekdayFormat = cachedFormat({ weekday: "long" });
 /** "mandag 15. januar" — the front page heading */

@@ -162,6 +162,7 @@ async function story(
     const home = await kari.submit(page.form(nb("invite.submit")), {
       name: "Kari Solberg",
       email: "kari@example.com",
+      family: "some",
       groups: ["solberg"],
     });
     expect(home.island("Calendar").welcome, "the welcome screen");
@@ -179,6 +180,7 @@ async function story(
     const page = await emil.open(invite);
     const next = await emil.submit(page.form(nb("invite.submit")), {
       name: "Emil Lind",
+      family: "some",
       groups: ["lind"],
     });
     const home = await emil.submit(next.form(nb("noEmail.continue")));

@@ -293,6 +293,108 @@ Deno.test("erasing someone leaves no trace of them, and takes two steps", async 
   );
 });
 
+Deno.test("someone being erased is erased, or brought back with everything", async () => {
+  const photo = `data:image/jpeg;base64,${btoa("\xff\xd8\xff\xe0\xff\xd9")}`;
+  /** Emil, with a photo and a daughter, deleted. */
+  const deleted = async () => {
+    const store = await setup();
+    const { record } = await updatePerson(store, "emil", { photo }, ODD);
+    const nora = await addPerson(
+      store,
+      { name: "Nora", affiliation: "no", parents: ["emil"] },
+      ODD,
+    );
+    const { change } = await deletePerson(store, "emil", ODD);
+    return { store, change, photo: record.photo!, nora: nora.record.id };
+  };
+  const whole = async ({ store, photo, nora }: Awaited<ReturnType<typeof deleted>>) => {
+    assert(await store.getPerson("emil"));
+    assert(await store.getPhoto("emil", photo));
+    assertEquals((await store.getPerson(nora))?.parents, ["emil"]);
+  };
+  const gone = async ({ store, photo, nora }: Awaited<ReturnType<typeof deleted>>) => {
+    assertEquals(await store.getPerson("emil"), null);
+    assertEquals(await store.getPhoto("emil", photo), null);
+    assertEquals((await store.getPerson(nora))?.parents, undefined);
+    assertEquals(await store.listChanges({ kind: "person", id: "emil" }), []);
+  };
+  const undo = (store: Store, change: number) => undoChange(store, person("emil", change), ODD);
+
+  // It stops at any step: nobody can bring them back, and doing it again finishes it.
+  for (
+    const step of [
+      ...["deletePhotosOf", "deleteAuditAbout", "listViewers", "rewritePeople"],
+      ...["eraseDeleted"],
+    ] as const
+  ) {
+    const one = await deleted();
+    const { store, change } = one;
+    // deno-lint-ignore no-explicit-any
+    const patched = store as any;
+    patched[step] = () => Promise.reject(new Error("power cut"));
+    await assertRejects(() => erasePerson(store, "emil", ASTRID), "power cut");
+    delete patched[step];
+    assertEquals(await refusal(() => undo(store, change)), "changes.error.notFound", step);
+    const listed = await deletedPeople(store, ASTRID);
+    assertEquals(listed.map(({ id, erasing }) => [id, erasing]), [["emil", true]]);
+    assertEquals(
+      (await recentChanges(store, ODD, { of: { kind: "person", id: "emil" } }))[0].canUndo,
+      false,
+    );
+    await erasePerson(store, "emil", ASTRID);
+    await gone(one);
+  }
+
+  // Someone brings them back at any moment meanwhile: before, during or right after.
+  let [back, erased] = [0, 0];
+  for (let offset = -20; offset < 40; offset++) {
+    const one = await deleted();
+    const { store, change } = one;
+    const wait = async (steps: number) => {
+      for (let i = 0; i < steps; i++) await store.getInvite("none");
+    };
+    const [erasing, undoing] = await Promise.allSettled([
+      wait(-offset).then(() => erasePerson(store, "emil", ASTRID)),
+      wait(offset).then(() => undo(store, change)),
+    ]);
+    assert(erasing.status !== undoing.status, `both ${erasing.status} at ${offset}`);
+    if (undoing.status === "fulfilled") {
+      back++;
+      await whole(one);
+    } else {
+      erased++;
+      assertEquals((undoing.reason as ValidationError).key, "changes.error.notFound");
+      await gone(one);
+    }
+    store.close();
+  }
+  assert(back > 0 && erased > 0, "both happened");
+
+  // They were looking at the history before it began, and press when all is done.
+  const slow = await deleted();
+  const update = slow.store.updatePeople.bind(slow.store);
+  slow.store.updatePeople = async (...args) => {
+    slow.store.updatePeople = update;
+    await erasePerson(slow.store, "emil", ASTRID);
+    return await update(...args);
+  };
+  assertEquals(
+    await refusal(() => undo(slow.store, slow.change)),
+    "changes.error.notFound",
+  );
+  await gone(slow);
+
+  // And the other way round: brought back just before it begins.
+  const quick = await deleted();
+  const begin = quick.store.beginErasing.bind(quick.store);
+  quick.store.beginErasing = async (...args) => {
+    await undo(quick.store, quick.change);
+    return await begin(...args);
+  };
+  await assertRejects(() => erasePerson(quick.store, "emil", ASTRID));
+  await whole(quick);
+});
+
 Deno.test("routes: a save answers with what undoes it", async () => {
   try {
     const store = await getStore();

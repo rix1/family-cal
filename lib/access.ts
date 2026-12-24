@@ -11,11 +11,12 @@ import { type GroupInfo, isPersonalGroup, type Viewer } from "./model.ts";
  * those are shared and followed.
  */
 export function accessibleGroups(viewer: Viewer, groups: GroupInfo[]): GroupInfo[] {
-  const { follow } = viewer;
+  const { follow, followLists = [] } = viewer;
+  const named = follow === "all" ? followLists : follow;
   return groups.filter((group) => {
-    if (!isPersonalGroup(group)) return follow === "all" || follow.includes(group.key);
+    if (!isPersonalGroup(group)) return follow === "all" || named.includes(group.key);
     if (group.ownerId === viewer.id) return true;
-    return Boolean(group.listed) && follow !== "all" && follow.includes(group.key);
+    return Boolean(group.listed) && named.includes(group.key);
   });
 }
 

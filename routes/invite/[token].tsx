@@ -8,7 +8,7 @@ import { normalizeEmail } from "@/lib/email.ts";
 import { featureEnabled } from "@/lib/flags.ts";
 import { t } from "@/lib/i18n.ts";
 import { mailOptions, requestEmailVerification } from "@/lib/login.ts";
-import { followFromKeys, joinThroughInvite } from "@/lib/members.ts";
+import { followFromForm, joinThroughInvite } from "@/lib/members.ts";
 import { type GroupInfo, type Invite, inviteIsActive, isPersonalGroup } from "@/lib/model.ts";
 import { memberNamesByGroup, ValidationError } from "@/lib/people.ts";
 import { clientKey, RateLimiter } from "@/lib/rate_limit.ts";
@@ -27,6 +27,9 @@ const signupLimiter = new RateLimiter({ windowMs: 10 * 60_000, max: 50 });
 interface Typed {
   name: string;
   email: string;
+  /** They chose the whole family, rather than the branches in `groups`. */
+  whole: boolean;
+  /** Every box that is ticked. */
   groups: string[];
 }
 
@@ -62,7 +65,7 @@ async function formData(req: Request, store: Store, typed?: Typed, mistakes: Mis
     newsletter: await featureEnabled(store, "newsletter", null),
     signedInAs: (await sessionViewer(req, store))?.name ?? null,
     // The whole family, unless they choose otherwise.
-    typed: typed ?? { name: "", email: "", groups: branchKeys(offered) },
+    typed: typed ?? { name: "", email: "", whole: true, groups: branchKeys(offered) },
     mistakes,
   };
 }
@@ -83,11 +86,14 @@ export const handlers = define.handlers({
     // Same set the GET offered — an unlisted personal key is unknown here.
     const offered = visibleGroups(await store.listGroups());
     const known = new Set(offered.map((group) => group.key));
-    const chosen = form.getAll("groups").map(String);
+    const { follow, followLists } = followFromForm(form);
     const typed: Typed = {
       name: String(form.get("name") ?? "").trim(),
       email: String(form.get("email") ?? "").trim(),
-      groups: chosen.filter((key) => known.has(key)),
+      whole: follow === "all",
+      groups: [...form.getAll("groups").map(String), ...followLists].filter((key) =>
+        known.has(key)
+      ),
     };
 
     const mistakes: Mistakes = {};
@@ -102,7 +108,9 @@ export const handlers = define.handlers({
         mistakes.email = t("invite.error.invalidEmail");
       }
     }
-    if (typed.groups.length < chosen.length) mistakes.groups = t("invite.error.invalidGroups");
+    if ([...follow === "all" ? [] : follow, ...followLists].some((key) => !known.has(key))) {
+      mistakes.groups = t("invite.error.invalidGroups");
+    }
     if (Object.keys(mistakes).length) {
       return page(await formData(ctx.req, store, typed, mistakes), {
         status: allowed ? 400 : 429,
@@ -112,7 +120,8 @@ export const handlers = define.handlers({
     const viewer = await joinThroughInvite(store, ctx.params.token, {
       name: typed.name,
       email: typed.email,
-      follow: followFromKeys(typed.groups, offered),
+      follow,
+      followLists,
     });
     if (!viewer) return closedInvite(invite);
     // They shouldn't have to wait for the mail server to get in.
@@ -137,7 +146,8 @@ export default define.page<typeof handlers>(({ data }) => {
   }
   const { typed, mistakes } = data;
   const branches = branchKeys(data.groups);
-  const wholeFamily = followFromKeys(typed.groups, data.groups) === "all";
+  // What the line above the choices says is true.
+  const untouched = typed.whole && typed.groups.every((key) => branches.includes(key));
   return (
     <CardPage title={t("invite.title")} wide>
       {data.signedInAs && (
@@ -180,7 +190,7 @@ export default define.page<typeof handlers>(({ data }) => {
             <legend class="font-medium">{t("invite.groups")}</legend>
             {mistakes.groups && <p class="mt-1 text-danger">{mistakes.groups}</p>}
             {/* Ticked boxes are sent along while folded away, too. */}
-            <details open={!wholeFamily || Boolean(mistakes.groups)}>
+            <details open={!untouched || Boolean(mistakes.groups)}>
               <summary class="cursor-pointer py-3 leading-relaxed text-ink-2">
                 {t("invite.groupsAll")}{" "}
                 <span class="font-medium text-accent-2 underline underline-offset-2">
@@ -188,7 +198,12 @@ export default define.page<typeof handlers>(({ data }) => {
                 </span>
               </summary>
               <p class="mb-3 text-sm leading-relaxed text-ink-3">{t("invite.groupsHint")}</p>
-              <GroupPicker groups={data.groups} members={data.members} selected={typed.groups} />
+              <GroupPicker
+                groups={data.groups}
+                members={data.members}
+                whole={typed.whole}
+                selected={typed.groups}
+              />
             </details>
           </fieldset>
         )}

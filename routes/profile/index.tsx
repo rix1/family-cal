@@ -13,7 +13,7 @@ import { dateLocale, t } from "@/lib/i18n.ts";
 import { mailOptions, requestEmailVerification, signOutEverywhere } from "@/lib/login.ts";
 import {
   feedUrl,
-  followFromKeys,
+  followFromForm,
   mailAddress,
   replaceFeedToken,
   setFollow,
@@ -58,6 +58,7 @@ export const handlers = define.handlers({
       members: memberNamesByGroup(
         people.filter((person) => followableKeys.has(person.affiliation)),
       ),
+      followsAll: viewer.follow === "all",
       followedGroups: [...accessibleKeys(viewer, groups)],
       // Undefined where the newsletter is not launched for this member.
       subscribed: newsletter ? Boolean(viewer.newsletter) : undefined,
@@ -83,8 +84,8 @@ export const handlers = define.handlers({
     const action = form.get("action");
     try {
       if (action === "groups") {
-        const keys = form.getAll("groups").map(String);
-        await setFollow(store, viewer, followFromKeys(keys, await store.listGroups()));
+        const { follow, followLists } = followFromForm(form);
+        await setFollow(store, viewer, follow, followLists);
         return redirect("groups");
       }
       const newsletter = await featureEnabled(store, "newsletter", viewer);
@@ -301,6 +302,7 @@ export default define.page<typeof handlers>(({ data }) => {
               <GroupPicker
                 groups={data.groups}
                 members={data.members}
+                whole={data.followsAll}
                 selected={data.followedGroups}
               />
               <button type="submit" class="btn btn-primary justify-self-start">

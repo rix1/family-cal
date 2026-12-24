@@ -162,7 +162,7 @@ class History {
    */
   stands(change: RecordChange, current: Records[RecordKind] | null, people = this.people): boolean {
     const latest = this.of(change.kind, change.id).findLast((other) => this.visible(other));
-    if (latest !== change) return false;
+    if (latest !== change || change.erasing) return false;
     const [now, then] = [current, change.after].map((state) => this.seen(change, state, people));
     if (!sameRecord(now, then)) return false;
     if (change.kind === "event") {
@@ -265,7 +265,7 @@ async function undo(
   const history = await History.read(store, viewer, scope);
   const asked = history.of(kind, id).find((change) => change.number === number);
   // What is out of reach looks the same as what doesn't exist.
-  if (!asked || !history.visible(asked)) {
+  if (!asked || !history.visible(asked) || asked.erasing) {
     throw new ValidationError("change not found", { key: "changes.error.notFound" });
   }
   const newer = () =>
@@ -340,6 +340,8 @@ export interface DeletedPerson {
   deletedBy: string;
   /** The deletion, for `undoChange`. */
   change: number;
+  /** Removing them for good has begun but isn't finished. They can't be brought back. */
+  erasing: boolean;
 }
 
 /** Deleted people whose history is still kept, latest first. For the admin area. */
@@ -359,6 +361,7 @@ export async function deletedPeople(store: Store, admin: Viewer): Promise<Delete
       deletedAt: change.at,
       deletedBy: change.actor,
       change: change.number,
+      erasing: change.erasing ?? false,
     }));
 }
 
@@ -372,8 +375,10 @@ export async function erasePerson(store: Store, id: string, admin: Viewer): Prom
   const notFound = () => new ValidationError("no deleted person has that id");
   if (!admin.isAdmin) throw notFound();
   if (!(await deletedPeople(store, admin)).some((person) => person.id === id)) throw notFound();
-  // The history goes last: until then the person is still listed as deleted,
-  // so if this stops halfway it can be done again.
+  // Marked first, so nobody can bring them back without what is already gone. The
+  // history goes last: until then the person is still listed as deleted, so if
+  // this stops halfway it can be done again.
+  if (!await store.beginErasing("person", id)) throw notFound();
   await removeDataOf(store, id);
   if (!await store.eraseDeleted("person", id)) throw notFound();
   await store.appendAudit({

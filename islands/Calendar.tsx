@@ -972,7 +972,7 @@ export function Calendar({
               <button
                 type="button"
                 aria-label={t("calendar.viewTimeline")}
-                aria-pressed={viewMode === "timeline"}
+                aria-pressed={viewMode === "timeline" ? "true" : "false"}
                 onClick={() => switchViewMode("timeline")}
                 class={`grid size-11 place-items-center rounded-md ${
                   viewMode === "timeline" ? "bg-inset text-ink" : "text-ink-3 hover:text-ink"
@@ -983,7 +983,7 @@ export function Calendar({
               <button
                 type="button"
                 aria-label={t("calendar.viewTable")}
-                aria-pressed={viewMode === "table"}
+                aria-pressed={viewMode === "table" ? "true" : "false"}
                 onClick={() => switchViewMode("table")}
                 class={`grid size-11 place-items-center rounded-md ${
                   viewMode === "table" ? "bg-inset text-ink" : "text-ink-3 hover:text-ink"

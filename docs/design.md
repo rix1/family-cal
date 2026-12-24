@@ -50,6 +50,8 @@ Readers range from a child to an 85-year-old on a phone. These are requirements,
 - **Keyboard and screen readers.** One focus ring for everything, focus stays inside an open sheet
   (`useFocusTrap`) and returns to where it came from, icon-only controls have an `aria-label`, and
   nothing is told only on hover (no `title` attributes).
+  Write `aria-checked`, `aria-pressed` and friends as `"true"`/`"false"` strings: a boolean loses its
+  value in server-rendered HTML.
 
 `test/readability_test.ts` computes the contrast of the token pairs and fails on smaller or faded
 text.

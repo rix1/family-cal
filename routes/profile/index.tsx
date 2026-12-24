@@ -267,7 +267,7 @@ export default define.page<typeof handlers>(({ data }) => {
                   <button
                     type="submit"
                     role="switch"
-                    aria-checked={data.ownList.listed}
+                    aria-checked={data.ownList.listed ? "true" : "false"}
                     aria-label={t("profile.shareList.switchLabel")}
                     class="switch"
                   />
@@ -304,7 +304,7 @@ export default define.page<typeof handlers>(({ data }) => {
               <button
                 type="submit"
                 role="switch"
-                aria-checked={data.subscribed}
+                aria-checked={data.subscribed ? "true" : "false"}
                 aria-label={t("profile.newsletter.switchLabel")}
                 class="switch"
               />

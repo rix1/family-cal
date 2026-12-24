@@ -104,7 +104,9 @@ export default define.page<typeof handlers>(({ data }) => {
               <label class="grid gap-1.5 text-sm font-medium">
                 Kind
                 <select name="kind" class="input">
-                  {EVENT_KINDS.map((kind) => <option value={kind}>{eventKindLabels[kind]}</option>)}
+                  {EVENT_KINDS.map((kind) => (
+                    <option key={kind} value={kind}>{eventKindLabels[kind]}</option>
+                  ))}
                 </select>
               </label>
               <label class="grid gap-1.5 text-sm font-medium">

@@ -380,7 +380,7 @@ export function Editor({
             class="input w-auto"
           >
             <option value="all">All groups</option>
-            {groups.map((g) => <option value={g.key}>{g.label}</option>)}
+            {groups.map((g) => <option key={g.key} value={g.key}>{g.label}</option>)}
           </select>
           <select
             value={dateFilter}
@@ -400,11 +400,10 @@ export function Editor({
           )}
           <strong>{nonEmptyRows.length}</strong> people · <strong>{datedCount}</strong> with dates ·
           {" "}
-          <strong>{nonEmptyRows.length - datedCount}</strong> missing
-          {invalidCount
+          <strong>{nonEmptyRows.length - datedCount}</strong> missing {invalidCount
             ? (
               <span class="font-semibold text-danger">
-                {" "}· {invalidCount} invalid date{invalidCount === 1 ? "" : "s"}
+                · {invalidCount} invalid date{invalidCount === 1 ? "" : "s"}
               </span>
             )
             : null}
@@ -559,8 +558,8 @@ export function Editor({
       </section>
 
       <p class="mt-3 text-xs text-ink-3">
-        Born and Died take a full <code>YYYY-MM-DD</code>{" "}
-        date or blank. Type <code>@</code> in notes to link another person.
+        Born and Died take a full <code>YYYY-MM-DD</code> date or blank. Type <code>@</code>{" "}
+        in notes to link another person.
       </p>
 
       <div

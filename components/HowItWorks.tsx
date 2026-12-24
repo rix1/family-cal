@@ -103,8 +103,10 @@ export function HowItWorksGraphic() {
         {/* The mini add-person form */}
         <div class="rounded-lg border border-line bg-surface p-2.5 shadow-sm">
           <div class="rounded-md border border-line-2 bg-inset/50 px-2.5 py-1.5 text-xs">
-            {/* Placeholder and both names share one grid cell; the loop
-                shows whichever the current beat calls for. */}
+            {
+              /* Placeholder and both names share one grid cell; the loop
+                shows whichever the current beat calls for. */
+            }
             <span class="grid">
               <span class="hiw-ph col-start-1 row-start-1 text-ink-3">
                 {t("howItWorks.placeholder")}

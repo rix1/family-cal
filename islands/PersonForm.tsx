@@ -1,6 +1,9 @@
 import { NEW_BRANCH_PREFIX, PERSONAL_AFFILIATION } from "@/lib/groups.ts";
 import { activeMention, insertMention, type MentionMatch } from "@/lib/mentions.ts";
 import { DateField } from "@/components/DateField.tsx";
+import { PhotoField } from "@/components/PhotoField.tsx";
+import { isNorwegian, normalizePhone, readablePhone } from "@/lib/phone.ts";
+import { photoUrl } from "@/lib/photos.ts";
 import { RelativesField } from "@/components/RelativesField.tsx";
 import { toViewPerson } from "@/lib/calendar/people.ts";
 import type { RelativeInput } from "@/lib/people.ts";
@@ -24,6 +27,9 @@ interface PersonDraft {
   died: DateEntry;
   affiliation: string;
   notes: string;
+  phone: string;
+  /** A new photo, null to remove it, or undefined to leave it as it is. */
+  photo?: string | null;
   parents: RelativeInput[];
   partners: RelativeInput[];
 }
@@ -81,6 +87,7 @@ export function PersonForm(
     died: toDateEntry(person?.died),
     affiliation: person?.affiliation ?? branchKeys[0] ?? "",
     notes: person?.notes ?? "",
+    phone: person?.phone ? readablePhone(person.phone) : "",
     parents: before?.parents ?? [],
     partners: before?.partners ?? [],
   }));
@@ -207,6 +214,8 @@ export function PersonForm(
     ? t("validation.date.beforeBirth")
     : null;
 
+  const phone = normalizePhone(draft.phone);
+
   async function save() {
     setTriedSaving(true);
     setError("");
@@ -216,6 +225,10 @@ export function PersonForm(
       return;
     }
     if (!draft.affiliation) return setError(t("validation.branchRequired"));
+    if (phone === undefined) {
+      document.getElementById("person-form-phone")?.focus();
+      return;
+    }
     if (parentQuery.trim() || partnerQuery.trim()) {
       document.getElementById(`person-form-${parentQuery.trim() ? "parents" : "partners"}`)
         ?.focus();
@@ -229,6 +242,8 @@ export function PersonForm(
       died: died.value || null,
       affiliation: draft.affiliation,
       notes: draft.notes,
+      phone: draft.phone,
+      photo: draft.photo,
       // Left out when untouched, so a form opened a while ago undoes nothing.
       parents: changedParents ? draft.parents : undefined,
       partners: changedPartners ? draft.partners : undefined,
@@ -268,6 +283,11 @@ export function PersonForm(
         save();
       }}
     >
+      <PhotoField
+        name={draft.name}
+        src={draft.photo === undefined ? person && photoUrl(person) : draft.photo}
+        onChange={(photo) => setDraft((current) => ({ ...current, photo }))}
+      />
       <label class="grid gap-1.5 font-medium">
         {t("personForm.name")}
         <input
@@ -374,6 +394,35 @@ export function PersonForm(
             ? t("personForm.affiliation.hintNew")
             : t("personForm.affiliation.hintBranch")}
         </p>
+      </div>
+      <div class="grid gap-1.5">
+        <label for="person-form-phone" class="font-medium">{t("personForm.phone")}</label>
+        <input
+          id="person-form-phone"
+          type="tel"
+          autocomplete="off"
+          value={draft.phone}
+          onInput={(event) => setDraft({ ...draft, phone: event.currentTarget.value })}
+          aria-describedby="person-form-phone-hint"
+          aria-invalid={triedSaving && phone === undefined ? "true" : undefined}
+          class="input"
+        />
+        {triedSaving && phone === undefined
+          ? (
+            <p id="person-form-phone-hint" class="font-medium text-danger">
+              {t("validation.phone")}
+            </p>
+          )
+          : (
+            // Says how the number was understood, since eight digits could be Danish.
+            <p id="person-form-phone-hint" class="text-sm text-ink-2">
+              {phone
+                ? t(isNorwegian(phone) ? "personForm.phoneNorwegian" : "personForm.phoneForeign", {
+                  phone: readablePhone(phone),
+                })
+                : t("personForm.phoneHint")}
+            </p>
+          )}
       </div>
       <RelativesField
         id="person-form-parents"

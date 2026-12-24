@@ -213,11 +213,10 @@ prose today.
 
 ## Knock-on decisions (made)
 
-- **Newsletter**: personal groups participate only in the *follower's own*
-  digest content (they follow the list, their digest includes it). They are
-  never an admin send-segment. Segment keys already derive from
-  the groups a member has access to, so this mostly falls out — verify `subscriberSegments`
-  handles unknown-to-admin group keys cleanly.
+- **Newsletter**: a personal list shows only in the mail of its owner and of
+  members who follow it while it is shared. The text everyone gets is written
+  without any of it, and an admin sees only how many dates a reader has. See
+  [newsletter.md](newsletter.md).
 - **`empty = none`** for an explicit follow list. `"all"` covers branches only,
   so nobody follows a shared list without choosing it. (Historical note: the old "empty = everyone"
   magic would have silently subscribed all-groups viewers to every shared

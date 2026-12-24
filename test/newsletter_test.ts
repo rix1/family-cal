@@ -1,34 +1,37 @@
-import { mailAddress } from "../lib/members.ts";
+import type { EmailMessage, EmailSender } from "../lib/email.ts";
+import type { IntroWriter } from "../lib/intro_writer.ts";
 import type { FamilyEvent, GroupInfo, Person, Viewer } from "../lib/model.ts";
 import {
   addMonths,
   birthdaysForMonth,
-  buildBody,
   buildPrompt,
-  canonicalGroups,
+  buildTitlePrompt,
   clearNewsletterPreference,
+  createIssue,
+  datesForGroups,
+  defaultIntro,
   defaultSubject,
-  draftRecipients,
-  generateDraftsForMonth,
-  generateMissingDrafts,
-  INTRO_PLACEHOLDER,
-  missingSegments,
+  issueReaders,
+  loadFamily,
   monthKey,
   monthOccasions,
   monthRemembrances,
   osloToday,
   parseMonthKey,
-  regenerateDraft,
-  segmentKey,
+  readerDates,
+  renderDates,
+  renderPreview,
+  rewriteIssue,
   setNewsletterPreference,
-  subscriberSegments,
-  updateDraftContent,
+  unseenNames,
+  updateIssue,
 } from "../lib/newsletter.ts";
-import { deleteDraft, sendDraft, sendTestDraft } from "../lib/newsletter_send.ts";
-import type { EmailMessage, EmailSender } from "../lib/email.ts";
-import type { IntroWriter } from "../lib/intro_writer.ts";
+import { deleteIssue, sendIssue, sendTestIssue } from "../lib/newsletter_send.ts";
 import { assert, assertEquals, assertRejects, assertStringIncludes } from "./asserts.ts";
 import { member, memoryStore as closedStore } from "./fixtures.ts";
+
+Deno.env.set("BASE_URL", "https://cal.example.com");
+Deno.env.set("LINK_SECRET", "only-for-tests-0123456789-abcdefghij");
 
 /** The newsletter as it works once it is open to all; stages are tested in newsletter_gate_test.ts. */
 async function memoryStore(...records: Parameters<typeof closedStore>) {
@@ -44,12 +47,16 @@ class FakeEmailSender implements EmailSender {
   async send(message: EmailMessage): Promise<void> {
     this.messages.push(message);
   }
+
+  to(name: string): EmailMessage {
+    return this.messages.find((message) => message.to.startsWith(name))!;
+  }
 }
 
 const fixedIntro: IntroWriter = {
   // deno-lint-ignore require-await
-  async write() {
-    return "Skreddersydd intro.\n\n{{BURSDAGSLISTE}}\n\nHa en fin måned!";
+  async write(prompt) {
+    return prompt.includes("tittel") ? "«Lysere kvelder i vente.»" : "Skreddersydd tekst.";
   },
 };
 
@@ -58,7 +65,6 @@ const GROUPS: GroupInfo[] = [
   { key: "dahl-siden", label: "Danish side", color: "rose" },
 ];
 
-// Following every group is now explicit (no "empty = all" magic).
 const ALL = ["berg-siden", "dahl-siden"];
 
 const PEOPLE: Person[] = [
@@ -136,16 +142,6 @@ Deno.test("month keys parse, format and add across year boundaries", () => {
   assertEquals(addMonths({ year: 2026, month: 6 }, 12), { year: 2027, month: 6 });
 });
 
-Deno.test("segment keys are canonical: sorted, deduplicated, empty = all", () => {
-  assertEquals(canonicalGroups([" dahl-siden", "berg-siden", "dahl-siden", ""]), [
-    "berg-siden",
-    "dahl-siden",
-  ]);
-  assertEquals(segmentKey([]), "all");
-  assertEquals(segmentKey(["dahl-siden", "berg-siden"]), "berg-siden+dahl-siden");
-  assertEquals(segmentKey(["dahl-siden", "berg-siden", "dahl-siden"]), "berg-siden+dahl-siden");
-});
-
 Deno.test("birthdays for a month: filtering, order, ages, unknown years, deceased", () => {
   const all = birthdaysForMonth(PEOPLE, JUNE, ALL);
   assertEquals(all.map((b) => b.personId), ["kari", "tante", "ola", "bestemor", "begge"]);
@@ -184,15 +180,11 @@ Deno.test("29 February is listed on the 28th in ordinary years, and only in Febr
     assertEquals(months, [2, 2]);
   }
 
-  const body = buildBody(
-    FEB,
-    birthdaysForMonth(people, FEB, ALL),
-    monthRemembrances(people, FEB, ALL),
-  );
+  const list = renderDates(FEB, datesForGroups({ groups: [], people, events: [] }, FEB, ALL), "nb");
   // The date of a death is history, not this year's calendar.
-  assertStringIncludes(body, "7 år siden Odd forlot oss (29. feb 2020)");
-  assertStringIncludes(body, "- **28. februar** – Astrid fyller 27 år");
-  assertStringIncludes(body, "- **28. februar** – til minne om Odd");
+  assertStringIncludes(list, "7 år siden Odd forlot oss (29. februar 2020)");
+  assertStringIncludes(list, "- **28. februar** – Astrid fyller 27 år");
+  assertStringIncludes(list, "- **28. februar** – til minne om Odd");
 });
 
 Deno.test("a newborn has a birthday without turning zero, and isn't listed before birth", () => {
@@ -205,7 +197,7 @@ Deno.test("a newborn has a birthday without turning zero, and isn't listed befor
     notes: "",
   };
   assertStringIncludes(
-    buildBody(JUNE, birthdaysForMonth([baby], JUNE, ALL)),
+    renderDates(JUNE, datesForGroups({ groups: [], people: [baby], events: [] }, JUNE, ALL), "nb"),
     "- **10. juni** – Emil har bursdag",
   );
   assertEquals(birthdaysForMonth([baby], { year: 2025, month: 6 }, ALL), []);
@@ -275,242 +267,334 @@ Deno.test("monthOccasions: family events recurring in the month, year known or n
   assertEquals(monthOccasions(EVENTS, JUNE, ["berg-siden"]).map((o) => o.id), ["w1"]);
 });
 
-Deno.test("the body notes remembrances and occasions in one sentence, never a list", () => {
-  const remembrances = monthRemembrances(REMEMBERED, JUNE, ["berg-siden"]);
-  const occasions = monthOccasions(EVENTS, JUNE, ["berg-siden"]);
-  const body = buildBody(JUNE, [], remembrances, occasions);
-  assertStringIncludes(
-    body,
-    "Det er også 3 år siden Farfar forlot oss (20. jun 2023) og " +
-      "8 år siden Solveig & Halvor (bryllup) (4. jun 2018) denne måneden.",
-  );
+const FAMILY = { groups: GROUPS, people: [...PEOPLE, ...REMEMBERED], events: EVENTS };
 
-  assertEquals(buildBody(JUNE, []).trim().endsWith("2026"), true);
-});
-
-Deno.test("the Norwegian body lists birthdays with the right wording", () => {
-  const body = buildBody(JUNE, birthdaysForMonth(PEOPLE, JUNE, ALL));
-  assert(body.startsWith(INTRO_PLACEHOLDER), "intro placeholder must lead the body");
-  assertStringIncludes(body, "## Bursdager i juni 2026");
-  assertStringIncludes(body, "- **3. juni** – Kari fyller 42 år");
-  assertStringIncludes(body, "- **7. juni** – Ola har bursdag");
-  assertStringIncludes(body, "- **12. juni** – Bestemor Anna ville ha fylt 95 år");
-  assertStringIncludes(body, "- **3. juni** – til minne om Tante Liv");
-  assert(!body.includes("supersecret"), "person notes must stay out of the newsletter");
-  assert(!body.includes("Per"), "other months stay out");
-});
-
-Deno.test("the default subject is Norwegian month + year", () => {
-  assertEquals(defaultSubject(JUNE), "Familiekalenderen: bursdager i juni 2026");
+Deno.test("the list has every kind of date, with the right wording", () => {
+  const list = renderDates(JUNE, datesForGroups(FAMILY, JUNE, ALL), "nb");
   assertEquals(
-    defaultSubject({ year: 2027, month: 1 }),
-    "Familiekalenderen: bursdager i januar 2027",
+    list,
+    [
+      "## Bursdager i juni 2026",
+      "",
+      "- **3. juni** – Kari fyller 42 år",
+      "- **3. juni** – til minne om Tante Liv",
+      "- **7. juni** – Ola har bursdag",
+      "- **12. juni** – Bestemor Anna ville ha fylt 95 år",
+      "- **20. juni** – Astrid fyller 34 år",
+      "",
+      "Det er også 3 år siden Farfar forlot oss (20. juni 2023), " +
+      "8 år siden Solveig & Halvor (bryllup) (4. juni 2018) og Emils dåp (dåp) (15. juni) " +
+      "denne måneden.",
+    ].join("\n"),
   );
 });
 
-Deno.test("the local-model prompt passes no event data — only the month, rules and an example", () => {
-  const prompt = buildPrompt(JUNE);
-  assertStringIncludes(prompt, "juni 2026");
-  assertStringIncludes(prompt, "bokmål");
-  assertStringIncludes(prompt, "{{BURSDAGSLISTE}}"); // where the real list gets spliced in
-  // The model is given no specifics at all, so it can't leak or scaffold confabulations.
-  assert(!prompt.includes("Kari"), "names must not reach the model");
-  assert(!prompt.includes("fyller 42"), "ages must not reach the model");
-  assert(!prompt.includes("supersecret"), "private notes must not reach the model");
-});
-
-Deno.test("segments derive from active subscribers and their followed groups", () => {
-  const expired: Viewer = {
-    ...subscriber("x1", "Gone", "gone@example.com", ["berg-siden"]),
-    expiredAt: "2026-01-02T00:00:00.000Z",
-  };
-  const plain = member("p1", "No mail", { email: "nomail@example.com" });
-  const unconfirmed: Viewer = {
-    ...subscriber("u1", "Unconfirmed", "typo@example.com", ["berg-siden"]),
-    emailVerifiedAt: undefined,
-  };
-  const viewers = [
-    subscriber("a1", "Anna", "anna@example.com", ["berg-siden"]),
-    subscriber("b1", "Bo", "bo@example.com", ["dahl-siden"]),
-    subscriber("c1", "Cleo", "cleo@example.com", ["berg-siden", "dahl-siden"]),
-    subscriber("d1", "Dag", "dag@example.com", ["dahl-siden", "berg-siden"]),
-    expired,
-    plain,
-    unconfirmed,
-  ];
-  const segments = subscriberSegments(viewers, "everyone", GROUPS);
-  assertEquals(segments.map((s) => s.key), ["berg-siden", "berg-siden+dahl-siden", "dahl-siden"]);
-  assertEquals(segments[1].subscribers.length, 2);
-});
-
-Deno.test("draft generation skips segments without birthdays and has no idempotency key", async () => {
-  const store = await memoryStore(PEOPLE, GROUPS, [
-    subscriber("a1", "Anna", "anna@example.com", ["berg-siden", "dahl-siden"]),
-    subscriber("b1", "Bo", "bo@example.com", ["dahl-siden"]),
-    subscriber("e1", "Eli", "eli@example.com", ["berg-siden"]),
-  ]);
-  // July: only Per (berg-siden) has a birthday, so the dahl-siden-only segment is skipped.
-  const july = { year: 2026, month: 7 };
-  const created = await generateDraftsForMonth(store, july, "Admin");
-  assertEquals(created.map((d) => `${d.month} ${d.segment}`).sort(), [
-    "2026-07 berg-siden",
-    "2026-07 berg-siden+dahl-siden",
-  ]);
-  assertEquals(created[0].status, "draft");
-  assertStringIncludes(created[0].subject, "juli 2026");
-  assert(created.every((d) => /^[0-9a-f-]{36}$/.test(d.id)));
-
-  const again = await generateDraftsForMonth(store, july, "Admin");
-  assertEquals(again.length, 2);
-  assertEquals((await store.listNewsletterDrafts()).length, 4);
-});
-
-Deno.test("draft generation also covers segments with only a remembrance or an occasion", async () => {
-  const store = await memoryStore(
-    [...PEOPLE, ...REMEMBERED],
-    GROUPS,
-    [subscriber("a1", "Anna", "anna@example.com", ["berg-siden"])],
-    [],
-    EVENTS,
+Deno.test("the same list in English", () => {
+  const list = renderDates(JUNE, datesForGroups(FAMILY, JUNE, ["berg-siden"]), "en");
+  assertStringIncludes(list, "## Birthdays in June 2026");
+  assertStringIncludes(list, "- **3 June** – Kari turns 42");
+  assertStringIncludes(list, "- **12 June** – Bestemor Anna would have turned 95");
+  assertStringIncludes(
+    list,
+    "This month it is also 3 years since Farfar passed away (20 June 2023) and " +
+      "8 years since Solveig & Halvor (wedding) (4 June 2018).",
   );
-  const noBirthdaysMonth = { year: 2026, month: 9 };
-  const created = await generateDraftsForMonth(store, noBirthdaysMonth, "Admin");
-  assertEquals(created, []);
-
-  await store.upsertEvent({
-    id: "w2",
-    kind: "wedding",
-    title: "September-bryllup",
-    date: "09-10",
-    groups: ["berg-siden"],
-    notes: "",
-  });
-  const withOccasion = await generateDraftsForMonth(store, noBirthdaysMonth, "Admin");
-  assertEquals(withOccasion.length, 1);
-  assertStringIncludes(withOccasion[0].body, "September-bryllup (bryllup)");
 });
 
-Deno.test("drafts (and sent records) can be deleted", async () => {
-  const store = await memoryStore(PEOPLE, GROUPS, [
-    subscriber("a1", "Anna", "anna@example.com", ["berg-siden"]),
-  ]);
-  const [draft] = await generateDraftsForMonth(store, JUNE, "Admin");
-  await deleteDraft(store, draft.id, "Admin");
-  assertEquals(await store.listNewsletterDrafts(), []);
-  await assertRejects(() => deleteDraft(store, draft.id, "Admin"));
-
-  const [recreated] = await generateDraftsForMonth(store, JUNE, "Admin");
-  await sendDraft(store, recreated.id, "Admin", new FakeEmailSender());
-  await deleteDraft(store, recreated.id, "Admin");
-  assertEquals(await store.listNewsletterDrafts(), []);
-  const actions = (await store.listAudit()).map((entry) => entry.action);
-  assertEquals(actions.filter((action) => action === "newsletter_delete").length, 2);
+Deno.test("a month without birthdays has no empty heading, and an empty month no list", () => {
+  const family = { ...FAMILY, people: REMEMBERED, events: [] };
+  assertEquals(
+    renderDates(JUNE, datesForGroups(family, JUNE, ALL), "nb"),
+    "Denne måneden er det 3 år siden Farfar forlot oss (20. juni 2023).",
+  );
+  assertEquals(renderDates(JUNE, datesForGroups(family, JUNE, []), "nb"), "");
 });
 
-Deno.test("missingSegments names segments with birthdays but no draft yet", async () => {
-  const store = await memoryStore(PEOPLE, GROUPS, [
-    subscriber("a1", "Anna", "anna@example.com", ["berg-siden", "dahl-siden"]),
-    subscriber("b1", "Bo", "bo@example.com", ["dahl-siden"]),
-    subscriber("e1", "Eli", "eli@example.com", ["berg-siden"]),
-  ]);
-  // July: only Per (berg-siden) has a birthday, so the dahl-siden-only segment is excluded.
-  const july = { year: 2026, month: 7 };
-  assertEquals((await missingSegments(store, july)).map((s) => s.key), [
-    "berg-siden",
-    "berg-siden+dahl-siden",
-  ]);
-
-  await generateDraftsForMonth(store, july, "Admin");
-  assertEquals(await missingSegments(store, july), []);
+Deno.test("the standard subject follows the language", () => {
+  assertEquals(defaultSubject(JUNE), "Familiekalenderen: bursdager i juni 2026");
+  assertEquals(defaultSubject(JUNE, "en"), "Family calendar: birthdays in June 2026");
 });
 
-Deno.test("manual edits persist; regeneration discards them after confirmation", async () => {
-  const store = await memoryStore(PEOPLE, GROUPS, [
-    subscriber("a1", "Anna", "anna@example.com", ["berg-siden"]),
-  ]);
-  const [draft] = await generateDraftsForMonth(store, JUNE, "Admin");
+// --- One issue a month ---
 
-  const edited = await updateDraftContent(store, draft.id, {
-    subject: "Sommerhilsen",
-    body: "Hei alle sammen!\n\n" + draft.body,
+const ANNA = () => subscriber("a1", "Anna Berg", "anna@example.com", ["berg-siden"]);
+const BO = () => subscriber("b1", "Bo", "bo@example.com", ["dahl-siden"]);
+
+Deno.test("there is one issue a month, however many ask for it at once", async () => {
+  const store = await memoryStore(PEOPLE, GROUPS, [ANNA(), BO()]);
+  const results = await Promise.all(
+    ["Kari", "Halvor", "Odd"].map((actor) => createIssue(store, JUNE, actor)),
+  );
+  assertEquals(results.filter((result) => result.created).length, 1);
+  assertEquals((await store.listNewsletterIssues()).map((issue) => issue.id), ["2026-06"]);
+  assertEquals((await store.listAudit()).length, 1);
+
+  // Asking again never replaces what somebody has edited.
+  await updateIssue(store, "2026-06", { subject: "Vår egen", intro: "Hei" }, "Kari");
+  const again = await createIssue(store, JUNE, "Odd", fixedIntro);
+  assertEquals([again.created, again.issue.subject], [false, "Vår egen"]);
+});
+
+Deno.test("only subscribers with something on their list get it", async () => {
+  const store = await memoryStore(PEOPLE, GROUPS, [
+    ANNA(),
+    BO(),
+    member("c1", "Not signed up", { email: "c@example.com", emailVerifiedAt: "2026-01-01" }),
+    { ...subscriber("d1", "Unconfirmed", "d@example.com", ALL), emailVerifiedAt: undefined },
+    { ...subscriber("e1", "Gone", "e@example.com", ALL), expiredAt: "2026-01-02" },
+  ]);
+  const names = async (month: { year: number; month: number }) =>
+    issueReaders(await store.listViewers(), await loadFamily(store), month, "everyone")
+      .map((reader) => reader.name);
+  assertEquals(await names(JUNE), ["Anna Berg", "Bo"]);
+  assertEquals(await names({ year: 2026, month: 7 }), ["Anna Berg"]); // only Per, in berg-siden
+  assertEquals(await names({ year: 2026, month: 9 }), []);
+});
+
+Deno.test("everyone gets the same text, a hello by name, and their own list", async () => {
+  const store = await memoryStore(PEOPLE, GROUPS, [ANNA(), BO()]);
+  await createIssue(store, JUNE, "Admin", fixedIntro);
+  const sender = new FakeEmailSender();
+  const sent = await sendIssue(store, "2026-06", "Admin", sender);
+  assertEquals([sent.status, sent.recipientCount, sent.sentBy], ["sent", 2, "Admin"]);
+
+  const [anna, bo] = [sender.to("anna"), sender.to("bo")];
+  assert(anna.text!.startsWith("Hei Anna,\n\nSkreddersydd tekst.\n\n## Bursdager i juni 2026"));
+  assert(bo.text!.startsWith("Hei Bo,\n\nSkreddersydd tekst.\n\n## Bursdager i juni 2026"));
+  for (const part of [anna.text!, anna.html!]) {
+    assert(part.includes("Kari") && !part.includes("Astrid") && !part.includes("Ola"));
+  }
+  for (const part of [bo.text!, bo.html!]) {
+    assert(part.includes("Astrid") && !part.includes("Kari") && !part.includes("Bestemor"));
+  }
+  assertStringIncludes(anna.text!, "Ha en fin måned!");
+  assert(!anna.html!.includes("supersecret"), "notes stay out of the newsletter");
+
+  assertStringIncludes(anna.html!, "FAMILIEKALENDEREN");
+  assertStringIncludes(anna.html!, "Lysere kvelder i vente"); // the model's title, tidied
+  assertStringIncludes(anna.html!, "Utgave #6 · juni 2026");
+  assertStringIncludes(anna.html!, "Meld deg av</a>");
+  assert(!anna.html!.includes('class="anchor"'), "no heading anchors in mail");
+  assert(!anna.html!.includes("{{"), "all placeholders are filled");
+});
+
+Deno.test("a couple sharing an address each get their own", async () => {
+  const store = await memoryStore(PEOPLE, GROUPS, [
+    ANNA(),
+    { ...BO(), email: "anna@example.com" },
+  ]);
+  await createIssue(store, JUNE, "Admin");
+  const sender = new FakeEmailSender();
+  assertEquals((await sendIssue(store, "2026-06", "Admin", sender)).recipientCount, 2);
+  assertEquals(sender.messages.map((message) => message.to), [
+    "anna@example.com",
+    "anna@example.com",
+  ]);
+  assertEquals(sender.messages.map((message) => message.text!.split("\n")[0]), [
+    "Hei Anna,",
+    "Hei Bo,",
+  ]);
+  assert(sender.messages[0].idempotencyKey !== sender.messages[1].idempotencyKey);
+});
+
+Deno.test("mail follows the reader's language; the shared text stays as written", async () => {
+  const store = await memoryStore(PEOPLE, GROUPS, [ANNA(), { ...BO(), locale: "en" }]);
+  await createIssue(store, JUNE, "Admin");
+  await updateIssue(store, "2026-06", {
+    subject: "Sommer!",
+    title: "Jordbærtid",
+    intro: "En hilsen til alle.",
   }, "Admin");
-  assertEquals(edited.subject, "Sommerhilsen");
-  assertStringIncludes(edited.body, "Hei alle sammen!");
-  await assertRejects(() =>
-    updateDraftContent(store, draft.id, { subject: " ", body: "x" }, "Admin")
-  );
-
-  const regenerated = await regenerateDraft(store, draft.id, "Admin");
-  assertEquals(regenerated.subject, defaultSubject(JUNE));
-  assert(!regenerated.body.includes("Hei alle sammen!"));
-  assertStringIncludes(regenerated.body, INTRO_PLACEHOLDER);
+  const sender = new FakeEmailSender();
+  await sendIssue(store, "2026-06", "Admin", sender);
+  assertEquals(sender.to("anna").subject, "Sommer!");
+  assertStringIncludes(sender.to("anna").html!, "Jordbærtid");
+  const bo = sender.to("bo");
+  assertEquals(bo.subject, "Family calendar: birthdays in June 2026");
+  assert(bo.text!.startsWith("Hi Bo,\n\nEn hilsen til alle.\n\n## Birthdays in June 2026"));
+  assertStringIncludes(bo.html!, '<html dir="ltr" lang="en">');
+  assertStringIncludes(bo.html!, "Unsubscribe</a>");
+  assert(!bo.html!.includes("Jordbærtid"));
 });
 
-Deno.test("regenerateDraft reports progress milestones in order (drives the UI checklist)", async () => {
-  const store = await memoryStore(PEOPLE, GROUPS, [
-    subscriber("a1", "Anna", "anna@example.com", ["berg-siden"]),
-  ]);
-  const [draft] = await generateDraftsForMonth(store, JUNE, "Admin");
-  const steps: string[] = [];
-  await regenerateDraft(store, draft.id, "Admin", fixedIntro, (step) => steps.push(step));
-  assertEquals(steps, ["collected", "written", "titled", "saved"]);
+Deno.test("what an admin writes in the title cannot break the mail", async () => {
+  const store = await memoryStore(PEOPLE, GROUPS, [ANNA()]);
+  await createIssue(store, JUNE, "Admin");
+  const issue = await updateIssue(store, "2026-06", {
+    subject: "S",
+    title: "Kaker & <b>lys</b>",
+    intro: "",
+  }, "Admin");
+  const html = renderPreview(issue, ANNA(), await loadFamily(store));
+  assertStringIncludes(html, "Kaker &amp; &lt;b&gt;lys&lt;/b&gt;");
 });
 
-Deno.test("title: model suggestion is stored; manual edits and clearing work", async () => {
-  const store = await memoryStore(PEOPLE, GROUPS, [
-    subscriber("a1", "Anna", "anna@example.com", ["berg-siden"]),
-  ]);
-  const titled: IntroWriter = {
+// --- What the shared text may hold ---
+
+/** Halvor's own list, seen by nobody else, and one that Kari shares. */
+const LISTS: GroupInfo[] = [
+  ...GROUPS,
+  { key: "list-h", label: "Halvors folk", color: "slate", kind: "personal", ownerId: "h" },
+  {
+    key: "list-k",
+    label: "Karis folk",
+    color: "slate",
+    kind: "personal",
+    ownerId: "k",
+    listed: true,
+  },
+];
+const FRIENDS: Person[] = [
+  { ...PEOPLE[0], id: "hemmelig", name: "Hemmelig Venn", affiliation: "list-h", notes: "" },
+  { ...PEOPLE[0], id: "delt", name: "Delt Venn", affiliation: "list-k", notes: "" },
+];
+
+Deno.test("the intro writer is told the month and nothing about the family", async () => {
+  const everyone = [...PEOPLE, ...FRIENDS, ...REMEMBERED];
+  const store = await memoryStore(everyone, LISTS, [ANNA()], [], EVENTS);
+  const prompts: string[] = [];
+  const spy: IntroWriter = {
     // deno-lint-ignore require-await
-    async write(prompt: string) {
-      return prompt.includes("tittel")
-        ? "«Lysere kvelder i vente.»"
-        : "Intro.\n\n{{BURSDAGSLISTE}}";
+    async write(prompt) {
+      prompts.push(prompt);
+      return "Noe";
     },
   };
-  const [draft] = await generateDraftsForMonth(store, JUNE, "Admin", titled);
-  // Quotes and the trailing period are stripped from the model's suggestion.
-  assertEquals(draft.title, "Lysere kvelder i vente");
-
-  const edited = await updateDraftContent(store, draft.id, {
-    subject: draft.subject,
-    title: "  Egen tittel  ",
-    body: draft.body,
-  }, "Admin");
-  assertEquals(edited.title, "Egen tittel");
-
-  // Clearing the field falls back to the deterministic default at render time.
-  const cleared = await updateDraftContent(store, draft.id, {
-    subject: draft.subject,
-    title: "",
-    body: draft.body,
-  }, "Admin");
-  assertEquals(cleared.title, undefined);
+  await createIssue(store, JUNE, "Admin", spy);
+  await rewriteIssue(store, "2026-06", "Admin", spy);
+  // Exactly what the month alone gives, so nothing stored can have reached it.
+  const [text, title] = [buildPrompt(JUNE), buildTitlePrompt(JUNE)];
+  assertEquals(prompts, [text, title, text, title]);
+  assertStringIncludes(text, "juni 2026");
+  for (const prompt of [text, title]) {
+    for (const { name } of everyone) {
+      // "Per" and the like are also parts of ordinary words.
+      const word = new RegExp(`(?<!\\p{L})${name}(?!\\p{L})`, "u");
+      assert(!word.test(prompt), `${name} must not reach the writer`);
+    }
+    for (const { label, key } of LISTS) assert(!prompt.includes(label) && !prompt.includes(key));
+  }
 });
 
-Deno.test("recipients stay dynamic until sent; sent drafts are immutable", async () => {
-  const store = await memoryStore(PEOPLE, GROUPS, [
-    subscriber("a1", "Anna", "anna@example.com", ["berg-siden"]),
+Deno.test("nobody from a list, or any branch, ends up in the shared text", async () => {
+  const store = await memoryStore([...PEOPLE, ...FRIENDS], LISTS, [ANNA()]);
+  const { issue } = await createIssue(store, JUNE, "Halvor");
+  assertEquals(issue.intro, defaultIntro(JUNE));
+  const stored = JSON.stringify(await store.getNewsletterIssue("2026-06"));
+  for (const { name } of [...PEOPLE, ...FRIENDS]) assert(!stored.includes(name));
+});
+
+Deno.test("a list reaches its owner, and others only while it is shared and followed", async () => {
+  const store = await memoryStore([...PEOPLE, ...FRIENDS], LISTS, [
+    subscriber("h", "Halvor", "halvor@example.com", ["berg-siden"]),
+    subscriber("k", "Kari", "kari@example.com", ["berg-siden"]),
+    subscriber("f", "Følger", "folger@example.com", ["berg-siden", "list-k", "list-h"]),
+    { ...ANNA(), follow: "all" },
   ]);
-  const [draft] = await generateDraftsForMonth(store, JUNE, "Admin");
-  assertEquals(
-    draftRecipients(await store.listViewers(), draft, "everyone", GROUPS).map(mailAddress),
-    ["anna@example.com"],
-  );
+  await createIssue(store, JUNE, "Admin");
+  const sender = new FakeEmailSender();
+  await sendIssue(store, "2026-06", "Admin", sender);
+  const sees = (name: string) =>
+    ["Hemmelig Venn", "Delt Venn"].filter((friend) => sender.to(name).text!.includes(friend));
+  assertEquals(sees("halvor"), ["Hemmelig Venn"]);
+  assertEquals(sees("kari"), ["Delt Venn"]);
+  assertEquals(sees("folger"), ["Delt Venn"]);
+  assertEquals(sees("anna"), []);
+});
 
-  // A new subscriber in the same segment joins before send and is counted.
-  await store.upsertViewer(subscriber("z1", "Solveig", "solveig@example.com", ["berg-siden"]));
-  const sent = await sendDraft(store, draft.id, "Admin", new FakeEmailSender());
-  assertEquals(sent.status, "sent");
-  assertEquals(sent.recipientCount, 2);
-  assertEquals(sent.sentBy, "Admin");
-  assert(sent.sentAt);
+Deno.test("an admin is warned about names some reader can't see", () => {
+  const halvor = subscriber("h", "Halvor", "halvor@example.com", ALL);
+  const readers = [halvor, ANNA(), BO()];
+  const family = { groups: LISTS, people: [...PEOPLE, ...FRIENDS], events: [] };
+  const warn = (intro: string, admin: Viewer) =>
+    unseenNames({ subject: "Juni", intro }, family, readers, admin);
+  assertEquals(warn("Vi gleder oss til sommeren.", halvor), []);
+  assertEquals(warn("Husk Karis store dag!", halvor), [{ name: "Kari", readers: 1 }]);
+  assertEquals(warn("Astrid og Kari", halvor).map((entry) => entry.name), ["Kari", "Astrid"]);
+  // The owner hears about their own list. Another admin must not learn who is on it.
+  assertEquals(warn("Hemmelig", halvor), [{ name: "Hemmelig Venn", readers: 2 }]);
+  assertEquals(warn("Hemmelig", ANNA()), []);
+});
 
-  await assertRejects(() =>
-    updateDraftContent(store, draft.id, { subject: "x", body: "y" }, "Admin")
+// --- Editing ---
+
+Deno.test("edits are kept until the model rewrites the text", async () => {
+  const store = await memoryStore(PEOPLE, GROUPS, [ANNA()]);
+  await createIssue(store, JUNE, "Admin");
+  const edited = await updateIssue(store, "2026-06", {
+    subject: " Sommerhilsen ",
+    title: "  Egen tittel ",
+    intro: "Hei alle sammen!\n",
+  }, "Admin");
+  assertEquals([edited.subject, edited.title, edited.intro], [
+    "Sommerhilsen",
+    "Egen tittel",
+    "Hei alle sammen!",
+  ]);
+  const save = (input: { subject: string; intro: string }) =>
+    updateIssue(store, "2026-06", input, "Admin");
+  await assertRejects(() => save({ subject: " ", intro: "x" }));
+  await assertRejects(() => save({ subject: "x".repeat(201), intro: "x" }));
+  await assertRejects(() => save({ subject: "x", intro: "x".repeat(6001) }));
+  assertEquals((await save({ subject: "x", intro: "y" })).title, undefined);
+
+  const steps: string[] = [];
+  const rewritten = await rewriteIssue(
+    store,
+    "2026-06",
+    "Admin",
+    fixedIntro,
+    (step) => steps.push(step),
   );
-  await assertRejects(() => regenerateDraft(store, draft.id, "Admin"));
-  await assertRejects(() => sendDraft(store, draft.id, "Admin", new FakeEmailSender()));
+  assertEquals(steps, ["written", "titled", "saved"]);
+  assertEquals([rewritten.subject, rewritten.title, rewritten.intro], [
+    defaultSubject(JUNE),
+    "Lysere kvelder i vente",
+    "Skreddersydd tekst.",
+  ]);
+});
+
+Deno.test("without a working model the text is a plain one that can be sent as it is", async () => {
+  const failing: IntroWriter = { write: () => Promise.reject(new Error("boom")) };
+  const store = await memoryStore(PEOPLE, GROUPS, [ANNA()]);
+  const { issue } = await createIssue(store, JUNE, "Admin", failing);
+  assertEquals(issue.intro, "Her er dagene det er verdt å huske i juni.");
+  assertEquals(issue.title, undefined);
+});
+
+Deno.test("a sent issue can't be changed, sent again or deleted; a draft can be deleted", async () => {
+  const store = await memoryStore(PEOPLE, GROUPS, [ANNA()]);
+  const sender = new FakeEmailSender();
+  await createIssue(store, JUNE, "Admin");
+  await deleteIssue(store, "2026-06", "Admin");
+  await assertRejects(() => deleteIssue(store, "2026-06", "Admin"));
+
+  await createIssue(store, JUNE, "Admin");
+  await sendIssue(store, "2026-06", "Admin", sender);
+  await assertRejects(() => updateIssue(store, "2026-06", { subject: "x", intro: "y" }, "Admin"));
+  await assertRejects(() => rewriteIssue(store, "2026-06", "Admin"));
+  await assertRejects(() => sendIssue(store, "2026-06", "Admin", sender));
+  await assertRejects(() => deleteIssue(store, "2026-06", "Admin"));
+  // Making the month again gives back the sent one, so nobody can be mailed twice.
+  const again = await createIssue(store, JUNE, "Admin");
+  assertEquals([again.created, again.issue.status], [false, "sent"]);
+  assertEquals(sender.messages.length, 1);
+});
+
+Deno.test("a test goes to the admin who asks, with their own list", async () => {
+  const store = await memoryStore([...PEOPLE, ...FRIENDS], LISTS, [ANNA()]);
+  await createIssue(store, JUNE, "Admin");
+  const sender = new FakeEmailSender();
+  const admin = member("h", "Halvor", { email: "halvor@example.com", isAdmin: true });
+  // Until the address is known to be theirs, not even a test goes there.
+  await assertRejects(() => sendTestIssue(store, "2026-06", admin, sender));
+  admin.emailVerifiedAt = "2026-01-01";
+  assertEquals(await sendTestIssue(store, "2026-06", admin, sender), "halvor@example.com");
+  assertEquals(sender.messages.map((message) => message.to), ["halvor@example.com"]);
+  assertEquals(sender.messages[0].subject, "[Test] Familiekalenderen: bursdager i juni 2026");
+  assertStringIncludes(sender.messages[0].text!, "Hemmelig Venn");
+  assertEquals(readerDates(admin, await loadFamily(store), JUNE).birthdays.length, 6);
+  assertEquals((await store.getNewsletterIssue("2026-06"))?.status, "draft");
 });
 
 Deno.test("subscribing uses the profile email, toggles, and audits", async () => {
@@ -536,105 +620,4 @@ Deno.test("subscribing uses the profile email, toggles, and audits", async () =>
   assertEquals(actions.includes("newsletter_subscribe"), true);
   assertEquals(actions.includes("newsletter_update"), true);
   assertEquals(actions.includes("newsletter_unsubscribe"), true);
-});
-
-Deno.test("the intro writer fills the prose; failures fall back to the placeholder", async () => {
-  const store = await memoryStore(PEOPLE, GROUPS, [
-    subscriber("a1", "Anna", "anna@example.com", ["berg-siden"]),
-  ]);
-  const [withAi] = await generateDraftsForMonth(store, JUNE, "Admin", fixedIntro);
-  // The model owns intro AND closing; the placeholder is gone.
-  assertStringIncludes(withAi.body, "Skreddersydd intro.");
-  assertStringIncludes(withAi.body, "Ha en fin måned!");
-  assert(!withAi.body.includes(INTRO_PLACEHOLDER));
-  assert(!withAi.body.includes("{{BURSDAGSLISTE}}"), "the token must be substituted");
-  // The deterministic list is spliced in where the token was — between intro and closing.
-  assertStringIncludes(withAi.body, "## Bursdager i juni 2026");
-  assert(
-    withAi.body.indexOf("Skreddersydd intro.") < withAi.body.indexOf("## Bursdager i juni 2026") &&
-      withAi.body.indexOf("## Bursdager i juni 2026") < withAi.body.indexOf("Ha en fin måned!"),
-    "order must be intro → list → closing",
-  );
-
-  const failing: IntroWriter = { write: () => Promise.reject(new Error("boom")) };
-  const store2 = await memoryStore(PEOPLE, GROUPS, [
-    subscriber("a1", "Anna", "anna@example.com", ["berg-siden"]),
-  ]);
-  const [fallback] = await generateDraftsForMonth(store2, JUNE, "Admin", failing);
-  assertStringIncludes(fallback.body, INTRO_PLACEHOLDER);
-});
-
-Deno.test("generateMissingDrafts is idempotent", async () => {
-  const store = await memoryStore(PEOPLE, GROUPS, [
-    subscriber("a1", "Anna", "anna@example.com", ["berg-siden"]),
-  ]);
-  const first = await generateMissingDrafts(store, JUNE, "Scheduler");
-  assert(first.length >= 1);
-  const again = await generateMissingDrafts(store, JUNE, "Scheduler");
-  assertEquals(again.length, 0);
-  assertEquals((await store.listNewsletterDrafts()).length, first.length);
-});
-
-Deno.test("sendDraft emails each recipient with an unsubscribe footer, then freezes", async () => {
-  const store = await memoryStore(PEOPLE, GROUPS, [
-    subscriber("a1", "Anna", "anna@example.com", ["berg-siden"]),
-    subscriber("z1", "Solveig", "solveig@example.com", ["berg-siden"]),
-  ]);
-  const [draft] = await generateDraftsForMonth(store, JUNE, "Admin");
-  const sender = new FakeEmailSender();
-
-  const sent = await sendDraft(store, draft.id, "Admin", sender);
-  assertEquals(sent.status, "sent");
-  assertEquals(sender.messages.map((m) => m.to).sort(), [
-    "anna@example.com",
-    "solveig@example.com",
-  ]);
-  assertStringIncludes(sender.messages[0].text!, "Administrer eller meld deg av");
-  assert(sender.messages[0].headers?.["List-Unsubscribe"]);
-  assert(sender.messages[0].html?.includes("Bursdager"));
-
-  // Immutable once sent.
-  await assertRejects(() => sendDraft(store, draft.id, "Admin", sender));
-});
-
-Deno.test("sendTestDraft mails a [Test] preview to the admin without freezing", async () => {
-  const store = await memoryStore(PEOPLE, GROUPS, [
-    subscriber("a1", "Anna", "anna@example.com", ["berg-siden"]),
-  ]);
-  const [draft] = await generateDraftsForMonth(store, JUNE, "Admin");
-  const sender = new FakeEmailSender();
-
-  const admin = member("h", "Halvor", { email: "halvor@example.com", isAdmin: true });
-  // Until the address is known to be theirs, not even a test goes there.
-  await assertRejects(() => sendTestDraft(store, draft.id, admin, sender));
-  admin.emailVerifiedAt = "2026-01-01";
-  const to = await sendTestDraft(store, draft.id, admin, sender);
-  assertEquals(to, "halvor@example.com");
-  assertEquals(sender.messages.length, 1);
-  assertEquals(sender.messages[0].to, "halvor@example.com");
-  assertStringIncludes(sender.messages[0].subject, "[Test]");
-  assert(sender.messages[0].html?.includes("Bursdager"));
-
-  // Not marked sent — still editable, and no email went to the real subscriber.
-  const after = await store.getNewsletterDraft(draft.id);
-  assertEquals(after?.status, "draft");
-});
-
-Deno.test("sendDraft wraps the body in the local HTML template with month-derived chrome", async () => {
-  const store = await memoryStore(PEOPLE, GROUPS, [
-    subscriber("a1", "Anna", "anna@example.com", ["berg-siden"]),
-  ]);
-  const [draft] = await generateDraftsForMonth(store, JUNE, "Admin");
-  const sender = new FakeEmailSender();
-
-  await sendDraft(store, draft.id, "Admin", sender);
-  const html = sender.messages[0].html!;
-  assertStringIncludes(html, "FAMILIEKALENDEREN"); // template chrome
-  assertStringIncludes(html, "Bursdager i juni"); // {{title}}
-  assertStringIncludes(html, "Utgave #6 · juni 2026"); // {{issue_number}} · {{issue_date}}
-  assertStringIncludes(html, "Bursdager i juni 2026"); // {{content}}: the body's own heading
-  // Heading anchors gfm injects are stripped for email.
-  assert(!html.includes('class="anchor"'), "email should not contain gfm heading anchors");
-  // No unfilled placeholders leaked through.
-  assert(!html.includes("{{"), "all template placeholders should be filled");
 });

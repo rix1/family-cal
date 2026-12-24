@@ -4,15 +4,14 @@
  * belong to somebody's branch or list.
  */
 
-import type { FamilyEvent, NewsletterDraft, Person } from "./model.ts";
+import type { Locale } from "./i18n.ts";
+import type { FamilyEvent, NewsletterIssue, Person } from "./model.ts";
 import {
-  BIRTHDAY_LIST_TOKEN,
-  birthdaysForMonth,
-  buildBody,
+  datesForGroups,
   defaultSubject,
   monthKey,
-  monthOccasions,
-  monthRemembrances,
+  previewLinks,
+  renderIssue,
 } from "./newsletter.ts";
 
 const MONTH = { year: 2026, month: 6 };
@@ -41,25 +40,18 @@ const EVENTS: FamilyEvent[] = [
   },
 ];
 
-const PROSE = `Hei, kjære familie!
-
-Snart er det juni, med lyse kvelder og de første jordbærene. Vi håper dere får tid til å være ute, gjerne sammen.
-
-Her er dagene det er verdt å huske i måneden som kommer.
-
-${BIRTHDAY_LIST_TOKEN}
-
-Ta gjerne en telefon til den som har bursdag. Det gleder mer enn man tror.`;
-
-export const EXAMPLE_ISSUE: Pick<NewsletterDraft, "month" | "subject" | "title" | "body"> = {
+const EXAMPLE_ISSUE: Pick<NewsletterIssue, "month" | "subject" | "title" | "intro"> = {
   month: monthKey(MONTH),
   subject: defaultSubject(MONTH),
   title: "Jordbær og lyse kvelder",
-  body: buildBody(
-    MONTH,
-    birthdaysForMonth(PEOPLE, MONTH, [BRANCH]),
-    monthRemembrances(PEOPLE, MONTH, [BRANCH]),
-    monthOccasions(EVENTS, MONTH, [BRANCH]),
-    PROSE,
-  ),
+  intro:
+    `Snart er det juni, med lyse kvelder og de første jordbærene. Vi håper dere får tid til å være ute, gjerne sammen.
+
+Her er dagene det er verdt å huske i måneden som kommer. Ta gjerne en telefon til den som har bursdag. Det gleder mer enn man tror.`,
 };
+
+/** The example as it would arrive for somebody who reads `locale`. */
+export function exampleMail(locale: Locale): { subject: string; text: string; html: string } {
+  const dates = datesForGroups({ groups: [], people: PEOPLE, events: EVENTS }, MONTH, [BRANCH]);
+  return renderIssue(EXAMPLE_ISSUE, dates, "Kari", locale, previewLinks());
+}

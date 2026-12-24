@@ -2,8 +2,7 @@ import { AppHeader } from "@/components/AppHeader.tsx";
 import { getStore } from "@/lib/db.ts";
 import { featureEnabled } from "@/lib/flags.ts";
 import { t } from "@/lib/i18n.ts";
-import { newsletterProfileUrl, renderNewsletterEmail } from "@/lib/newsletter.ts";
-import { EXAMPLE_ISSUE } from "@/lib/newsletter_example.ts";
+import { exampleMail } from "@/lib/newsletter_example.ts";
 import { sessionViewer } from "@/lib/viewer_auth.ts";
 import { define } from "@/utils.ts";
 import { HttpError, page } from "fresh";
@@ -25,7 +24,7 @@ export const handlers = define.handlers({
     return page({
       viewerName: viewer.name,
       adminUrl: viewer.isAdmin ? "/admin/" : undefined,
-      emailHtml: renderNewsletterEmail(EXAMPLE_ISSUE, newsletterProfileUrl()),
+      emailHtml: exampleMail(ctx.state.locale).html,
     });
   },
 });

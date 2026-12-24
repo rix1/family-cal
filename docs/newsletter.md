@@ -1,7 +1,11 @@
 # Monthly Birthday Newsletter
 
-> **Status:** Implemented, and launched in steps: see "Launch stages". Delivery
-> goes through Resend, one email per recipient.
+One issue a month. An admin writes, or lets a local model write, a short text
+that is the same for everyone. Below it each reader gets a list of dates from
+the branches and lists they have access to. Delivery goes through Resend, one
+email per reader.
+
+> **Status:** Implemented, and launched in steps: see "Launch stages".
 
 ## Launch stages
 
@@ -19,139 +23,108 @@ switches at `/admin/features/` without a deploy. It starts at `admins`.
   under `x.newsletter`. `test/newsletter_gate_test.ts` renders the pages at each
   stage and fails when one of them gives it away.
 - Every list of recipients starts in `activeSubscribers`, which needs the stage.
-  Sending asks again right before each mail, so switching back stops a run.
+  It also needs a confirmed address (`mailAddress`). Sending asks again right
+  before each mail, so switching back stops a run.
 - Someone who signed up while it was open keeps the sign-up, but gets nothing
   until the stage covers them again.
+
+## Who gets what
+
+| Part | From | Same for everyone |
+| --- | --- | --- |
+| Subject, title, text | The issue an admin edits | Yes |
+| "Hei Astrid," | The reader's first name | No |
+| Birthdays, anniversaries, events | `readerDates`: `accessibleKeys` in `lib/access.ts` | No |
+| Unsubscribe link | Signed for that reader | No |
+
+- Readers with nothing on their list that month get no mail.
+- Two members who share an address each get their own mail.
+- Everything except the shared text is in the reader's language. The subject and
+  title an admin writes are Norwegian, so other languages get the standard ones.
+- Notes and holidays never go in the mail.
+
+### Keeping the shared text neutral
+
+The shared text reaches readers who follow different branches, so it must not name
+anybody.
+
+- `buildPrompt` and `buildTitlePrompt` take the month and nothing else. No name,
+  date, count or branch can reach the model, and no standard text holds one.
+- Before sending, the admin page warns when the text seems to name somebody
+  whom a reader can't see (`unseenNames`). It matches first names, so it is a hint.
+  It never mentions people on a list that somebody else keeps private.
+
+### What an admin sees
+
+The preview is the admin's own copy. For the other readers the page shows how
+many dates they get, never which. The finished mails stored while an issue is
+being sent aren't shown anywhere.
+
+## Making an issue
+
+- An admin picks a month at `/admin/newsletters/`, or a scheduled
+  `deno task prepare-newsletter` makes next month's and mails the admins a link.
+  Nothing is sent automatically.
+- The month is the id of the issue, so there is only ever one. Asking for a month
+  that has one opens it.
+- "Write with the model" replaces the subject, title and text, including edits. Without a
+  model, or when it fails, a plain text is used that can be sent as it is.
 
 ## Sending
 
 `lib/newsletter_send.ts`. The status only moves forward: `draft`, `sending`,
 `sent`.
 
-1. Pressing Send claims the issue in one atomic step. That freezes the content
-   and the recipients, and a second click finds nothing to claim.
-2. Each recipient is claimed before their mail goes out, and the outcome is
+1. Pressing Send claims the issue in one atomic step. That freezes the text and
+   the list of readers, and a second click finds nothing to claim.
+2. Every reader's mail is finished and stored (`NewsletterMail`) before the
+   first one leaves. A retry sends the stored mail, so it is byte for byte the
+   same under the same idempotency key.
+3. Each reader is claimed before their mail goes out, and the outcome is
    stored after: sent, refused, or no answer.
-3. When nobody is left to try, the issue is `sent`. Until then the admin page
-   offers "Send to the rest", which never mails anyone who has it.
+4. When nobody is left to try, the issue is `sent` and the stored mails are
+   deleted. Until then the admin page offers "Send to the rest", which never
+   mails anyone who has it.
 
 A mail that got no answer may have arrived. It is repeated with the same
 idempotency key, which makes Resend deliver it once, and only while Resend
 remembers the key. After that it is left as unclear rather than sent twice.
 
-"Send test" goes to the admin who presses it, never to another address.
+A stored mail can go out of date: the reader lost access to a branch in it, or
+changed address. If it certainly never went out it is made again. If it is in
+doubt it is not repeated. Someone who unsubscribes or leaves during a run is
+skipped.
+
+"Send test" goes to the confirmed address of the admin who presses it, never to
+another one.
+
+Only drafts can be deleted. An issue that was sent, wholly or partly, stays as the
+record of who got it.
 
 The example members can look at is made up (`lib/newsletter_example.ts`). It
-must never read stored drafts or people.
+must never read stored issues or people.
 
-## Summary
+## Unsubscribing
 
-Add self-service newsletter preferences for authenticated viewers and an admin
-workflow that generates, edits, previews, and manually sends Norwegian monthly
-birthday newsletters.
+Each mail has a link of the reader's own to `/newsletter/unsubscribe`, which works
+without signing in. The same link is in the `List-Unsubscribe` header, together
+with `List-Unsubscribe-Post`, so mail programs can show their own button
+(RFC 8058).
 
-## Data And Interfaces
+- Opening the link shows a button and changes nothing. Pressing it, or the mail
+  program's button, unsubscribes that one member.
+- The link works at every launch stage, and again if it is used twice.
+- It is signed with HMAC-SHA-256 (`lib/signed_links.ts`) for this purpose only, so
+  it can't be used for anything else.
 
-- Extend `Viewer` with optional `newsletter: { email, groups, subscribedAt, updatedAt }`.
-  - Absence means unsubscribed.
-  - Empty `groups` means all groups.
-  - Expired viewers are excluded.
-  - Direct viewer-link rotation preserves the latest newsletter preference.
-- Add `NewsletterDraft` containing:
-  - An opaque, URL-safe id (UUID). Generation is not deduplicated by
-    `(month, segment)` — running it again for the same month adds more
-    drafts; delete unwanted ones instead.
-  - Target month and canonical group-segment key.
-  - Subject, editable Markdown body, anonymous LLM prompt.
-  - Audience groups and timestamps.
-  - `draft | sending | sent` status, sender, send time, recipient count, and
-    the outcome for each recipient.
-- Add viewer-authenticated `/newsletter/` and admin-authenticated
-  `/admin/newsletters/` routes.
+The key is `LINK_SECRET`, at least 32 characters, for example from
+`openssl rand -base64 32`. Without it the app runs as usual, but the newsletter
+can't be sent: the admin page says why, and sending stops before anything is
+claimed. `BASE_URL` is needed for the same reason. Changing the secret breaks the
+links in mails already sent.
 
-## Subscription Experience
+## Drafts in the old format
 
-- Add "Monthly email" to the account menu and a compact calendar card linking
-  to `/newsletter/`.
-- The form uses the viewer's existing name and accepts email plus newsletter
-  groups independently of calendar groups.
-- Validate and normalize email server-side; reject duplicate email
-  subscriptions among active viewers.
-- Allow viewers to update preferences or unsubscribe immediately.
-- Record subscribe, update, and unsubscribe actions in the audit log.
-- Do not add email verification in this version.
-
-## Draft Generation
-
-- Generation is manual only: a month picker on the admin page, allowing the
-  current month through twelve months ahead. There is no cron, lead-window
-  auto-generation, or admin-configurable settings for it.
-- When the current month has subscriber segments with birthdays but no draft
-  yet, show an info box naming the missing segment(s) — a nudge, not an
-  automatic action.
-- Generate one draft per distinct normalized group combination among active
-  subscribers. Generating for a month that already has drafts is allowed and
-  simply adds more; there is no `(month, segment)` idempotency key. Delete
-  drafts you don't want.
-- Filter people using the existing "any selected group matches" behavior.
-  Avoid duplicate people.
-- Skip audience segments with no birthdays.
-- Include birthdays chronologically in Norwegian Bokmål:
-  - Known year: date, name, and new age.
-  - Unknown year: date and name.
-  - Deceased relative: respectful "ville ha fylt" wording.
-  - Exclude person notes, death anniversaries, holidays, and other family
-    events.
-- Default subject: `Familiekalenderen: bursdager i <måned> <år>`.
-- Add an intro placeholder at the top of the Markdown body.
-
-## LLM Prompt And Editing
-
-- Generate a separate copyable Norwegian prompt containing only:
-  - Target month/year.
-  - Number of birthdays.
-  - Anonymous birthday dates and counts.
-  - Instructions for a warm 2–3 sentence introduction without invented facts.
-- Never include names, ages, birth years, emails, notes, group labels, or
-  other identifying data in the prompt.
-- The admin pastes the generated introduction over the Markdown placeholder
-  and saves.
-- Render saved Markdown using sanitized `@deno/gfm`
-  (https://jsr.io/@deno/gfm).
-- Provide copy actions for subject, Markdown, LLM prompt, and the full email
-  HTML.
-- The preview renders the complete email document (template chrome included)
-  in a sandboxed iframe, exactly as delivered.
-
-## Draft Lifecycle
-
-- Recipient addresses remain dynamically derived until sending starts.
-- Explicit regeneration replaces subject, body, and prompt from current
-  birthday data after confirmation, and therefore discards manual edits.
-- Sent drafts are immutable and retain their content, audience, send
-  timestamp, sender, and recipient count.
-- Drafts (and sent records) can be deleted after confirmation. Generation is
-  manual and unrestricted, so a deleted month/segment is only recreated if an
-  admin generates that month again.
-- The admin page lists active subscribers, audience segments, and historical
-  drafts.
-- Delivery sends one email per recipient via Resend, so recipients cannot see
-  one another's addresses.
-
-## Test Plan
-
-- Unit-test month windows, Oslo timezone boundaries, segment canonicalization,
-  group filtering, sorting, ages, unknown years, deceased wording, and empty
-  segments.
-- Assert that generated LLM prompts contain no subscriber or person PII.
-- Test draft idempotency, regeneration, and sent-draft immutability.
-- Test viewer subscription authentication, validation, duplicate email
-  handling, updates, unsubscribe, expiration, and link-rotation preservation.
-- Test admin authorization, settings changes, manual/automatic generation,
-  segment audiences, and mark-sent behavior.
-- Run `deno task check`, `deno fmt --check`, `deno lint`, and
-  `deno task build`.
-
-## Deferred
-
-- Automatic sending, email verification, and personalized unsubscribe links.
+There used to be one draft per combination of branches. Those are still in the
+database and show in the admin list as "old format". They can't be edited or
+sent, and the ones that were never sent can be deleted.

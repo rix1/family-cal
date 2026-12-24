@@ -1,15 +1,19 @@
 /**
- * Monthly birthday newsletter: subscription preferences, audience segments,
- * Norwegian draft generation, and editing. Everything here is derived from
- * `Person.born` and viewer preferences at generation time; a draft freezes
- * when `newsletter_send.ts` claims it for sending.
+ * The monthly newsletter. One issue per month: a text an admin edits, the same
+ * for everyone, and below it a list of dates made for each reader from the
+ * groups they have access to. This file holds the content and the editing;
+ * `newsletter_send.ts` sends it.
+ *
+ * The text reaches every reader, so nothing here gives its writer a name, a date
+ * or a group. Whatever depends on who is reading belongs in the list.
  */
 
 import { render } from "@deno/gfm";
-import { accessibleKeys } from "./access.ts";
+import { accessibleKeys, visibleGroups } from "./access.ts";
 import { observedDay, pad2, splitDate } from "./dates.ts";
-import { flagStage, type Stage, stageCovers } from "./flags.ts";
 import { normalizeEmail } from "./email.ts";
+import { type Stage, stageCovers } from "./flags.ts";
+import { DEFAULT_LOCALE, type Locale, translate } from "./i18n.ts";
 import { mailAddress } from "./members.ts";
 import { fillNewsletterEmail } from "./newsletter_email.ts";
 import type { IntroWriter, WriteEvent } from "./intro_writer.ts";
@@ -18,7 +22,7 @@ import {
   type EventKind,
   type FamilyEvent,
   type GroupInfo,
-  type NewsletterDraft,
+  type NewsletterIssue,
   type Person,
   type Viewer,
   viewerIsActive,
@@ -52,24 +56,13 @@ export function addMonths(ref: MonthRef, delta: number): MonthRef {
   return { year: Math.floor(total / 12), month: (total % 12 + 12) % 12 + 1 };
 }
 
-// --- Audience segments ---
-
-/** Sorted, deduplicated, non-empty group keys — the normalized form. */
-export function canonicalGroups(groups: string[]): string[] {
-  return [...new Set(groups.map((group) => group.trim()).filter(Boolean))].sort();
-}
-
-/** Canonical segment key for a set of newsletter groups. Empty = `all`. */
-export function segmentKey(groups: string[]): string {
-  const canonical = canonicalGroups(groups);
-  return canonical.length ? canonical.join("+") : "all";
-}
+// --- Readers ---
 
 /**
  * Active members who signed up, have confirmed the address it goes to, and
- * whom the newsletter's launch stage covers.
- * Every list of recipients starts here, so nobody outside the stage is drafted
- * for or mailed, even if they signed up while it was open to everyone.
+ * whom the newsletter's launch stage covers. Every list of recipients starts
+ * here, so nobody outside the stage is mailed, even if they signed up while it
+ * was open to everyone.
  */
 export function activeSubscribers(viewers: Viewer[], stage: Stage): Viewer[] {
   return viewers.filter((viewer) =>
@@ -77,44 +70,32 @@ export function activeSubscribers(viewers: Viewer[], stage: Stage): Viewer[] {
   );
 }
 
-export interface Segment {
-  key: string;
-  groups: string[];
-  subscribers: Viewer[];
+/** Everything a reader's list is made from. */
+export interface Family {
+  groups: GroupInfo[];
+  people: Person[];
+  events: FamilyEvent[];
 }
 
-/** A member's segment: the groups they have access to. */
-export function viewerSegment(viewer: Viewer, allGroups: GroupInfo[]): string {
-  return segmentKey([...accessibleKeys(viewer, allGroups)]);
+export async function loadFamily(store: Store): Promise<Family> {
+  const [groups, people, events] = await Promise.all([
+    store.listGroups(),
+    store.listPeople(),
+    store.listEvents(),
+  ]);
+  return { groups, people, events };
 }
 
-/** Distinct combinations of accessible groups among active subscribers. */
-export function subscriberSegments(
+/** Who an issue goes to: subscribers with something on their list that month. */
+export function issueReaders(
   viewers: Viewer[],
+  family: Family,
+  month: MonthRef,
   stage: Stage,
-  allGroups: GroupInfo[],
-): Segment[] {
-  const segments = new Map<string, Segment>();
-  for (const viewer of activeSubscribers(viewers, stage)) {
-    const groups = canonicalGroups([...accessibleKeys(viewer, allGroups)]);
-    const key = segmentKey(groups);
-    const segment = segments.get(key) ?? { key, groups, subscribers: [] };
-    segment.subscribers.push(viewer);
-    segments.set(key, segment);
-  }
-  return [...segments.values()].sort((a, b) => a.key.localeCompare(b.key));
-}
-
-/** Current recipients of a draft; dynamic until the draft is sent. */
-export function draftRecipients(
-  viewers: Viewer[],
-  draft: NewsletterDraft,
-  stage: Stage,
-  allGroups: GroupInfo[],
 ): Viewer[] {
-  return activeSubscribers(viewers, stage).filter(
-    (viewer) => viewerSegment(viewer, allGroups) === draft.segment,
-  );
+  return activeSubscribers(viewers, stage)
+    .filter((viewer) => countDates(readerDates(viewer, family, month)) > 0)
+    .sort((a, b) => a.name.localeCompare(b.name, "nb"));
 }
 
 // --- Birthdays for a month ---
@@ -130,11 +111,10 @@ export interface MonthBirthday {
 }
 
 /**
- * Birthdays in `month` visible to `groups` (any selected group matches; empty
- * = everyone), chronological, then by name. Only `born` matters here: death
- * anniversaries and family events are handled separately by
- * `monthRemembrances`/`monthOccasions`; notes and holidays stay out of the
- * newsletter entirely.
+ * Birthdays in `month` of people in `groups`, chronological, then by name.
+ * Only `born` matters here: death anniversaries and family events are handled
+ * separately by `monthRemembrances`/`monthOccasions`; notes and holidays stay
+ * out of the newsletter entirely.
  */
 export function birthdaysForMonth(
   people: Person[],
@@ -237,222 +217,135 @@ export function monthOccasions(
   return out.sort((a, b) => a.day - b.day || a.title.localeCompare(b.title, "nb"));
 }
 
-// --- Norwegian (bokmål) rendering ---
-
-const MONTHS_NB = [
-  "januar",
-  "februar",
-  "mars",
-  "april",
-  "mai",
-  "juni",
-  "juli",
-  "august",
-  "september",
-  "oktober",
-  "november",
-  "desember",
-];
-
-const MONTHS_NB_SHORT = [
-  "jan",
-  "feb",
-  "mar",
-  "apr",
-  "mai",
-  "jun",
-  "jul",
-  "aug",
-  "sep",
-  "okt",
-  "nov",
-  "des",
-];
-
-export function monthNameNb(month: number): string {
-  return MONTHS_NB[month - 1];
+/** What one reader's list holds. */
+export interface MonthDates {
+  birthdays: MonthBirthday[];
+  remembrances: MonthRemembrance[];
+  occasions: MonthOccasion[];
 }
 
-export function defaultSubject(month: MonthRef): string {
-  return `Familiekalenderen: bursdager i ${monthNameNb(month.month)} ${month.year}`;
+export function datesForGroups(family: Family, month: MonthRef, groups: string[]): MonthDates {
+  return {
+    birthdays: birthdaysForMonth(family.people, month, groups),
+    remembrances: monthRemembrances(family.people, month, groups),
+    occasions: monthOccasions(family.events, month, groups),
+  };
 }
 
-/** Deterministic email heading, used when a draft has no model/manual title. */
-export function defaultTitle(month: MonthRef): string {
-  return `Bursdager i ${monthNameNb(month.month)}`;
+export function readerDates(viewer: Viewer, family: Family, month: MonthRef): MonthDates {
+  return datesForGroups(family, month, [...accessibleKeys(viewer, family.groups)]);
 }
 
-export const INTRO_PLACEHOLDER = "_Skriv en kort introduksjon her._";
-
-function birthdayLine(birthday: MonthBirthday, month: MonthRef): string {
-  const date = `**${birthday.day}. ${monthNameNb(month.month)}**`;
-  if (birthday.deceased) {
-    return birthday.age !== null
-      ? `- ${date} – ${birthday.name} ville ha fylt ${birthday.age} år`
-      : `- ${date} – til minne om ${birthday.name}`;
-  }
-  return birthday.age !== null
-    ? `- ${date} – ${birthday.name} fyller ${birthday.age} år`
-    : `- ${date} – ${birthday.name} har bursdag`;
+export function countDates(dates: MonthDates): number {
+  return dates.birthdays.length + dates.remembrances.length + dates.occasions.length;
 }
 
-/** Norwegian (bokmål) list join: "a", "a og b", "a, b og c". */
-function joinNb(items: string[]): string {
-  if (items.length <= 1) return items[0] ?? "";
-  return `${items.slice(0, -1).join(", ")} og ${items.at(-1)}`;
+// --- The list, in the reader's language ---
+
+const INTL_TAG: Record<Locale, string> = { nb: "nb-NO", en: "en-GB" };
+
+export function monthName(month: number, locale: Locale): string {
+  return new Intl.DateTimeFormat(INTL_TAG[locale], { month: "long", timeZone: "UTC" })
+    .format(new Date(Date.UTC(2000, month - 1, 1)));
 }
 
-const EVENT_KIND_LABELS_NB: Partial<Record<EventKind, string>> = {
-  wedding: "bryllup",
-  baptism: "dåp",
-  confirmation: "konfirmasjon",
-};
-
-function remembrancePhrase(month: MonthRef, remembrance: MonthRemembrance): string {
-  const date = `${remembrance.day}. ${MONTHS_NB_SHORT[month.month - 1]} ${remembrance.year}`;
-  return `${remembrance.yearsSince} år siden ${remembrance.name} forlot oss (${date})`;
+export function defaultSubject(month: MonthRef, locale: Locale = DEFAULT_LOCALE): string {
+  return translate(locale, "newsletter.mail.subject", {
+    month: monthName(month.month, locale),
+    year: month.year,
+  });
 }
 
-function occasionPhrase(month: MonthRef, occasion: MonthOccasion): string {
-  const kindLabel = EVENT_KIND_LABELS_NB[occasion.kind];
-  const label = kindLabel ? `${occasion.title} (${kindLabel})` : occasion.title;
-  const date = occasion.year
-    ? `${occasion.day}. ${MONTHS_NB_SHORT[month.month - 1]} ${occasion.year}`
-    : `${occasion.day}. ${MONTHS_NB_SHORT[month.month - 1]}`;
-  return occasion.yearsSince
-    ? `${occasion.yearsSince} år siden ${label} (${date})`
-    : `${label} (${date})`;
+/** The heading in the email when the issue has no title of its own. */
+export function defaultTitle(month: MonthRef, locale: Locale = DEFAULT_LOCALE): string {
+  return translate(locale, "newsletter.mail.title", { month: monthName(month.month, locale) });
 }
 
-/**
- * One tasteful sentence noting death anniversaries and family events for the
- * month — never a bulleted list, since each carries a name or two rather
- * than the dozens a birthday list can hold.
- */
-function buildRemembranceSentence(
-  month: MonthRef,
-  remembrances: MonthRemembrance[],
-  occasions: MonthOccasion[],
-): string {
-  const items = [
-    ...remembrances.map((remembrance) => remembrancePhrase(month, remembrance)),
-    ...occasions.map((occasion) => occasionPhrase(month, occasion)),
+/** What the text says until someone, or the local model, writes a better one. */
+export function defaultIntro(month: MonthRef): string {
+  return translate(DEFAULT_LOCALE, "newsletter.mail.intro", {
+    month: monthName(month.month, DEFAULT_LOCALE),
+  });
+}
+
+/** The dated list as Markdown, or "" when there is nothing to list. */
+export function renderDates(month: MonthRef, dates: MonthDates, locale: Locale): string {
+  const say = (key: string, params: Record<string, string | number>) =>
+    translate(locale, `newsletter.mail.${key}`, params);
+  const name = monthName(month.month, locale);
+  const date = (day: number, year?: number | null) =>
+    say("date", { day, month: name }) + (year ? ` ${year}` : "");
+  const yearsSince = (years: number) => say(years === 1 ? "yearSince" : "yearsSince", { years });
+
+  const lines = dates.birthdays.map(({ day, name, age, deceased }) => {
+    const key = deceased
+      ? age !== null ? "wouldHaveTurned" : "inMemory"
+      : age !== null
+      ? "turns"
+      : "hasBirthday";
+    return `- **${date(day)}** – ${say(key, { name, age: age ?? "" })}`;
+  });
+  // One sentence rather than a second list: there are only ever a few of these.
+  const others = [
+    ...dates.remembrances.map((remembrance) =>
+      `${yearsSince(remembrance.yearsSince)} ${say("passedAway", { name: remembrance.name })} ` +
+      `(${date(remembrance.day, remembrance.year)})`
+    ),
+    ...dates.occasions.map(({ kind, title, day, year, yearsSince: years }) => {
+      const label = kind === "other"
+        ? title
+        : `${title} (${translate(locale, `eventKind.${kind}`).toLowerCase()})`;
+      return `${years ? `${yearsSince(years)} ` : ""}${label} (${date(day, year)})`;
+    }),
   ];
-  if (!items.length) return "";
-  return `Det er også ${joinNb(items)} denne måneden.`;
+  const sentence = others.length
+    ? say(lines.length ? "alsoThisMonth" : "thisMonth", {
+      items: new Intl.ListFormat(INTL_TAG[locale]).format(others),
+    })
+    : "";
+  return [
+    lines.length ? `## ${say("heading", { month: name, year: month.year })}` : "",
+    lines.join("\n"),
+    sentence,
+  ].filter(Boolean).join("\n\n");
 }
 
-/**
- * Token the local model emits where the dated list should go; we substitute it
- * for `buildDateListBlock` so the model owns the prose but never the facts.
- */
-export const BIRTHDAY_LIST_TOKEN = "{{BURSDAGSLISTE}}";
-
-/** Fixed closing line every newsletter ends with (no invented sender). */
-export const NEWSLETTER_SIGN_OFF = "Ha en fin måned!";
+// --- The shared text ---
 
 /**
- * The authoritative, deterministic block of dated facts (birthday heading + lines,
- * plus the remembrance/occasion sentence). Never written by the model.
- */
-function buildDateListBlock(
-  month: MonthRef,
-  birthdays: MonthBirthday[],
-  remembrances: MonthRemembrance[],
-  occasions: MonthOccasion[],
-): string {
-  const lines = [`## Bursdager i ${monthNameNb(month.month)} ${month.year}`];
-  if (birthdays.length) {
-    lines.push("", ...birthdays.map((birthday) => birthdayLine(birthday, month)));
-  }
-  const sentence = buildRemembranceSentence(month, remembrances, occasions);
-  if (sentence) lines.push("", sentence);
-  return lines.join("\n");
-}
-
-/**
- * Assemble the newsletter body. The local model writes the full prose (intro +
- * closing) with a `BIRTHDAY_LIST_TOKEN` marking where the dated list goes; we swap
- * the token for the deterministic `buildDateListBlock`. Fallbacks keep the facts
- * intact whatever the model did:
- *  - token present → substitute it (and drop any stray duplicates).
- *  - model prose but no token → append the block after the prose.
- *  - no model prose (no writer / failure) → placeholder intro + block.
- */
-export function buildBody(
-  month: MonthRef,
-  birthdays: MonthBirthday[],
-  remembrances: MonthRemembrance[] = [],
-  occasions: MonthOccasion[] = [],
-  body: string | null = null,
-): string {
-  const block = buildDateListBlock(month, birthdays, remembrances, occasions);
-  if (!body?.trim()) {
-    // No model prose — deterministic stub for a human to fill in (no sign-off).
-    return `${INTRO_PLACEHOLDER}\n\n${block}\n`;
-  }
-  const prose = body.includes(BIRTHDAY_LIST_TOKEN)
-    ? body.replace(BIRTHDAY_LIST_TOKEN, block).replaceAll(BIRTHDAY_LIST_TOKEN, "")
-    : `${body.trim()}\n\n${block}`;
-  // Guarantee the fixed sign-off as the final line — the model tends to invent its
-  // own closing, so we own it (and the prompt tells the model to skip one).
-  const trimmed = prose.trim();
-  const withSignOff = trimmed.endsWith(NEWSLETTER_SIGN_OFF)
-    ? trimmed
-    : `${trimmed}\n\n${NEWSLETTER_SIGN_OFF}`;
-  return `${withSignOff}\n`;
-}
-
-/**
- * Prompt for the LOCAL model to draft the WHOLE email body (intro + closing). It
- * deliberately passes NO event data at all — not even counts — only the month, firm
- * rules and a one-shot example. With nothing concrete to scaffold on, a small model
- * is far less likely to confabulate fake names/dates (which it does about half the
- * time when given any specifics). The model marks where the dated list goes with
- * `BIRTHDAY_LIST_TOKEN`; `buildBody` swaps in the authoritative list.
+ * Prompt for the LOCAL model to draft the shared text. The month is all it is given,
+ * and all this function can be given: it goes to everyone, so its writer
+ * must not know who is in the family. It also keeps a small model from making up
+ * names and dates, which it does about half the time when given any specifics.
  */
 export function buildPrompt(month: MonthRef): string {
-  const when = `${monthNameNb(month.month)} ${month.year}`;
+  const when = `${monthName(month.month, "nb")} ${month.year}`;
   return [
-    `Du skriver hele teksten til et privat månedlig nyhetsbrev som sendes til 20–30 ` +
+    `Du skriver innledningen til et privat månedlig nyhetsbrev som sendes til 20–30 ` +
     `familiemedlemmer noen få dager FØR ${when} begynner. Skriv i forventning om måneden ` +
     `som kommer – ikke som om den allerede er i gang.`,
     "",
     `Tone: leken, lett og varm, på norsk (bokmål). Skriv på vegne av hele familien ` +
     `(«vi»/«oss»), ikke som én enkelt person, og ikke finn på en avsender, et navn eller et sted.`,
     "",
-    `Format: kun korte, sammenhengende avsnitt i vanlig tekst – ingen overskrifter, ` +
-    `kulepunkter, lister, signatur eller P.S. Omtrent to korte avsnitt før lista og ett ` +
-    `kort avsnitt etter.`,
+    `Format: to korte avsnitt i vanlig tekst – ingen overskrifter, kulepunkter, lister, ` +
+    `hilsen, signatur eller P.S. Vi setter inn «Hei» og navnet til leseren over teksten selv.`,
     "",
     `VIKTIG: Du har ingen informasjon om hvem som har bursdag eller når. Ikke nevn navn, ` +
-    `datoer, alder, årstall eller antall, og ikke gjett eller dikt opp slikt – den daterte ` +
-    `lista under fyller inn alt det konkrete. Hold deg til en generell, varm ` +
+    `datoer, alder, årstall eller antall, og ikke gjett eller dikt opp slikt – en datert ` +
+    `liste rett under teksten har alt det konkrete. Hold deg til en generell, varm ` +
     `årstidsstemning som passer måneden.`,
-    "",
-    `Der lista skal stå, setter du inn dette symbolet på en egen linje:`,
-    BIRTHDAY_LIST_TOKEN,
-    "",
-    `Vi bytter ut symbolet med den ekte lista og legger til avslutningshilsenen selv.`,
     "",
     `Eksempel (for en annen måned – følg formen og tonen, ikke det konkrete innholdet):`,
     "---",
-    `Hei, kjære familie!`,
-    "",
     `Snart er det februar, og selv om vinteren fortsatt holder et godt grep, er det noe ` +
     `fint med de lange, rolige kveldene. Vi håper dere får kost dere med varm drikke og ` +
     `godt selskap i tiden som kommer.`,
     "",
     `Som alltid er det noen datoer verdt å merke seg i måneden som kommer – ta en titt nedenfor.`,
-    "",
-    BIRTHDAY_LIST_TOKEN,
-    "",
-    `Vi sender varme tanker til hver og en av dere, og gleder oss til alt den nye måneden ` +
-    `har å by på.`,
     "---",
     "",
-    `Nå skriver du en tilsvarende tekst for ${when}. Svar kun med selve nyhetsbrev-teksten ` +
-    `(innledning, ${BIRTHDAY_LIST_TOKEN}, kort avslutning). Ingen overskrift øverst.`,
+    `Nå skriver du en tilsvarende tekst for ${when}. Svar kun med selve teksten.`,
   ].join("\n");
 }
 
@@ -462,7 +355,7 @@ export function buildPrompt(month: MonthRef): string {
  * data at all, so the model cannot leak or confabulate names and dates.
  */
 export function buildTitlePrompt(month: MonthRef): string {
-  const when = `${monthNameNb(month.month)} ${month.year}`;
+  const when = `${monthName(month.month, "nb")} ${month.year}`;
   return [
     `Foreslå en tittel til et privat månedlig familienyhetsbrev som sendes rett før ` +
     `${when} begynner. Nyhetsbrevet handler om månedens bursdager og merkedager i familien.`,
@@ -512,11 +405,8 @@ async function writeTitle(
   }
 }
 
-/**
- * Full email body from the writer (model's chain-of-thought stripped), or null on
- * no writer / failure / empty output — callers fall back to the deterministic body.
- */
-async function writeBody(
+/** The model's text without its reasoning, or null when there is none to use. */
+async function writeIntro(
   introWriter: IntroWriter | null | undefined,
   month: MonthRef,
   onModelEvent?: (event: WriteEvent) => void,
@@ -524,182 +414,127 @@ async function writeBody(
   if (!introWriter) return null;
   const key = monthKey(month);
   const started = Date.now();
-  console.info(`[newsletter] ${key}: generating prose with the local model…`);
+  const seconds = () => ((Date.now() - started) / 1000).toFixed(1);
+  console.info(`[newsletter] ${key}: writing with the local model…`);
   try {
     const out = stripReasoning(await introWriter.write(buildPrompt(month), onModelEvent));
-    const secs = ((Date.now() - started) / 1000).toFixed(1);
-    if (out) {
-      console.info(`[newsletter] ${key}: prose ready in ${secs}s (${out.length} chars).`);
+    if (out && out.length <= MAX_INTRO) {
+      console.info(`[newsletter] ${key}: text ready in ${seconds()}s.`);
       return out;
     }
-    console.warn(`[newsletter] ${key}: model returned empty after ${secs}s → placeholder.`);
-    return null;
+    console.warn(`[newsletter] ${key}: no usable text after ${seconds()}s → default.`);
   } catch (error) {
-    const secs = ((Date.now() - started) / 1000).toFixed(1);
     const reason = error instanceof Error ? error.message : String(error);
-    console.error(`[newsletter] ${key}: model failed after ${secs}s → placeholder: ${reason}`);
-    return null;
+    console.error(`[newsletter] ${key}: model failed after ${seconds()}s → default: ${reason}`);
   }
+  return null;
 }
 
-// --- Draft lifecycle ---
+export interface UnseenName {
+  name: string;
+  /** How many of the readers can't see this person. */
+  readers: number;
+}
 
 /**
- * Build and store one draft for `segment`, or null when the segment has nothing
- * (no birthdays, remembrances or occasions) that month. The intro prose comes
- * from `introWriter` (local model), falling back to the placeholder.
+ * People the shared text seems to name although some reader can't see them, for
+ * an admin to check before sending. First names count, so it can be wrong. It
+ * leaves out lists other people keep to themselves: the answer would tell the
+ * admin who is on them.
  */
-async function createSegmentDraft(
+export function unseenNames(
+  issue: Pick<NewsletterIssue, "subject" | "title" | "intro">,
+  family: Family,
+  readers: Viewer[],
+  admin: Viewer,
+): UnseenName[] {
+  const words = new Set(
+    `${issue.subject} ${issue.title ?? ""} ${issue.intro}`.split(/[^\p{L}\p{M}-]+/u)
+      // "Karis bursdag" names Kari too.
+      .flatMap((word) => [word, word.replace(/s$/, "")]),
+  );
+  const known = new Set(visibleGroups(family.groups, admin).map((group) => group.key));
+  const seenBy = readers.map((reader) => accessibleKeys(reader, family.groups));
+  return family.people
+    .filter((person) => known.has(person.affiliation) && words.has(person.name.split(/\s+/)[0]))
+    .map((person) => ({
+      name: person.name,
+      readers: seenBy.filter((groups) => !groups.has(person.affiliation)).length,
+    }))
+    .filter((entry) => entry.readers > 0);
+}
+
+// --- Issues ---
+
+/** Long enough for any introduction, and small enough that a whole mail fits in one record. */
+const MAX_INTRO = 6000;
+const MAX_LINE = 200;
+
+const FROZEN = "this newsletter has been sent and can no longer change";
+
+/**
+ * The issue for `month`, made unless there already is one: `created` says which.
+ * The month is its id, so two requests at once still leave one issue.
+ */
+export async function createIssue(
   store: Store,
   month: MonthRef,
-  segment: Segment,
-  people: Person[],
-  events: FamilyEvent[],
   actor: string,
   introWriter?: IntroWriter | null,
-): Promise<NewsletterDraft | null> {
-  const birthdays = birthdaysForMonth(people, month, segment.groups);
-  const remembrances = monthRemembrances(people, month, segment.groups);
-  const occasions = monthOccasions(events, month, segment.groups);
-  if (!birthdays.length && !remembrances.length && !occasions.length) return null;
-
-  const modelBody = await writeBody(introWriter, month);
-  const modelTitle = await writeTitle(introWriter, month);
+): Promise<{ issue: NewsletterIssue; created: boolean }> {
+  const id = monthKey(month);
+  const existing = await store.getNewsletterIssue(id);
+  if (existing) return { issue: existing, created: false };
+  const intro = await writeIntro(introWriter, month);
+  const title = await writeTitle(introWriter, month);
   const now = new Date().toISOString();
-  const draft: NewsletterDraft = {
-    id: crypto.randomUUID(),
-    month: monthKey(month),
-    segment: segment.key,
+  const issue: NewsletterIssue = {
+    id,
+    month: id,
     subject: defaultSubject(month),
-    title: modelTitle ?? undefined,
-    body: buildBody(month, birthdays, remembrances, occasions, modelBody),
-    prompt: buildPrompt(month),
-    groups: segment.groups,
+    title: title ?? undefined,
+    intro: intro ?? defaultIntro(month),
     createdAt: now,
     updatedAt: now,
     status: "draft",
   };
-  await store.upsertNewsletterDraft(draft);
+  if (!await store.createNewsletterIssue(issue)) {
+    return { issue: (await store.getNewsletterIssue(id)) ?? issue, created: false };
+  }
   await store.appendAudit({
     at: now,
     actor,
     action: "newsletter_generate",
-    targetId: draft.id,
-    detail: `Draft for ${draft.month} (${segment.key}), ${birthdays.length} birthdays`,
+    targetId: id,
+    detail: `Made the newsletter for ${id}`,
   });
-  return draft;
+  return { issue, created: true };
+}
+
+export async function editableIssue(store: Store, id: string): Promise<NewsletterIssue> {
+  const issue = await store.getNewsletterIssue(id);
+  if (!issue) throw new ValidationError("newsletter not found");
+  if (issue.status !== "draft") throw new ValidationError(FROZEN);
+  return issue;
+}
+
+export function issueMonth(issue: Pick<NewsletterIssue, "month">): MonthRef {
+  const month = parseMonthKey(issue.month);
+  if (!month) throw new ValidationError(`the newsletter has an invalid month "${issue.month}"`);
+  return month;
 }
 
 /**
- * Create one draft per distinct subscriber segment with content in `month`. No
- * dedup against existing drafts — generating the same month again adds more;
- * use `generateMissingDrafts` for the idempotent (cron) path.
- */
-export async function generateDraftsForMonth(
-  store: Store,
-  month: MonthRef,
-  actor: string,
-  introWriter?: IntroWriter | null,
-): Promise<NewsletterDraft[]> {
-  const [viewers, groups, people, events, stage] = await Promise.all([
-    store.listViewers(),
-    store.listGroups(),
-    store.listPeople(),
-    store.listEvents(),
-    flagStage(store, "newsletter"),
-  ]);
-  const created: NewsletterDraft[] = [];
-  for (const segment of subscriberSegments(viewers, stage, groups)) {
-    const draft = await createSegmentDraft(
-      store,
-      month,
-      segment,
-      people,
-      events,
-      actor,
-      introWriter,
-    );
-    if (draft) created.push(draft);
-  }
-  return created;
-}
-
-/**
- * Idempotent generation for automation: create drafts only for segments that
- * have content but no draft for `month` yet. Safe to run repeatedly.
- */
-export async function generateMissingDrafts(
-  store: Store,
-  month: MonthRef,
-  actor: string,
-  introWriter?: IntroWriter | null,
-): Promise<NewsletterDraft[]> {
-  const segments = await missingSegments(store, month);
-  if (!segments.length) return [];
-  const [people, events] = await Promise.all([store.listPeople(), store.listEvents()]);
-  const created: NewsletterDraft[] = [];
-  for (const segment of segments) {
-    const draft = await createSegmentDraft(
-      store,
-      month,
-      segment,
-      people,
-      events,
-      actor,
-      introWriter,
-    );
-    if (draft) created.push(draft);
-  }
-  return created;
-}
-
-/**
- * Subscriber segments with birthdays, death anniversaries or family events in
- * `month` that have no draft yet — surfaced as an informational nudge, not
- * auto-generated.
- */
-export async function missingSegments(store: Store, month: MonthRef): Promise<Segment[]> {
-  const [viewers, groups, people, events, drafts, stage] = await Promise.all([
-    store.listViewers(),
-    store.listGroups(),
-    store.listPeople(),
-    store.listEvents(),
-    store.listNewsletterDrafts(),
-    flagStage(store, "newsletter"),
-  ]);
-  const key = monthKey(month);
-  const existing = new Set(
-    drafts.filter((draft) => draft.month === key).map((draft) => draft.segment),
-  );
-  return subscriberSegments(viewers, stage, groups).filter((segment) =>
-    !existing.has(segment.key) && (
-      birthdaysForMonth(people, month, segment.groups).length ||
-      monthRemembrances(people, month, segment.groups).length ||
-      monthOccasions(events, month, segment.groups).length
-    )
-  );
-}
-
-const FROZEN = "this newsletter has been sent and can no longer change";
-
-export async function editableDraft(store: Store, id: string): Promise<NewsletterDraft> {
-  const draft = await store.getNewsletterDraft(id);
-  if (!draft) throw new ValidationError("newsletter draft not found");
-  if (draft.status !== "draft") throw new ValidationError(FROZEN);
-  return draft;
-}
-
-/**
- * Change a draft that is still a draft when the write lands, however long the
- * caller took to work out the change. An issue somebody sent meanwhile stays
+ * Change an issue that is still a draft when the write lands, however long the
+ * caller took to work out the change. One that somebody sent meanwhile stays
  * exactly as it was sent.
  */
-async function changeDraft(
+async function changeIssue(
   store: Store,
   id: string,
-  change: Partial<Pick<NewsletterDraft, "subject" | "title" | "body" | "prompt">>,
-): Promise<NewsletterDraft> {
-  const next = await store.updateNewsletterDraft(
+  change: Pick<NewsletterIssue, "subject" | "title" | "intro">,
+): Promise<NewsletterIssue> {
+  const next = await store.updateNewsletterIssue(
     id,
     (current) =>
       current.status === "draft"
@@ -710,87 +545,81 @@ async function changeDraft(
   return next;
 }
 
-/** Save manual subject/title/body edits on an unsent draft. */
-export async function updateDraftContent(
+/** Save an admin's edits to the text everyone gets. */
+export async function updateIssue(
   store: Store,
   id: string,
-  input: { subject: string; title?: string; body: string },
+  input: { subject: string; title?: string; intro: string },
   actor: string,
-): Promise<NewsletterDraft> {
-  await editableDraft(store, id);
+): Promise<NewsletterIssue> {
+  await editableIssue(store, id);
   const subject = input.subject.trim();
-  if (!subject) throw new ValidationError("subject is required");
   const title = input.title?.trim();
-  const next = await changeDraft(store, id, {
-    subject,
-    // Empty title falls back to the deterministic default at render time.
-    title: title || undefined,
-    body: input.body,
-  });
+  const intro = input.intro.trim();
+  if (!subject) throw new ValidationError("subject is required");
+  if (subject.length > MAX_LINE || (title?.length ?? 0) > MAX_LINE) {
+    throw new ValidationError(`subject and title can be at most ${MAX_LINE} characters`);
+  }
+  if (intro.length > MAX_INTRO) {
+    throw new ValidationError(`the text can be at most ${MAX_INTRO} characters`);
+  }
+  const next = await changeIssue(store, id, { subject, title: title || undefined, intro });
   await store.appendAudit({
     at: next.updatedAt,
     actor,
     action: "newsletter_edit",
     targetId: id,
-    detail: `Edited draft for ${next.month} (${next.segment})`,
+    detail: `Edited the newsletter for ${next.month}`,
   });
   return next;
 }
 
-/** Milestones reported by `regenerateDraft`, in order, to drive a progress UI. */
-export type RegenStep = "collected" | "written" | "titled" | "saved";
+/** Milestones reported by `rewriteIssue`, in order, to drive a progress UI. */
+export type RewriteStep = "written" | "titled" | "saved";
 
 /**
- * Replace subject, body and prompt from current data, discarding manual edits,
- * and re-draft the intro with `introWriter` (local model). Only valid on unsent
- * drafts. This backs the admin "Generate" button. `onProgress` fires as each
- * milestone completes so the UI can show real per-step progress (the model call
- * is the slow one); `onModelEvent` forwards the raw model request and streamed
- * tokens so the UI can show a live log.
+ * Replace subject, title and text with new ones from `introWriter` (local
+ * model), discarding manual edits. `onProgress` fires as each milestone
+ * completes; `onModelEvent` forwards the raw model request and streamed tokens,
+ * so the UI can show a live log.
  */
-export async function regenerateDraft(
+export async function rewriteIssue(
   store: Store,
   id: string,
   actor: string,
   introWriter?: IntroWriter | null,
-  onProgress?: (step: RegenStep) => void,
+  onProgress?: (step: RewriteStep) => void,
   onModelEvent?: (event: WriteEvent) => void,
-): Promise<NewsletterDraft> {
-  const draft = await editableDraft(store, id);
-  const month = parseMonthKey(draft.month);
-  if (!month) throw new ValidationError(`draft has an invalid month "${draft.month}"`);
-  const [people, events] = await Promise.all([store.listPeople(), store.listEvents()]);
-  const birthdays = birthdaysForMonth(people, month, draft.groups);
-  const remembrances = monthRemembrances(people, month, draft.groups);
-  const occasions = monthOccasions(events, month, draft.groups);
-  onProgress?.("collected");
-  const modelBody = await writeBody(introWriter, month, onModelEvent);
+): Promise<NewsletterIssue> {
+  const month = issueMonth(await editableIssue(store, id));
+  const intro = await writeIntro(introWriter, month, onModelEvent);
   onProgress?.("written");
-  // The title call is short and not streamed to the log drawer — its tokens
-  // would interleave with the body's thinking/answer split.
-  const modelTitle = await writeTitle(introWriter, month);
+  // The title call is short and not streamed to the log drawer: its tokens would
+  // interleave with the text's thinking/answer split.
+  const title = await writeTitle(introWriter, month);
   onProgress?.("titled");
-  // The model takes a while, so somebody may have sent the draft since we read it.
-  const next = await changeDraft(store, id, {
+  // The model takes a while, so somebody may have sent the issue since we read it.
+  const next = await changeIssue(store, id, {
     subject: defaultSubject(month),
-    title: modelTitle ?? undefined,
-    body: buildBody(month, birthdays, remembrances, occasions, modelBody),
-    prompt: buildPrompt(month),
+    title: title ?? undefined,
+    intro: intro ?? defaultIntro(month),
   });
   await store.appendAudit({
     at: next.updatedAt,
     actor,
     action: "newsletter_regenerate",
     targetId: id,
-    detail: `Regenerated draft for ${draft.month} (${draft.segment})`,
+    detail: `Rewrote the newsletter for ${next.month}`,
   });
   onProgress?.("saved");
   return next;
 }
 
+// --- The email ---
+
 /**
- * Render a draft's Markdown body to HTML for email or preview. Same as gfm's
- * `render`, but strips the clickable heading anchors it injects (an octicon
+ * Render Markdown to HTML for email or preview. Same as gfm's `render`, but
+ * strips the clickable heading anchors it injects (an octicon
  * `<a class="anchor" href="#…">`): a docs affordance that's just a broken
  * in-email fragment link in a newsletter.
  */
@@ -798,34 +627,88 @@ export function renderNewsletterHtml(markdown: string): string {
   return render(markdown).replaceAll(/<a class="anchor"[\s\S]*?<\/a>/g, "");
 }
 
-/** Preheader / inbox snippet shown for the newsletter. */
-const NEWSLETTER_PREVIEW = "Hvem skal feires denne måneden – og litt om det som venter oss.";
+/** The part of an issue that everyone gets. */
+export type IssueText = Pick<NewsletterIssue, "month" | "subject" | "title" | "intro">;
 
-/**
- * The complete HTML document for a draft as it will be emailed: the local
- * template filled with the draft's title (or the deterministic default) and its
- * rendered body. Shared by delivery and the admin preview, so what you see is
- * exactly what goes out.
- */
-export function renderNewsletterEmail(
-  draft: Pick<NewsletterDraft, "month" | "subject" | "title" | "body">,
-  profileUrl: string,
-): string {
-  const month = parseMonthKey(draft.month);
-  return fillNewsletterEmail({
-    preview: NEWSLETTER_PREVIEW,
-    title: draft.title || (month ? defaultTitle(month) : draft.subject),
-    issue_number: month ? `#${month.month}` : "",
-    issue_date: month ? `${monthNameNb(month.month)} ${month.year}` : draft.month,
-    content: renderNewsletterHtml(draft.body),
-    unsubscribe_url: profileUrl,
-  });
+export interface MailLinks {
+  profile: string;
+  unsubscribe: string;
 }
 
-/** The self-serve manage/unsubscribe URL every newsletter links to. */
-export function newsletterProfileUrl(): string {
-  const baseUrl = (Deno.env.get("BASE_URL") ?? "").replace(/\/+$/, "");
-  return `${baseUrl}/profile`;
+/**
+ * One reader's copy: a hello by name, the text everyone gets, and their own
+ * list, all but the text in their language. The subject and title an admin wrote
+ * are Norwegian, so readers of another language get the standard ones.
+ */
+export function renderIssue(
+  issue: IssueText,
+  dates: MonthDates,
+  readerName: string,
+  locale: Locale,
+  links: MailLinks,
+): { subject: string; text: string; html: string } {
+  const month = issueMonth(issue);
+  const own = locale === DEFAULT_LOCALE;
+  const say = (key: string, params?: Record<string, string | number>) =>
+    translate(locale, `newsletter.mail.${key}`, params);
+  const hello = translate(locale, "email.greeting", { name: readerName.trim().split(/\s+/)[0] });
+  const body = [hello, issue.intro.trim(), renderDates(month, dates, locale), say("signOff")]
+    .filter(Boolean).join("\n\n");
+  return {
+    subject: own ? issue.subject : defaultSubject(month, locale),
+    text: [
+      body,
+      "—",
+      say("why"),
+      `${say("unsubscribe")}: ${links.unsubscribe}`,
+      `${say("profile")}: ${links.profile}`,
+    ].join("\n\n"),
+    html: fillNewsletterEmail({
+      locale,
+      kicker: translate(locale, "app.name").toUpperCase(),
+      preview: say("preview"),
+      title: (own && issue.title) || defaultTitle(month, locale),
+      issue: say("issue", {
+        number: month.month,
+        month: monthName(month.month, locale),
+        year: month.year,
+      }),
+      content: renderNewsletterHtml(body),
+      why: say("why"),
+      unsubscribe: say("unsubscribe"),
+      unsubscribe_url: links.unsubscribe,
+      profile: say("profile"),
+      profile_url: links.profile,
+    }),
+  };
+}
+
+export function readerLocale(viewer: Viewer): Locale {
+  return viewer.locale ?? DEFAULT_LOCALE;
+}
+
+/** Where links in mail point, without a trailing slash. "" when it isn't set. */
+export function mailBaseUrl(): string {
+  return (Deno.env.get("BASE_URL") ?? "").replace(/\/+$/, "");
+}
+
+export function profileUrl(): string {
+  return `${mailBaseUrl()}/profile`;
+}
+
+/** Links for a copy that is only looked at, where nobody should be unsubscribed. */
+export function previewLinks(): MailLinks {
+  return { profile: profileUrl(), unsubscribe: profileUrl() };
+}
+
+/**
+ * The email as an admin sees it before sending: their own copy, in Norwegian
+ * since that is what they edit. Never render another reader's for them, since a
+ * list can hold people only that reader knows of.
+ */
+export function renderPreview(issue: IssueText, admin: Viewer, family: Family): string {
+  const dates = readerDates(admin, family, issueMonth(issue));
+  return renderIssue(issue, dates, admin.name, DEFAULT_LOCALE, previewLinks()).html;
 }
 
 // --- Subscription preferences ---

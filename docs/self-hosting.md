@@ -148,9 +148,13 @@ passes on from the visitor.
 2. Add the SPF + DKIM records Resend shows (DMARC recommended).
 3. Create an API key and set `RESEND_API_KEY` / `RESEND_FROM` in `.env`
    (`RESEND_FROM` must use the verified domain).
-4. Test: open a draft, **Send test** delivers a preview to the email on your own profile.
+4. Test: open a newsletter draft, **Send test** delivers a preview to the email on your own profile.
 
 Without these keys the app still works; mail is logged to the console.
+
+The newsletter also needs `LINK_SECRET` in `.env`, which signs the unsubscribe
+link in each mail. Make one with `openssl rand -base64 32`, keep it, and restart
+the app. Only sending the newsletter depends on it.
 
 ## 6. Observability (optional)
 

@@ -43,7 +43,7 @@ const DIVIDER =
   "width:100%;border:none;border-top:2px solid #eaeaea;margin:1.5em 0 0;padding-bottom:1em";
 const PARAGRAPH = "margin:0 0 1em;font-size:1em;color:#3f342b;line-height:165%";
 
-function escapeHtml(value: string): string {
+export function escapeHtml(value: string): string {
   return value
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")

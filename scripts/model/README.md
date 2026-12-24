@@ -1,7 +1,7 @@
 # Local newsletter-intro model (`normistral-clean`)
 
-The newsletter intro is drafted by a **local** model (family names in the prompt
-must never leave the machine — see `lib/intro_writer.ts`). We use
+The newsletter text is drafted by a **local** model. It is told only which month it
+is, never anything about the family (`buildPrompt` in `lib/newsletter.ts`). We use
 [`norallm/normistral-11b-thinking`](https://huggingface.co/norallm/normistral-11b-thinking)
 at Q5_K_M for its Norwegian fluency.
 

@@ -72,7 +72,7 @@ the ones you'll most likely set:
 | `BASE_URL` | Public origin for emailed links, iCal feed URLs and passkeys. |
 | `KV_PATH` | Maintenance-only override of the DB path (e.g. booting a backup copy). |
 | `RESEND_API_KEY`, `RESEND_FROM` | Send real email via Resend (PROD only — DEV always logs to the console). |
-| `LINK_SECRET` | Signs the unsubscribe link in the newsletter. Needed to send it, and for nothing else. At least 32 characters: `openssl rand -base64 32`. |
+| `LINK_SECRET` | Signs the unsubscribe link in the newsletter and the birthday reminders. Needed to send them, and for nothing else. At least 32 characters: `openssl rand -base64 32`. |
 | `OLLAMA_HOST`, `INTRO_MODEL`, `OLLAMA_KEEP_ALIVE` | Local newsletter-prose model (built-in defaults work as-is). |
 | `INTRO_DISABLED`, `INTRO_CMD` | Turn prose off, or shell out to a different local model command. |
 

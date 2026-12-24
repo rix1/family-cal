@@ -3,7 +3,7 @@ import { closeStoreForTests, getStore } from "../lib/db.ts";
 import { setFlagStage } from "../lib/flags.ts";
 import { createIssue } from "../lib/newsletter.ts";
 import { sendIssue } from "../lib/newsletter_send.ts";
-import { unsubscribeUrl } from "../lib/newsletter_unsubscribe.ts";
+import { unsubscribeUrl } from "../lib/unsubscribe.ts";
 import { linkIsValid, type LinkPurpose, linkSecretProblem, signLink } from "../lib/signed_links.ts";
 import en from "../translations/en.json" with { type: "json" };
 import nb from "../translations/nb.json" with { type: "json" };
@@ -17,6 +17,7 @@ Deno.env.set("LINK_SECRET", SECRET);
 
 const { app } = await import("../main.ts");
 const route = await import("../routes/newsletter/unsubscribe.tsx");
+const remindersRoute = await import("../routes/reminders/unsubscribe.tsx");
 const PURPOSE: LinkPurpose = "newsletter-unsubscribe";
 
 async function withSecret(secret: string | null, fn: () => unknown): Promise<void> {
@@ -87,15 +88,21 @@ async function signedUp(): Promise<string[]> {
     .map((viewer) => viewer.id).sort();
 }
 
-const linkFor = (id: string) => unsubscribeUrl(member(id, "Whoever"));
+const linkFor = (id: string) => unsubscribeUrl("newsletter", member(id, "Whoever"));
+const reminderLinkFor = (id: string) => unsubscribeUrl("reminders", member(id, "Whoever"));
 
 type Outcome = { done: boolean } | { status: number; message: string };
 
 /** What the page does, in the language it ended up in. */
-async function open(method: "GET" | "POST", url: string, locale: "nb" | "en" = "nb") {
+async function open(
+  method: "GET" | "POST",
+  url: string,
+  locale: "nb" | "en" = "nb",
+  { handlers } = route,
+) {
   const state = { locale };
   const ctx = { req: new Request(url, { method }), url: new URL(url), state } as never;
-  const outcome: Outcome = await route.handlers[method](ctx).then(
+  const outcome: Outcome = await handlers[method](ctx).then(
     (result) => (result as { data: { done: boolean } }).data,
     (error) => ({ status: error.status, message: error.message }),
   );
@@ -144,6 +151,45 @@ pageTest("a link works at every launch stage, for whoever still holds one", asyn
   assertEquals(await signedUp(), ["admin", "view-dk"]);
   assertEquals((await open("POST", await linkFor("long-gone"))).outcome, { done: true });
 });
+
+pageTest(
+  "the reminders have a link of their own, and neither link stops the other mail",
+  async () => {
+    const store = await getStore();
+    await store.updateViewer("view-dk", (viewer) => ({ ...viewer, remindersSince: "2026-01-01" }));
+    const state = async () => {
+      const viewer = await store.getViewer("view-dk");
+      return [Boolean(viewer?.newsletter), Boolean(viewer?.remindersSince)];
+    };
+    const reminderLink = await reminderLinkFor("view-dk");
+    assert(new URL(reminderLink).pathname === "/reminders/unsubscribe");
+
+    // Each signature on the other page.
+    const swap = (url: string, path: string) =>
+      `https://cal.example.com${path}${new URL(url).search}`;
+    const invalid = { status: 404, message: nb["error.notFound.message"] };
+    const wrong = [
+      await open("POST", swap(reminderLink, "/newsletter/unsubscribe")),
+      await open(
+        "POST",
+        swap(await linkFor("view-dk"), "/reminders/unsubscribe"),
+        "nb",
+        remindersRoute,
+      ),
+    ];
+    assertEquals(wrong.map(({ outcome }) => outcome), [invalid, invalid]);
+    assertEquals(await state(), [true, true]);
+
+    assertEquals((await open("GET", reminderLink, "nb", remindersRoute)).outcome, { done: false });
+    assertEquals(await state(), [true, true]);
+    for (let press = 0; press < 2; press++) {
+      assertEquals((await open("POST", reminderLink, "nb", remindersRoute)).outcome, {
+        done: true,
+      });
+    }
+    assertEquals(await state(), [true, false]);
+  },
+);
 
 pageTest("the page speaks the member's language", async () => {
   await (await getStore()).updateViewer("view-dk", (viewer) => ({ ...viewer, locale: "en" }));

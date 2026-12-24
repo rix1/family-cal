@@ -13,7 +13,7 @@ import { setFlagStage, type Stage } from "../lib/flags.ts";
 import { type Locale, setLocale } from "../lib/i18n.ts";
 import { createIssue } from "../lib/newsletter.ts";
 import { resumeSend, sendIssue } from "../lib/newsletter_send.ts";
-import { unsubscribeUrl } from "../lib/newsletter_unsubscribe.ts";
+import { unsubscribeUrl } from "../lib/unsubscribe.ts";
 import type { State } from "../utils.ts";
 import en from "../translations/en.json" with { type: "json" };
 import nb from "../translations/nb.json" with { type: "json" };
@@ -328,11 +328,11 @@ gateTest("the admin pages show a draft, one being sent and one that is sent", as
 gateTest("whoever holds an unsubscribe link gets a page with a button, at any stage", async () => {
   await stage("off");
   const { pathname, search } = new URL(
-    await unsubscribeUrl((await (await getStore()).getViewer("view-all"))!),
+    await unsubscribeUrl("newsletter", (await (await getStore()).getViewer("view-all"))!),
   );
   for (const [locale, table] of [["nb", nb], ["en", en]] as const) {
     const html = await render(routes.unsubscribe, `${pathname}${search}`, { locale });
-    assertStringIncludes(html, table["newsletter.unsubscribe.button"]);
+    assertStringIncludes(html, table["unsubscribe.button"]);
     assert(/<form[^>]*method="post"/i.test(html), "the button posts");
   }
 });

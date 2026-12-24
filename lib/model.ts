@@ -167,6 +167,8 @@ export interface Viewer {
   locale?: Locale;
   /** Monthly email opt-in. Absent = unsubscribed. */
   newsletter?: NewsletterPreference;
+  /** When the "Bursdag i morgen" mail was switched on. Absent = off. */
+  remindersSince?: string;
   /** Set once the welcome tour was finished or skipped; it never shows again. */
   welcomedAt?: string;
   /** Set when the getting-started checklist is dismissed ("I'll do this later"). */
@@ -282,13 +284,8 @@ export function inviteIsActive(invite: Invite, now = new Date()): boolean {
  */
 export type NewsletterStatus = "draft" | "sending" | "sent";
 
-/** What happened to one recipient's copy of an issue. */
-export interface NewsletterDelivery {
-  /** The member it is for. */
-  viewerId: string;
-  name: string;
-  /** The address it goes to. */
-  email: string;
+/** How far one mail to one member has come (`delivery.ts`). */
+export interface Delivery {
   /**
    * - `pending`: not tried yet.
    * - `sending`: claimed by a run that is about to mail it, or that died doing so.
@@ -306,6 +303,34 @@ export interface NewsletterDelivery {
   refusals?: number;
   /** Why it failed, for the admin page. */
   error?: string;
+}
+
+/** What happened to one recipient's copy of an issue. */
+export interface NewsletterDelivery extends Delivery {
+  /** The member it is for. */
+  viewerId: string;
+  name: string;
+  /** The address it goes to. */
+  email: string;
+}
+
+/**
+ * One member's "Bursdag i morgen" mail for one day, made when it is first tried
+ * and forgotten after some days. It never says who the mail was about.
+ */
+export interface ReminderDelivery extends Delivery {
+  viewerId: string;
+  /** The day it goes out, `YYYY-MM-DD` in Oslo. The birthdays are the day after. */
+  day: string;
+  /** Hash of the finished mail, to tell whether a new try would be the same one. */
+  contentHash: string;
+}
+
+/** When the server last looked for reminders to send. */
+export interface ReminderCheck {
+  at: string;
+  /** Why nothing can be sent, for the admin page. */
+  problem?: string;
 }
 
 /**

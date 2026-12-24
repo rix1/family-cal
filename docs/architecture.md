@@ -144,7 +144,7 @@ Viewer {                                  // a member
   signInEpoch?                            // raised to end every session and link
   feedToken                               // the secret in the calendar address
   personId?                               // "Dette er meg"
-  locale?, newsletter?, expiredAt?
+  locale?, newsletter?, remindersSince?, expiredAt?
 }
 
 Session {                                 // one per device
@@ -284,6 +284,8 @@ and "how are we related" are worked out from those (`lib/calendar/family.ts`).
 | Change what they follow                | `setFollow(store, viewer, follow)`, `followFromKeys`          | `lib/members.ts`     |
 | Take access away                       | `removeAccess(store, id, actor)`                              | `lib/members.ts`     |
 | Where to mail them                     | `mailAddress(viewer)`                                         | `lib/members.ts`     |
+| Mail someone at most once              | `tryDelivery({ update, decide, send, clock })`                | `lib/delivery.ts`    |
+| End a mail with an unsubscribe link    | `unsubscribeUrl(from, viewer)`, `unsubscribeHeaders(url)`     | `lib/unsubscribe.ts` |
 | Calendar address                       | `feedUrl(viewer, baseUrl)`, `replaceFeedToken(store, viewer)` | `lib/members.ts`     |
 | Sign a device in or out                | `startSession(store, viewer, method, req)`, `signOut`         | `lib/viewer_auth.ts` |
 | List a member's devices                | `sessionsOf(store, viewer)`                                   | `lib/viewer_auth.ts` |

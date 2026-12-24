@@ -4,6 +4,7 @@ import { cookieValue } from "@/lib/auth_cookies.ts";
 import { getStore, openServerStore } from "@/lib/db.ts";
 import { isDev } from "@/lib/env.ts";
 import { LANG_COOKIE, parseLocale, setLocale, t } from "@/lib/i18n.ts";
+import { startReminders } from "@/lib/reminder_scheduler.ts";
 import { keepSession } from "@/lib/viewer_auth.ts";
 import type { State } from "@/utils.ts";
 import { App, HttpError, page, staticFiles } from "fresh";
@@ -48,6 +49,7 @@ function secured(res: Response): Response {
 // Before the first request: brings an older database up to date (lib/upgrade.ts).
 // If that fails the server must not start.
 await openServerStore();
+startReminders();
 
 export const app = new App<State>()
   .use(async (ctx) => secured(await ctx.next()))

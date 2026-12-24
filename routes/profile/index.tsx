@@ -11,11 +11,18 @@ import { featureEnabled } from "@/lib/flags.ts";
 import { ownPersonalGroup } from "@/lib/groups.ts";
 import { dateLocale, t } from "@/lib/i18n.ts";
 import { mailOptions, requestEmailVerification, signOutEverywhere } from "@/lib/login.ts";
-import { feedUrl, followFromKeys, replaceFeedToken, setFollow } from "@/lib/members.ts";
+import {
+  feedUrl,
+  followFromKeys,
+  mailAddress,
+  replaceFeedToken,
+  setFollow,
+} from "@/lib/members.ts";
 import { clearNewsletterPreference, setNewsletterPreference } from "@/lib/newsletter.ts";
 import { MAX_PASSKEYS, passkeysFor, removePasskey } from "@/lib/passkeys.ts";
 import { memberNamesByGroup, ValidationError, validationMessage } from "@/lib/people.ts";
 import { publicOrigin } from "@/lib/env.ts";
+import { setReminders } from "@/lib/reminders.ts";
 import { sessionsOf, sessionViewer, signedOutCookies, signInFirst } from "@/lib/viewer_auth.ts";
 import { define } from "@/utils.ts";
 import { HttpError, page } from "fresh";
@@ -34,6 +41,7 @@ export const handlers = define.handlers({
       sessionsOf(store, viewer),
     ]);
     const newsletter = await featureEnabled(store, "newsletter", viewer);
+    const reminders = await featureEnabled(store, "reminders", viewer);
     const ownList = ownPersonalGroup(groups, viewer);
     // Your own list isn't something you choose to follow; you always have it.
     const followable = visibleGroups(groups, viewer).filter((group) => group !== ownList);
@@ -41,7 +49,7 @@ export const handlers = define.handlers({
     return page({
       viewerName: viewer.name,
       email: viewer.email ?? "",
-      emailVerified: Boolean(viewer.emailVerifiedAt),
+      emailVerified: mailAddress(viewer) !== null,
       adminUrl: viewer.isAdmin ? "/admin/" : undefined,
       groups: followable,
       ownList: ownList
@@ -53,6 +61,8 @@ export const handlers = define.handlers({
       followedGroups: [...accessibleKeys(viewer, groups)],
       // Undefined where the newsletter is not launched for this member.
       subscribed: newsletter ? Boolean(viewer.newsletter) : undefined,
+      // Undefined where the reminders are not launched for this member.
+      reminders: reminders ? Boolean(viewer.remindersSince) : undefined,
       feedUrl: feedUrl(viewer, publicOrigin(ctx.url)),
       sync: feedSyncState(feedActivity, currentEtag),
       passkeys: passkeys.map(({ id, label, createdAt, lastUsedAt }) => ({
@@ -86,6 +96,13 @@ export const handlers = define.handlers({
         await setNewsletterPreference(store, viewer);
         await requestEmailVerification(store, viewer, mailOptions(ctx));
         return redirect("subscribed");
+      }
+      if (
+        (action === "reminders-on" || action === "reminders-off") &&
+        await featureEnabled(store, "reminders", viewer)
+      ) {
+        await setReminders(store, viewer, action === "reminders-on");
+        return redirect(action);
       }
       if (action === "verify-email") {
         if (viewer.emailVerifiedAt) return redirect("verify-done");
@@ -146,6 +163,8 @@ const FLASH: Record<string, string> = {
   groups: "profile.flash.groups",
   subscribed: "profile.flash.subscribed",
   unsubscribed: "profile.flash.unsubscribed",
+  "reminders-on": "profile.flash.remindersOn",
+  "reminders-off": "profile.flash.remindersOff",
   shared: "profile.flash.shared",
   unshared: "profile.flash.unshared",
   "verify-sent": "profile.flash.verifySent",
@@ -204,7 +223,10 @@ export default define.page<typeof handlers>(({ data }) => {
     encodeURIComponent(data.feedUrl)
   }`;
   const newsletter = data.subscribed !== undefined;
-  const flashKey = !data.saved || (!newsletter && data.saved.endsWith("subscribed"))
+  const reminders = data.reminders !== undefined;
+  // An address with ?saved= must not tell of a feature this member doesn't have.
+  const flashKey = !data.saved || (!newsletter && data.saved.endsWith("subscribed")) ||
+      (!reminders && data.saved.startsWith("reminders"))
     ? undefined
     : FLASH[data.saved];
   const flash = flashKey ? t(flashKey) : "";
@@ -350,6 +372,50 @@ export default define.page<typeof handlers>(({ data }) => {
                   class="switch"
                 />
               </form>
+            </section>
+          )}
+
+          {/* The day before a birthday */}
+          {reminders && (
+            <section class="card mt-4 flex items-center justify-between gap-4 p-6">
+              <div class="min-w-0">
+                <h2 id="reminders-title" class="font-semibold">{t("profile.reminders.title")}</h2>
+                <p class="mt-1 leading-relaxed text-ink-2">
+                  {t("profile.reminders.body")}
+                </p>
+                {!data.emailVerified && (
+                  <p class="mt-2 leading-relaxed">
+                    {data.email
+                      ? t("profile.reminders.unconfirmed", { email: data.email })
+                      : t("profile.reminders.noEmail")}
+                  </p>
+                )}
+                {!data.emailVerified && data.email && (
+                  <form method="post" class="mt-3">
+                    <input type="hidden" name="action" value="verify-email" />
+                    <button type="submit" class="btn btn-ghost">
+                      {t("profile.emailVerify.send")}
+                    </button>
+                  </form>
+                )}
+              </div>
+              {/* Without a confirmed address it can only be switched off. */}
+              {(data.emailVerified || data.reminders) && (
+                <form method="post" class="shrink-0">
+                  <input
+                    type="hidden"
+                    name="action"
+                    value={data.reminders ? "reminders-off" : "reminders-on"}
+                  />
+                  <button
+                    type="submit"
+                    role="switch"
+                    aria-checked={data.reminders ? "true" : "false"}
+                    aria-labelledby="reminders-title"
+                    class="switch"
+                  />
+                </form>
+              )}
             </section>
           )}
 

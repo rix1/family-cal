@@ -31,7 +31,7 @@ import {
   sendIssue,
   sendTestIssue,
 } from "@/lib/newsletter_send.ts";
-import { unsubscribeLinkProblem } from "@/lib/newsletter_unsubscribe.ts";
+import { unsubscribeLinkProblem } from "@/lib/unsubscribe.ts";
 import type { NewsletterDelivery, OldNewsletterDraft } from "@/lib/model.ts";
 import { ValidationError } from "@/lib/people.ts";
 import { define } from "@/utils.ts";

@@ -1,9 +1,5 @@
-import {
-  type EmailMessage,
-  EmailRefusedError,
-  type EmailSender,
-  IDEMPOTENCY_WINDOW_MS,
-} from "../lib/email.ts";
+import { RUN_LEASE_MS } from "../lib/delivery.ts";
+import { IDEMPOTENCY_WINDOW_MS } from "../lib/email.ts";
 import { setFlagStage, type Stage } from "../lib/flags.ts";
 import type { NewsletterIssue, Person, Viewer } from "../lib/model.ts";
 import { createIssue, rewriteIssue, updateIssue } from "../lib/newsletter.ts";
@@ -11,13 +7,13 @@ import {
   deleteIssue,
   prepareNextIssue,
   resumeSend,
-  RUN_LEASE_MS,
   sendIssue,
   sendTestIssue,
 } from "../lib/newsletter_send.ts";
 import type { Store } from "../lib/store.ts";
 import { assert, assertEquals, assertRejects } from "./asserts.ts";
 import { memoryStore } from "./fixtures.ts";
+import { Provider } from "./provider.ts";
 
 Deno.env.set("BASE_URL", "https://cal.example.com");
 Deno.env.set("LINK_SECRET", "only-for-tests-0123456789-abcdefghij");
@@ -47,36 +43,6 @@ function member(name: string, options: Partial<Viewer> = {}): Viewer {
     newsletter: { subscribedAt: "2026-01-01", updatedAt: "2026-01-01" },
     ...options,
   };
-}
-
-/**
- * Behaves like the mail provider: one mail per idempotency key, whatever number
- * of times it is asked. `answer` decides what the caller hears.
- */
-class Provider implements EmailSender {
-  delivered: EmailMessage[] = [];
-  requests: EmailMessage[] = [];
-  #keys = new Set<string>();
-  answer: (message: EmailMessage) => "ok" | "refused" | "lost request" | "lost answer" = () => "ok";
-  /** Runs while a mail is on its way. */
-  during: () => Promise<unknown> | void = () => {};
-
-  async send(message: EmailMessage): Promise<void> {
-    this.requests.push(message);
-    const answer = this.answer(message);
-    await this.during();
-    if (answer === "refused") throw new EmailRefusedError("refused");
-    if (answer === "lost request") throw new Error("connection reset");
-    if (!message.idempotencyKey || !this.#keys.has(message.idempotencyKey)) {
-      this.delivered.push(message);
-      if (message.idempotencyKey) this.#keys.add(message.idempotencyKey);
-    }
-    if (answer === "lost answer") throw new Error("timed out");
-  }
-
-  get to(): string[] {
-    return this.delivered.map((message) => message.to).sort();
-  }
 }
 
 async function setup(viewers: Viewer[], stage: Stage = "everyone") {

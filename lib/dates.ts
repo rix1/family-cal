@@ -99,6 +99,17 @@ export function osloToday(now = new Date()): CalDate {
   return { year: part("year"), month: part("month"), day: part("day") };
 }
 
+const osloHourFormatter = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Europe/Oslo",
+  hour: "2-digit",
+  hourCycle: "h23",
+});
+
+/** The hour of the day in Europe/Oslo, 0–23. */
+export function osloHour(now = new Date()): number {
+  return Number(osloHourFormatter.format(now));
+}
+
 // --- Yearly occurrences ---
 
 /** The day a yearly date falls on in `year`: 29 February becomes 28 in ordinary years. */

@@ -71,6 +71,8 @@ does not):
   in `/admin/newsletters/`. It follows the newsletter's stage in
   `/admin/features/`: nothing happens while that is off.
 
+The [birthday reminders](reminders.md) need no job: the running server sends them.
+
 ### Rolling back
 
 A new version may upgrade the database when it starts, and an older version may
@@ -152,9 +154,9 @@ passes on from the visitor.
 
 Without these keys the app still works; mail is logged to the console.
 
-The newsletter also needs `LINK_SECRET` in `.env`, which signs the unsubscribe
-link in each mail. Make one with `openssl rand -base64 32`, keep it, and restart
-the app. Only sending the newsletter depends on it.
+The newsletter and the birthday reminders also need `LINK_SECRET` in `.env`, which
+signs the unsubscribe link in each mail. Make one with `openssl rand -base64 32`,
+keep it, and restart the app. Nothing else depends on it.
 
 ## 6. Observability (optional)
 

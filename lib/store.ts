@@ -22,6 +22,8 @@ import type {
   Passkey,
   Person,
   Photo,
+  ReminderCheck,
+  ReminderDelivery,
   Session,
   SignInLink,
   Viewer,
@@ -43,11 +45,16 @@ const AUDIT = "audit";
 const NEWSLETTER_ISSUES = "newsletter_issues";
 const NEWSLETTER_MAILS = "newsletter_mails";
 const OLD_NEWSLETTER_DRAFTS = "newsletter_drafts";
+const REMINDERS = "reminders";
+const REMINDER_CHECK = "reminder_check";
 const FEED_ACTIVITY = "feed_activity";
 const FEATURE_STAGES = "feature_stages";
 
 /** Returns the record to store, or null to leave it as it is. */
 export type Change<T> = (current: T) => T | null;
+
+/** Long after anything could send the same reminder again, and enough for the admin page. */
+const KEEP_REMINDERS_MS = 8 * 24 * 60 * 60_000;
 
 /** Far more than a family can collide; a bound so a bug can't spin forever. */
 const MAX_ATTEMPTS = 100;
@@ -446,6 +453,34 @@ export class Store {
     mayDelete: (draft: OldNewsletterDraft) => boolean,
   ): Promise<OldNewsletterDraft | null> {
     return this.#deleteIf([OLD_NEWSLETTER_DRAFTS, id], mayDelete);
+  }
+
+  getReminder(day: string, viewerId: string): Promise<ReminderDelivery | null> {
+    return this.#get([REMINDERS, day, viewerId]);
+  }
+
+  /** By day, for the days that are still kept. */
+  listReminders(): Promise<ReminderDelivery[]> {
+    return this.#list(REMINDERS);
+  }
+
+  /** `change` gets null the first time that member is mailed that day. */
+  updateReminder(
+    day: string,
+    viewerId: string,
+    change: (current: ReminderDelivery | null) => ReminderDelivery | null,
+  ): Promise<ReminderDelivery | null> {
+    return this.#update([REMINDERS, day, viewerId], change, undefined, () => ({
+      expireIn: KEEP_REMINDERS_MS,
+    }));
+  }
+
+  getReminderCheck(): Promise<ReminderCheck | null> {
+    return this.#get([REMINDER_CHECK]);
+  }
+
+  async setReminderCheck(check: ReminderCheck): Promise<void> {
+    await this.#kv.set([REMINDER_CHECK], check);
   }
 
   /** Launch stages of the features in `flags.ts`, which holds the defaults. */

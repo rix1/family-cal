@@ -8,9 +8,12 @@ import { App } from "fresh";
 import { type ComponentType, h } from "preact";
 import { WelcomeTour } from "../islands/WelcomeTour.tsx";
 import { closeStoreForTests, getStore } from "../lib/db.ts";
+import { EmailRefusedError } from "../lib/email.ts";
 import { setFlagStage, type Stage } from "../lib/flags.ts";
 import { type Locale, setLocale } from "../lib/i18n.ts";
-import { EXAMPLE_ISSUE } from "../lib/newsletter_example.ts";
+import { createIssue } from "../lib/newsletter.ts";
+import { resumeSend, sendIssue } from "../lib/newsletter_send.ts";
+import { unsubscribeUrl } from "../lib/newsletter_unsubscribe.ts";
 import type { State } from "../utils.ts";
 import en from "../translations/en.json" with { type: "json" };
 import nb from "../translations/nb.json" with { type: "json" };
@@ -18,6 +21,8 @@ import { assert, assertEquals, assertRejects, assertStringIncludes } from "./ass
 import { populateTestStore, TEST_PEOPLE } from "./fixtures.ts";
 
 Deno.env.set("KV_PATH", ":memory:");
+Deno.env.set("BASE_URL", "https://cal.example.com");
+Deno.env.set("LINK_SECRET", "only-for-tests-0123456789-abcdefghij");
 
 const routes = {
   about: await import("../routes/about.tsx"),
@@ -27,6 +32,11 @@ const routes = {
   invite: await import("../routes/invite/[token].tsx"),
   login: await import("../routes/login/index.tsx"),
   profile: await import("../routes/profile/index.tsx"),
+  unsubscribe: await import("../routes/newsletter/unsubscribe.tsx"),
+};
+const admin = {
+  list: await import("../routes/admin/newsletters/index.tsx"),
+  issue: await import("../routes/admin/newsletters/[id].tsx"),
 };
 const welcomeApi = await import("../routes/api/welcome.ts");
 
@@ -83,6 +93,7 @@ async function render(module: PageModule, path: string, options: RenderOptions =
         req: new Request(ctx.req.url, { headers }),
         url: ctx.url,
         params: options.params ?? {},
+        state: { locale: options.locale ?? "nb" },
       })
       : { data: undefined };
     if (result instanceof Response) return result;
@@ -210,7 +221,10 @@ gateTest("members outside the stage cannot sign up or open the example", async (
 
   const example = (cookie: string) =>
     routes.example.handlers.GET(
-      { req: new Request("http://localhost/newsletter/example", { headers: { cookie } }) } as never,
+      {
+        req: new Request("http://localhost/newsletter/example", { headers: { cookie } }),
+        state: { locale: "nb" },
+      } as never,
     );
   const error = await example(MEMBER).then(() => null, (error) => error);
   assertEquals(error.status, 404);
@@ -244,15 +258,12 @@ gateTest("a sign-up that fails says why in the reader's language", async () => {
 gateTest("the example issue is made up, and never shows stored drafts or people", async () => {
   const store = await getStore();
   await stage("everyone");
-  await store.upsertNewsletterDraft({
-    id: "secret",
+  await store.createNewsletterIssue({
+    id: "2099-01",
     month: "2099-01",
-    segment: "dk",
     subject: "Hemmelig utkast",
     title: "Hemmelig utkast",
-    body: "Ikke sendt ennå",
-    prompt: "",
-    groups: ["dk"],
+    intro: "Ikke sendt ennå",
     createdAt: "2099-01-01T00:00:00Z",
     updatedAt: "2099-01-01T00:00:00Z",
     status: "draft",
@@ -274,7 +285,56 @@ gateTest("the example issue is made up, and never shows stored drafts or people"
     "Odd forlot oss",
     "Kari og Halvor (bryllup)",
   ];
-  for (const line of lines) assertStringIncludes(EXAMPLE_ISSUE.body, line);
+  for (const line of lines) assertStringIncludes(html, line);
+
+  const english = await render(routes.example, "/newsletter/example", {
+    cookie: MEMBER,
+    locale: "en",
+  });
+  assertStringIncludes(english, "Emil turns 8");
+  assert(!english.includes("fyller"), "the example follows the reader's language");
+});
+
+gateTest("the admin pages show a draft, one being sent and one that is sent", async () => {
+  const store = await getStore();
+  await stage("everyone");
+  await store.updateViewer("view-all", (viewer) => ({
+    ...viewer,
+    newsletter: { subscribedAt: "2026-01-01", updatedAt: "2026-01-01" },
+  }));
+  const id = "2026-01"; // Henrik died in January, so there is something to send
+  await createIssue(store, { year: 2026, month: 1 }, "Kari");
+  const open = () =>
+    render(admin.issue, `/admin/newsletters/${id}`, { cookie: ADMIN, params: { id } });
+  const draft = await open();
+  assertStringIncludes(draft, "Send to 1");
+  assertStringIncludes(draft, "everyone@example.com");
+
+  const refuse = { send: () => Promise.reject(new EmailRefusedError("mailbox full")) };
+  await sendIssue(store, id, "Kari", refuse);
+  const partly = await open();
+  assertStringIncludes(partly, "mailbox full");
+  assertStringIncludes(partly, "Send to the rest");
+  assert(!partly.includes("Delete"), "what was sent, even partly, stays");
+
+  await resumeSend(store, id, "Kari", { send: () => Promise.resolve() });
+  const sent = await open();
+  assert(!sent.includes("Send to the rest") && !sent.includes("Delete"));
+  const list = await render(admin.list, "/admin/newsletters/", { cookie: ADMIN });
+  assertStringIncludes(list, `/admin/newsletters/${id}`);
+  assert(!list.includes("Henrik"));
+});
+
+gateTest("whoever holds an unsubscribe link gets a page with a button, at any stage", async () => {
+  await stage("off");
+  const { pathname, search } = new URL(
+    await unsubscribeUrl((await (await getStore()).getViewer("view-all"))!),
+  );
+  for (const [locale, table] of [["nb", nb], ["en", en]] as const) {
+    const html = await render(routes.unsubscribe, `${pathname}${search}`, { locale });
+    assertStringIncludes(html, table["newsletter.unsubscribe.button"]);
+    assert(/<form[^>]*method="post"/i.test(html), "the button posts");
+  }
 });
 
 gateTest("the admin page says who sees what, and switches the stage", async () => {

@@ -13,30 +13,32 @@ import { flagStage } from "@/lib/flags.ts";
 import { getIntroWriter } from "@/lib/intro_writer.ts";
 import { mailAddress } from "@/lib/members.ts";
 import {
-  draftRecipients,
-  newsletterProfileUrl,
-  regenerateDraft,
-  renderNewsletterEmail,
-  updateDraftContent,
+  activeSubscribers,
+  countDates,
+  issueMonth,
+  issueReaders,
+  loadFamily,
+  readerDates,
+  renderPreview,
+  rewriteIssue,
+  unseenNames,
+  updateIssue,
 } from "@/lib/newsletter.ts";
 import {
-  deleteDraft,
+  deleteIssue,
   resumeSend,
-  sendDraft,
   sendInProgress,
-  sendTestDraft,
+  sendIssue,
+  sendTestIssue,
 } from "@/lib/newsletter_send.ts";
-import type { NewsletterDelivery } from "@/lib/model.ts";
+import { unsubscribeLinkProblem } from "@/lib/newsletter_unsubscribe.ts";
+import type { NewsletterDelivery, OldNewsletterDraft } from "@/lib/model.ts";
 import { ValidationError } from "@/lib/people.ts";
 import { define } from "@/utils.ts";
 import { HttpError, page } from "fresh";
 
-/**
- * New draft ids are opaque UUIDs, but early drafts used `month_segment` ids
- * whose `+` arrives percent-encoded (route params are not decoded). Decode so
- * those legacy records stay reachable (and deletable).
- */
-function draftIdParam(raw: string): string {
+/** Old drafts have ids with a `+` that arrives percent-encoded: route params are not decoded. */
+function issueIdParam(raw: string): string {
   try {
     return decodeURIComponent(raw);
   } catch {
@@ -49,25 +51,39 @@ export const handlers = define.handlers({
     const store = await getStore();
     const viewer = await adminViewer(ctx.req, store);
     if (!viewer) return adminDenied();
-    const draft = await store.getNewsletterDraft(draftIdParam(ctx.params.id));
-    if (!draft) throw new HttpError(404, "Newsletter draft was not found.");
-    const stage = await flagStage(store, "newsletter");
-    const recipients = draftRecipients(
-      await store.listViewers(),
-      draft,
-      stage,
-      await store.listGroups(),
-    );
+    const id = issueIdParam(ctx.params.id);
+    const issue = await store.getNewsletterIssue(id);
+    if (!issue) {
+      const old = await store.getOldNewsletterDraft(id);
+      if (!old) throw new HttpError(404, "Newsletter was not found.");
+      return page({ viewer, old });
+    }
+    const [viewers, stage, family] = await Promise.all([
+      store.listViewers(),
+      flagStage(store, "newsletter"),
+      loadFamily(store),
+    ]);
+    const month = issueMonth(issue);
+    const readers = issueReaders(viewers, family, month, stage);
     return page({
       viewer,
       stage,
-      inProgress: sendInProgress(draft),
-      draft,
-      recipients: recipients.map((recipient) => ({
-        name: recipient.name,
-        email: mailAddress(recipient)!,
+      issue,
+      inProgress: sendInProgress(issue),
+      problem: unsubscribeLinkProblem(),
+      // Only how much is on the others' lists: who is on them is not for an admin to see.
+      readers: readers.map((reader) => ({
+        name: reader.name,
+        email: mailAddress(reader)!,
+        dates: countDates(readerDates(reader, family, month)),
       })),
-      emailHtml: renderNewsletterEmail(draft, newsletterProfileUrl()),
+      nothingFor: activeSubscribers(viewers, stage)
+        .filter((subscriber) => !readers.includes(subscriber))
+        .map((subscriber) => subscriber.name),
+      unseen: issue.status === "draft" ? unseenNames(issue, family, readers, viewer) : [],
+      emailHtml: renderPreview(issue, viewer, family),
+      created: ctx.url.searchParams.get("created") === "1",
+      exists: ctx.url.searchParams.get("exists") === "1",
       saved: ctx.url.searchParams.get("saved") === "1",
       regenerated: ctx.url.searchParams.get("regenerated") === "1",
       sent: ctx.url.searchParams.get("sent") === "1",
@@ -78,7 +94,7 @@ export const handlers = define.handlers({
     const store = await getStore();
     const viewer = await adminViewer(ctx.req, store);
     if (!viewer) return adminDenied();
-    const id = draftIdParam(ctx.params.id);
+    const id = issueIdParam(ctx.params.id);
     const form = await ctx.req.formData();
     const action = String(form.get("action") ?? "");
     const back = (flag: string) =>
@@ -90,24 +106,27 @@ export const handlers = define.handlers({
       // Render the email for as-yet-unsaved form values, so the preview island
       // can refresh live while the admin types. Read-only: nothing is stored.
       if (action === "preview") {
-        const draft = await store.getNewsletterDraft(id);
-        if (!draft) throw new HttpError(404, "Newsletter draft was not found.");
-        const title = String(form.get("title") ?? "").trim();
-        const html = renderNewsletterEmail({
-          ...draft,
-          subject: String(form.get("subject") ?? draft.subject),
-          title: title || undefined,
-          body: String(form.get("body") ?? draft.body),
-        }, newsletterProfileUrl());
+        const issue = await store.getNewsletterIssue(id);
+        if (!issue) throw new HttpError(404, "Newsletter was not found.");
+        const html = renderPreview(
+          {
+            ...issue,
+            subject: String(form.get("subject") ?? issue.subject),
+            title: String(form.get("title") ?? "").trim() || undefined,
+            intro: String(form.get("intro") ?? issue.intro),
+          },
+          viewer,
+          await loadFamily(store),
+        );
         return new Response(html, {
           headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
         });
       }
       if (action === "save") {
-        await updateDraftContent(store, id, {
+        await updateIssue(store, id, {
           subject: String(form.get("subject") ?? ""),
           title: String(form.get("title") ?? ""),
-          body: String(form.get("body") ?? ""),
+          intro: String(form.get("intro") ?? ""),
         }, viewer.name);
         return back("saved");
       }
@@ -121,7 +140,7 @@ export const handlers = define.handlers({
               const send = (event: unknown) =>
                 controller.enqueue(enc.encode(`${JSON.stringify(event)}\n`));
               try {
-                await regenerateDraft(
+                await rewriteIssue(
                   store,
                   id,
                   viewer.name,
@@ -146,11 +165,11 @@ export const handlers = define.handlers({
             headers: { "content-type": "application/x-ndjson", "cache-control": "no-cache" },
           });
         }
-        await regenerateDraft(store, id, viewer.name, getIntroWriter());
+        await rewriteIssue(store, id, viewer.name, getIntroWriter());
         return back("regenerated");
       }
       if (action === "send") {
-        await sendDraft(store, id, viewer.name, getEmailSender());
+        await sendIssue(store, id, viewer.name, getEmailSender());
         return back("sent");
       }
       if (action === "resume") {
@@ -158,7 +177,7 @@ export const handlers = define.handlers({
         return back("sent");
       }
       if (action === "send-test") {
-        const email = await sendTestDraft(store, id, viewer, getEmailSender());
+        const email = await sendTestIssue(store, id, viewer, getEmailSender());
         return new Response(null, {
           status: 303,
           headers: {
@@ -169,7 +188,7 @@ export const handlers = define.handlers({
         });
       }
       if (action === "delete") {
-        await deleteDraft(store, id, viewer.name);
+        await deleteIssue(store, id, viewer.name);
         return new Response(null, {
           status: 303,
           headers: { location: "/admin/newsletters/?deleted=1" },
@@ -192,31 +211,88 @@ const DELIVERY_LABELS: Record<NewsletterDelivery["status"], string> = {
   skipped: "Left out: no longer signed up for this",
 };
 
+function BackLink() {
+  return (
+    <a href="/admin/newsletters/" class="font-medium text-ink-2 hover:text-ink">
+      ← All newsletters
+    </a>
+  );
+}
+
+function DeleteDraft({ id }: { id: string }) {
+  return (
+    <ConfirmPopover
+      id={`confirm-del-${id}`}
+      triggerClass="btn btn-ghost"
+      trigger="Delete"
+      confirmLabel="Delete draft"
+      message="Delete this draft permanently? Nobody has been mailed."
+    >
+      <input type="hidden" name="action" value="delete" />
+    </ConfirmPopover>
+  );
+}
+
+/** From when there was one draft per combination of groups. Only here to be read. */
+function OldDraft({ draft }: { draft: OldNewsletterDraft }) {
+  return (
+    <>
+      <div class="mt-3 flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 class="text-2xl font-semibold tracking-tight">{draft.month}</h1>
+          <p class="mt-1 text-ink-2">
+            Made before there was one newsletter a month, so it can't be edited or sent. The text
+            isn't shown, because it holds a list that was only for its readers.
+          </p>
+        </div>
+        {draft.status === "draft" && <DeleteDraft id={draft.id} />}
+      </div>
+      <section class="card mt-6 grid gap-4 p-5">
+        <div>
+          <p class="font-medium">Subject</p>
+          <p class="mt-1 text-ink-2">{draft.subject}</p>
+        </div>
+      </section>
+    </>
+  );
+}
+
 export default define.page<typeof handlers>(({ data }) => {
-  const { draft } = data;
-  const isDraft = draft.status === "draft";
-  const deliveries = draft.deliveries ?? [];
+  if ("old" in data) {
+    return (
+      <>
+        <title>{data.old.subject} | Family Calendar Admin</title>
+        <AdminShell
+          current="newsletters"
+          viewerName={data.viewer.name}
+          calendarUrl="/calendar/"
+        >
+          <BackLink />
+          <OldDraft draft={data.old} />
+        </AdminShell>
+      </>
+    );
+  }
+  const { issue } = data;
+  const isDraft = issue.status === "draft";
+  const deliveries = issue.deliveries ?? [];
   const delivered = deliveries.filter((delivery) => delivery.status === "sent").length;
   return (
     <>
-      <title>{draft.subject} | Family Calendar Admin</title>
+      <title>{issue.subject} | Family Calendar Admin</title>
       <AdminShell
         current="newsletters"
         viewerName={data.viewer.name}
         calendarUrl="/calendar/"
       >
-        <a href="/admin/newsletters/" class="font-medium text-ink-2 hover:text-ink">
-          ← All newsletters
-        </a>
+        <BackLink />
         <div class="mt-3 flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h1 class="text-2xl font-semibold tracking-tight">{draft.month}</h1>
+            <h1 class="text-2xl font-semibold tracking-tight">{issue.month}</h1>
             <p class="mt-1 text-ink-2">
-              Segment <span class="font-medium">{draft.segment}</span>
-              {" · "}
-              {draft.status === "sent"
+              {issue.status === "sent"
                 ? <span class="badge bg-gold-soft text-gold">Sent</span>
-                : draft.status === "sending"
+                : issue.status === "sending"
                 ? (
                   <span class="badge bg-danger-soft text-danger">
                     {data.inProgress ? "Sending" : "Not finished"}
@@ -226,27 +302,12 @@ export default define.page<typeof handlers>(({ data }) => {
             </p>
           </div>
           <div class="flex items-center gap-2">
-            <ConfirmPopover
-              id={`confirm-del-${draft.id}`}
-              triggerClass="btn btn-ghost"
-              trigger="Delete"
-              confirmLabel={isDraft ? "Delete draft" : "Delete record"}
-              message={
-                <>
-                  Remove this {isDraft ? "draft" : "sent newsletter record"} permanently.
-                  {isDraft
-                    ? " Generating this month again recreates it while the segment still has subscribers and birthdays."
-                    : " The record is what keeps anyone from getting this issue twice."}
-                </>
-              }
-            >
-              <input type="hidden" name="action" value="delete" />
-            </ConfirmPopover>
+            {isDraft && <DeleteDraft id={issue.id} />}
             {isDraft && (
               <>
                 <details data-popover class="relative">
                   <summary class="btn btn-ghost cursor-pointer list-none [&::-webkit-details-marker]:hidden">
-                    Generate
+                    Write with the model
                   </summary>
                   <form
                     method="post"
@@ -254,10 +315,10 @@ export default define.page<typeof handlers>(({ data }) => {
                   >
                     <input type="hidden" name="action" value="regenerate" />
                     <p class="text-ink-2">
-                      Rewrite the intro and title with the local model and rebuild the list from
-                      current data. Your manual edits are discarded.
+                      The local model writes a new text and title. It is told which month it is and
+                      nothing about the family. Your own edits are discarded.
                     </p>
-                    <RegenerateProgress class="btn btn-danger" label="Generate draft" />
+                    <RegenerateProgress class="btn btn-danger" label="Write it" />
                   </form>
                 </details>
                 <details data-popover class="relative">
@@ -270,8 +331,8 @@ export default define.page<typeof handlers>(({ data }) => {
                   >
                     <input type="hidden" name="action" value="send-test" />
                     <p class="text-ink-2">
-                      Sends the draft as it is saved now to you, at{" "}
-                      {data.viewer.email}. Nobody else gets it, and the draft stays a draft.
+                      Sends it as it is saved now to you, at{" "}
+                      {data.viewer.email}. Nobody else gets it, and it stays a draft.
                     </p>
                     <PendingSubmit
                       class="btn btn-primary"
@@ -291,12 +352,12 @@ export default define.page<typeof handlers>(({ data }) => {
                   >
                     <input type="hidden" name="action" value="send" />
                     <p class="text-ink-2">
-                      Emails this to the {data.recipients.length}{" "}
-                      people listed below and freezes the draft. This can't be undone.
+                      Emails this to the {data.readers.length}{" "}
+                      people listed below. After that it can't be changed or deleted.
                     </p>
                     <PendingSubmit
                       class="btn btn-primary"
-                      label={`Send to ${data.recipients.length}`}
+                      label={`Send to ${data.readers.length}`}
                       pendingLabel="Sending…"
                       pendingHint="Emailing each recipient via Resend."
                     />
@@ -307,12 +368,14 @@ export default define.page<typeof handlers>(({ data }) => {
           </div>
         </div>
 
-        {data.saved && <Toast message="Draft saved." />}
-        {data.regenerated && <Toast message="Draft regenerated from current birthday data." />}
+        {data.created && <Toast message="Newsletter made. Edit the text, then send it." />}
+        {data.exists && <Toast message="There already was one for this month. Here it is." />}
+        {data.saved && <Toast message="Saved." />}
+        {data.regenerated && <Toast message="The model wrote a new text." />}
         {data.sent && (
           <Toast
-            message={draft.status === "sent"
-              ? `Sent to ${draft.recipientCount ?? 0} people.`
+            message={issue.status === "sent"
+              ? `Sent to ${issue.recipientCount ?? 0} people.`
               : "Some mails did not go out. See the list below."}
           />
         )}
@@ -320,24 +383,43 @@ export default define.page<typeof handlers>(({ data }) => {
 
         <FeatureStageNote stage={data.stage} />
 
+        {data.problem && issue.status !== "sent" && (
+          <p class="mt-3 rounded-xl border border-danger/40 bg-danger-soft px-4 py-3 font-medium text-danger">
+            It can't be sent yet. {data.problem}
+          </p>
+        )}
+        {Boolean(data.unseen.length) && (
+          <div class="mt-3 rounded-xl border border-gold/40 bg-gold-soft px-4 py-3 text-gold">
+            <p class="font-medium">
+              Everyone gets the same subject, title and text. It seems to name people some readers
+              can't see:
+            </p>
+            <ul class="mt-1 list-disc pl-5">
+              {data.unseen.map(({ name, readers }) => (
+                <li>{name}: {readers === 1 ? "1 reader" : `${readers} readers`} can't see them</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         {!isDraft && (
           <section class="card mt-6 p-5">
             <div class="flex flex-wrap items-start justify-between gap-4">
               <div>
                 <p class="kicker">Send record</p>
                 <p class="mt-2 text-ink-2">
-                  {draft.status === "sent"
-                    ? `Sent ${draft.sentAt ? new Date(draft.sentAt).toLocaleString() : "—"} by ${
-                      draft.sentBy ?? "—"
-                    } to ${draft.recipientCount ?? 0} recipients.`
+                  {issue.status === "sent"
+                    ? `Sent ${issue.sentAt ? new Date(issue.sentAt).toLocaleString() : "—"} by ${
+                      issue.sentBy ?? "—"
+                    } to ${issue.recipientCount ?? 0} recipients.`
                     : data.inProgress
                     ? `Being sent now: ${delivered} of ${deliveries.length} so far. Reload to see more.`
                     : `Started by ${
-                      draft.sentBy ?? "—"
+                      issue.sentBy ?? "—"
                     }: ${delivered} of ${deliveries.length} have it. Continuing mails only the rest.`}
                 </p>
               </div>
-              {draft.status === "sending" && !data.inProgress && (
+              {issue.status === "sending" && !data.inProgress && (
                 <form method="post">
                   <input type="hidden" name="action" value="resume" />
                   <PendingSubmit
@@ -352,7 +434,7 @@ export default define.page<typeof handlers>(({ data }) => {
             {Boolean(deliveries.length) && (
               <ul class="mt-4 grid gap-1.5 text-sm">
                 {deliveries.map((delivery) => (
-                  <li key={delivery.email} class="flex flex-wrap justify-between gap-x-3">
+                  <li key={delivery.viewerId} class="flex flex-wrap justify-between gap-x-3">
                     <span>
                       <span class="font-medium">{delivery.name}</span>{" "}
                       <span class="text-ink-2">{delivery.email}</span>
@@ -371,10 +453,10 @@ export default define.page<typeof handlers>(({ data }) => {
         <div class="mt-6 grid gap-3 lg:grid-cols-2">
           <section class="card grid content-start gap-4 p-5">
             <div class="flex items-center justify-between gap-3">
-              <p class="kicker">Email</p>
+              <p class="kicker">What everyone gets</p>
               <div class="flex flex-wrap items-center gap-1.5">
-                <CopyButton value={draft.subject} label="Copy subject" />
-                <CopyButton value={draft.body} label="Copy Markdown" />
+                <CopyButton value={issue.subject} label="Copy subject" />
+                <CopyButton value={issue.intro} label="Copy text" />
               </div>
             </div>
             {!isDraft
@@ -382,17 +464,17 @@ export default define.page<typeof handlers>(({ data }) => {
                 <>
                   <div>
                     <p class="font-medium">Subject</p>
-                    <p class="mt-1 text-ink-2">{draft.subject}</p>
+                    <p class="mt-1 text-ink-2">{issue.subject}</p>
                   </div>
-                  {draft.title && (
+                  {issue.title && (
                     <div>
                       <p class="font-medium">Email title</p>
-                      <p class="mt-1 text-ink-2">{draft.title}</p>
+                      <p class="mt-1 text-ink-2">{issue.title}</p>
                     </div>
                   )}
                   <div>
-                    <p class="font-medium">Markdown</p>
-                    <pre class="mt-1 max-h-96 overflow-auto whitespace-pre-wrap rounded-lg bg-inset p-3 font-mono text-sm text-ink-2">{draft.body}</pre>
+                    <p class="font-medium">Text</p>
+                    <pre class="mt-1 max-h-96 overflow-auto whitespace-pre-wrap rounded-lg bg-inset p-3 font-mono text-sm text-ink-2">{issue.intro}</pre>
                   </div>
                 </>
               )
@@ -401,60 +483,74 @@ export default define.page<typeof handlers>(({ data }) => {
                   <input type="hidden" name="action" value="save" />
                   <label class="grid gap-1.5 font-medium">
                     Subject
-                    <input name="subject" required class="input" value={draft.subject} />
+                    <input name="subject" required class="input" value={issue.subject} />
                   </label>
                   <label class="grid gap-1.5 font-medium">
                     Email title
-                    <input name="title" class="input" value={draft.title ?? ""} />
+                    <input name="title" class="input" value={issue.title ?? ""} />
                     <span class="text-sm font-normal text-ink-3">
-                      The big heading inside the email. Suggested by the local model when the draft
-                      is generated; leave empty for the plain "Bursdager i …" default.
+                      The big heading in the email. Leave it empty for the plain "Bursdager i …".
                     </span>
                   </label>
                   <label class="grid gap-1.5 font-medium">
-                    Body (Markdown)
+                    Text (Markdown)
                     <textarea
-                      name="body"
-                      rows={16}
-                      class="input min-h-64 font-mono"
+                      name="intro"
+                      rows={12}
+                      maxLength={6000}
+                      class="input min-h-64"
                     >
-                      {draft.body}
+                      {issue.intro}
                     </textarea>
                     <span class="text-sm font-normal text-ink-3">
-                      Paste the generated introduction over the placeholder on the first line, then
-                      save. The preview follows your edits as you type.
+                      Everyone reads this, so don't name anyone here: not all readers see the same
+                      people. The email adds "Hei" and the reader's name above it, and their own
+                      list and a closing line below. Those who read the calendar in English get this
+                      text as it is, and the rest in English.
                     </span>
                   </label>
                   <button type="submit" class="btn btn-primary justify-self-start">
-                    Save draft
+                    Save
                   </button>
                 </form>
               )}
           </section>
 
           <div class="grid content-start gap-3">
-            <section class="card p-5">
-              <NewsletterPreview html={data.emailHtml} />
-            </section>
+            {isDraft && (
+              <section class="card p-5">
+                <NewsletterPreview html={data.emailHtml} />
+                <p class="mt-3 text-sm text-ink-3">
+                  This is your own copy. The others get the same text and their own list, which only
+                  they can see.
+                </p>
+              </section>
+            )}
 
             {isDraft && (
               <section class="card p-5">
-                <p class="kicker">Recipients (live)</p>
+                <p class="kicker">Readers</p>
                 <p class="mt-2 text-sm text-ink-3">
-                  Who would get it if you sent it now. Each recipient gets their own email via
-                  Resend, so addresses stay private.
+                  Who would get it if you sent it now, and how many dates are on each list. They
+                  each get their own email, so nobody sees the others' addresses.
                 </p>
                 <ul class="mt-3 grid gap-1">
-                  {data.recipients.map((recipient) => (
+                  {data.readers.map((recipient) => (
                     <li class="flex items-center justify-between gap-3">
                       <span class="font-medium">{recipient.name}</span>
-                      <span class="text-ink-2">{recipient.email}</span>
+                      <span class="text-ink-2">
+                        {recipient.email} ·{" "}
+                        {recipient.dates === 1 ? "1 date" : `${recipient.dates} dates`}
+                      </span>
                     </li>
                   ))}
-                  {!data.recipients.length && (
-                    <li class="text-ink-3">No active subscribers in this segment.</li>
-                  )}
+                  {!data.readers.length && <li class="text-ink-3">Nobody would get it.</li>}
                 </ul>
+                {Boolean(data.nothingFor.length) && (
+                  <p class="mt-3 text-sm text-ink-3">
+                    No mail, because they have no dates this month: {data.nothingFor.join(", ")}.
+                  </p>
+                )}
               </section>
             )}
           </div>

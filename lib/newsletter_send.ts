@@ -1,88 +1,103 @@
 /**
- * Sending newsletter issues, so that a crash, a double click or a failing mail
- * provider can neither lose a mail unnoticed nor deliver one twice.
+ * Sending the newsletter, so that nobody gets it twice and nobody is lost track
+ * of. An issue is claimed before the first mail goes out, each recipient has a
+ * finished mail and a stored outcome, and a new try only reaches those who did
+ * not get it.
  *
- * 1. The issue is claimed in one atomic step: "draft" becomes "sending", which
- *    freezes the content and the list of recipients.
- * 2. Each recipient is claimed right before their mail goes out, and the outcome
- *    is recorded right after. Two runs at once share the list between them.
- * 3. When nobody is left to try, the issue becomes "sent". Until then it can be
- *    continued with `resumeSend`, which only touches those who did not get it.
- *
- * A mail with an unknown outcome is repeated with the same idempotency key, and
- * only for as long as the provider remembers that key.
+ * A mail that got no answer may have gone out. It is repeated only while the
+ * provider still remembers its idempotency key, and exactly as it was: the
+ * provider rejects a known key with different content. After that it is left as
+ * "unclear" rather than sent twice.
  */
 
-import {
-  type EmailMessage,
-  EmailRefusedError,
-  type EmailSender,
-  IDEMPOTENCY_WINDOW_MS,
-} from "./email.ts";
+import { EmailRefusedError, type EmailSender, IDEMPOTENCY_WINDOW_MS } from "./email.ts";
+import { accessibleKeys } from "./access.ts";
 import { featureEnabled, flagStage, type Stage, stageCovers } from "./flags.ts";
 import type { IntroWriter } from "./intro_writer.ts";
 import { mailAddress } from "./members.ts";
-import type { GroupInfo, NewsletterDelivery, NewsletterDraft, Viewer } from "./model.ts";
+import type { NewsletterDelivery, NewsletterIssue, NewsletterMail, Viewer } from "./model.ts";
 import { viewerIsActive } from "./model.ts";
 import {
+  activeSubscribers,
   addMonths,
-  draftRecipients,
-  editableDraft,
-  generateMissingDrafts,
+  countDates,
+  createIssue,
+  editableIssue,
+  type Family,
+  issueMonth,
+  issueReaders,
+  loadFamily,
+  mailBaseUrl,
   monthKey,
-  newsletterProfileUrl,
   osloToday,
-  renderNewsletterEmail,
-  viewerSegment,
+  profileUrl,
+  readerDates,
+  readerLocale,
+  renderIssue,
 } from "./newsletter.ts";
+import { unsubscribeLinkProblem, unsubscribeUrl } from "./newsletter_unsubscribe.ts";
 import { ValidationError } from "./people.ts";
 import type { Store } from "./store.ts";
 
 /** After this long without an outcome, the run that claimed a recipient is dead. */
 export const RUN_LEASE_MS = 5 * 60 * 1000;
 
+/** A stored record holds 64 KiB, and a character can take two bytes. */
+const MAX_MAIL_LENGTH = 30_000;
+
 const SWITCHED_OFF = "the newsletter is switched off, so nothing can be sent";
 
 type Clock = () => Date;
 const systemClock: Clock = () => new Date();
 
-/** Send a draft to its current recipients. An issue can be started only once. */
-export async function sendDraft(
+/** Throws, before anything is claimed, when mail can't go out at all. */
+async function requireSending(store: Store): Promise<Stage> {
+  const stage = await flagStage(store, "newsletter");
+  if (stage === "off") throw new ValidationError(SWITCHED_OFF);
+  const problem = unsubscribeLinkProblem();
+  if (problem) throw new ValidationError(problem);
+  return stage;
+}
+
+/** Send an issue to everyone who has something on their list. Can be started only once. */
+export async function sendIssue(
   store: Store,
   id: string,
   actor: string,
   sender: EmailSender,
   clock: Clock = systemClock,
-): Promise<NewsletterDraft> {
-  const draft = await editableDraft(store, id);
-  const stage = await flagStage(store, "newsletter");
-  if (stage === "off") throw new ValidationError(SWITCHED_OFF);
-  const recipients = draftRecipients(
-    await store.listViewers(),
-    draft,
-    stage,
-    await store.listGroups(),
-  );
-  if (!recipients.length) throw new ValidationError("nobody would receive this newsletter");
-
-  // One entry per address: two people who share one get one copy.
-  const deliveries = new Map<string, NewsletterDelivery>();
-  for (const recipient of recipients) {
-    const email = mailAddress(recipient)!;
-    if (deliveries.has(email)) continue;
-    deliveries.set(email, { name: recipient.name, email, status: "pending" });
+): Promise<NewsletterIssue> {
+  const issue = await editableIssue(store, id);
+  const stage = await requireSending(store);
+  const family = await loadFamily(store);
+  const readers = issueReaders(await store.listViewers(), family, issueMonth(issue), stage);
+  if (!readers.length) throw new ValidationError("nobody would receive this newsletter");
+  // Found out now, while the text can still be edited.
+  for (const reader of readers) {
+    if (JSON.stringify(await composeMail(issue, reader, family)).length > MAX_MAIL_LENGTH) {
+      throw new ValidationError("the newsletter is too long to send, so shorten the text");
+    }
   }
-  const claimed = await store.updateNewsletterDraft(id, (current) =>
+
+  const claimed = await store.updateNewsletterIssue(id, (current) =>
     current.status === "draft"
       ? {
         ...current,
         status: "sending",
         sentBy: actor,
-        deliveries: [...deliveries.values()],
+        deliveries: readers.map((reader) => ({
+          viewerId: reader.id,
+          name: reader.name,
+          email: mailAddress(reader)!,
+          status: "pending",
+        })),
         updatedAt: clock().toISOString(),
       }
       : null);
   if (!claimed) throw new ValidationError("this newsletter is already being sent");
+  // Every mail is finished before the first one leaves. A run that dies here is
+  // picked up by `resumeSend`, which makes the ones that are missing.
+  for (const reader of readers) await finishedMail(store, claimed, reader, family);
   return await deliver(store, claimed, actor, sender, clock);
 }
 
@@ -93,40 +108,55 @@ export async function resumeSend(
   actor: string,
   sender: EmailSender,
   clock: Clock = systemClock,
-): Promise<NewsletterDraft> {
-  const issue = await store.getNewsletterDraft(id);
+): Promise<NewsletterIssue> {
+  const issue = await store.getNewsletterIssue(id);
   if (issue?.status !== "sending") {
     throw new ValidationError("this newsletter has nothing left to send");
   }
-  if (await flagStage(store, "newsletter") === "off") throw new ValidationError(SWITCHED_OFF);
+  await requireSending(store);
   return await deliver(store, issue, actor, sender, clock);
 }
 
 async function deliver(
   store: Store,
-  issue: NewsletterDraft,
+  issue: NewsletterIssue,
   actor: string,
   sender: EmailSender,
   clock: Clock,
-): Promise<NewsletterDraft> {
-  for (const { email } of issue.deliveries ?? []) {
-    // Asked again for every mail: a stage switched back, or somebody
-    // unsubscribing, takes effect in the middle of a run.
-    const [viewers, groups, stage] = await Promise.all([
-      store.listViewers(),
-      store.listGroups(),
+): Promise<NewsletterIssue> {
+  for (const { viewerId } of issue.deliveries ?? []) {
+    // Asked again for every mail: a stage switched back, somebody unsubscribing
+    // or a list no longer shared takes effect in the middle of a run.
+    const [current, viewer, stage, family] = await Promise.all([
+      store.getNewsletterIssue(issue.id),
+      store.getViewer(viewerId),
       flagStage(store, "newsletter"),
+      loadFamily(store),
     ]);
-    const wanting = viewers.filter((viewer) => wants(viewer, groups, issue, email));
-    const covered = wanting.some((viewer) => stageCovers(stage, viewer));
+    const entry = current?.deliveries?.find((delivery) => delivery.viewerId === viewerId);
+    if (!entry || !canTry(entry, clock())) continue;
+    const reader = viewer && activeSubscribers([viewer], "everyone").at(0);
     // Outside the stage for now, so they wait: the issue can be continued later.
-    if (wanting.length && !covered) continue;
+    if (reader && !stageCovers(stage, reader)) continue;
+
+    const mail = reader && await finishedMail(store, issue, reader, family);
+    const access = reader ? accessibleKeys(reader, family.groups) : new Set<string>();
+    // Made for another address, or from groups they have lost access to since.
+    const outdated = Boolean(
+      mail && (mail.message.to !== mailAddress(reader!) ||
+        mail.groups.some((group) => !access.has(group))),
+    );
+    const remade = outdated ? await composeMail(issue, reader!, family) : null;
+    const nothingLeft = outdated && !countDates(readerDates(reader!, family, issueMonth(issue)));
 
     let inDoubt = false;
-    const claimed = await updateDelivery(store, issue.id, email, clock, (delivery) => {
+    const claimed = await updateDelivery(store, issue.id, viewerId, clock, (delivery) => {
       if (!canTry(delivery, clock())) return null;
-      if (!covered) return { ...delivery, status: "skipped", error: undefined };
+      if (!reader) return { ...delivery, status: "skipped", error: undefined };
       inDoubt = delivery.status === "unclear" || delivery.status === "sending";
+      // It can only be repeated as it was, and it should not go out like that any more.
+      if (inDoubt && outdated) return null;
+      if (nothingLeft) return { ...delivery, status: "skipped", error: undefined };
       const now = clock().toISOString();
       return {
         ...delivery,
@@ -140,9 +170,10 @@ async function deliver(
 
     let outcome: Partial<NewsletterDelivery>;
     try {
+      if (remade) await store.replaceNewsletterMail(issue.id, viewerId, remade);
       await sender.send({
-        ...newsletterMessage(issue, email, issue.subject),
-        idempotencyKey: await deliveryKey(issue.id, claimed),
+        ...(remade ?? mail!).message,
+        idempotencyKey: deliveryKey(issue.id, claimed),
       });
       outcome = { status: "sent" };
     } catch (error) {
@@ -158,7 +189,7 @@ async function deliver(
         : { status: "unclear", error: reason };
       console.error(`[newsletter] ${issue.month}: one mail ${outcome.status}: ${reason}`);
     }
-    await updateDelivery(store, issue.id, email, clock, (delivery) => ({
+    await updateDelivery(store, issue.id, viewerId, clock, (delivery) => ({
       ...delivery,
       ...outcome,
     }));
@@ -166,15 +197,47 @@ async function deliver(
   return await finish(store, issue.id, actor, clock);
 }
 
-/** Still a member, still signed up with this address, still in the issue's audience. */
-function wants(
-  viewer: Viewer,
-  groups: GroupInfo[],
-  issue: NewsletterDraft,
-  email: string,
-): boolean {
-  return viewerIsActive(viewer) && Boolean(viewer.newsletter) && mailAddress(viewer) === email &&
-    viewerSegment(viewer, groups) === issue.segment;
+/** What this reader gets right now: the shared text and their own list. */
+async function composeMail(
+  issue: NewsletterIssue,
+  reader: Viewer,
+  family: Family,
+): Promise<NewsletterMail> {
+  const unsubscribe = await unsubscribeUrl(reader);
+  const { subject, text, html } = renderIssue(
+    issue,
+    readerDates(reader, family, issueMonth(issue)),
+    reader.name,
+    readerLocale(reader),
+    { profile: profileUrl(), unsubscribe },
+  );
+  return {
+    groups: [...accessibleKeys(reader, family.groups)],
+    message: {
+      to: mailAddress(reader)!,
+      subject,
+      text,
+      html,
+      headers: {
+        "List-Unsubscribe": `<${unsubscribe}>`,
+        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+      },
+    },
+  };
+}
+
+/** The reader's stored mail, made now if there is none. */
+async function finishedMail(
+  store: Store,
+  issue: NewsletterIssue,
+  reader: Viewer,
+  family: Family,
+): Promise<NewsletterMail> {
+  const stored = await store.getNewsletterMail(issue.id, reader.id);
+  if (stored) return stored;
+  const mail = await composeMail(issue, reader, family);
+  if (await store.createNewsletterMail(issue.id, reader.id, mail)) return mail;
+  return (await store.getNewsletterMail(issue.id, reader.id)) ?? mail;
 }
 
 /** Whether a mail to this recipient may go out now without risking a second copy. */
@@ -202,7 +265,7 @@ function inProgress(delivery: NewsletterDelivery, now: Date): boolean {
 }
 
 /** Whether a run is working through the issue, as far as one can tell from outside. */
-export function sendInProgress(issue: NewsletterDraft, now = new Date()): boolean {
+export function sendInProgress(issue: NewsletterIssue, now = new Date()): boolean {
   if (issue.status !== "sending") return false;
   const recent = now.getTime() - Date.parse(issue.updatedAt) <= RUN_LEASE_MS;
   return (issue.deliveries ?? []).some((delivery) =>
@@ -213,19 +276,19 @@ export function sendInProgress(issue: NewsletterDraft, now = new Date()): boolea
 async function updateDelivery(
   store: Store,
   id: string,
-  email: string,
+  viewerId: string,
   clock: Clock,
   change: (delivery: NewsletterDelivery) => NewsletterDelivery | null,
 ): Promise<NewsletterDelivery | null> {
   let changed: NewsletterDelivery | null = null;
-  const issue = await store.updateNewsletterDraft(id, (current) => {
-    const delivery = current.deliveries?.find((entry) => entry.email === email);
+  const issue = await store.updateNewsletterIssue(id, (current) => {
+    const delivery = current.deliveries?.find((entry) => entry.viewerId === viewerId);
     changed = delivery ? change(delivery) : null;
     if (!changed) return null;
     const next = changed;
     return {
       ...current,
-      deliveries: current.deliveries!.map((entry) => entry.email === email ? next : entry),
+      deliveries: current.deliveries!.map((entry) => entry.viewerId === viewerId ? next : entry),
       updatedAt: clock().toISOString(),
     };
   });
@@ -238,9 +301,9 @@ async function finish(
   id: string,
   actor: string,
   clock: Clock,
-): Promise<NewsletterDraft> {
+): Promise<NewsletterIssue> {
   const now = clock();
-  const done = await store.updateNewsletterDraft(id, (current) => {
+  const done = await store.updateNewsletterIssue(id, (current) => {
     const deliveries = current.deliveries ?? [];
     if (current.status !== "sending") return null;
     if (deliveries.some((entry) => canTry(entry, now) || inProgress(entry, now))) return null;
@@ -252,7 +315,9 @@ async function finish(
       updatedAt: now.toISOString(),
     };
   });
-  const issue = done ?? await store.getNewsletterDraft(id);
+  // Nobody needs another try, so nobody's list has to be kept.
+  if (done) await store.deleteNewsletterMails(id);
+  const issue = done ?? await store.getNewsletterIssue(id);
   if (!issue) throw new ValidationError("the newsletter was deleted while it was being sent");
   const count = (status: NewsletterDelivery["status"]) =>
     (issue.deliveries ?? []).filter((entry) => entry.status === status).length;
@@ -262,49 +327,52 @@ async function finish(
     actor,
     action: "newsletter_sent",
     targetId: id,
-    detail: `Sent ${issue.month} (${issue.segment}) to ${count("sent")} of ${total} recipients` +
+    detail: `Sent ${issue.month} to ${count("sent")} of ${total} recipients` +
       (done ? "" : ", not finished"),
   });
   return issue;
 }
 
 /**
- * Mail the draft's current content to the admin who asked, as a preview. Only
- * ever to their own address, so a test cannot reach anyone the launch stage
- * keeps out. Does not touch the draft or its recipients.
+ * Mail the issue as it is now to the admin who asked, with their own list. Only
+ * ever to their own address, so a test can't reach anyone the launch stage keeps
+ * out. Does not touch the issue or its recipients.
  */
-export async function sendTestDraft(
+export async function sendTestIssue(
   store: Store,
   id: string,
   admin: Viewer,
   sender: EmailSender,
 ): Promise<string> {
+  await requireSending(store);
   if (!await featureEnabled(store, "newsletter", admin)) throw new ValidationError(SWITCHED_OFF);
-  const draft = await editableDraft(store, id);
-  const email = mailAddress(admin);
-  if (!email) throw new ValidationError("confirm your own email address on your profile first");
-  await sender.send(newsletterMessage(draft, email, `[Test] ${draft.subject}`));
+  const issue = await editableIssue(store, id);
+  const to = mailAddress(admin);
+  if (!to) throw new ValidationError("confirm your own email address on your profile first");
+  const { message } = await composeMail(issue, admin, await loadFamily(store));
+  await sender.send({ ...message, subject: `[Test] ${message.subject}` });
   await store.appendAudit({
     at: new Date().toISOString(),
     actor: admin.name,
     action: "newsletter_test_send",
     targetId: id,
-    detail: `Sent a test of ${draft.month} (${draft.segment}) to themselves`,
+    detail: `Sent a test of ${issue.month} to themselves`,
   });
-  return email;
+  return to;
 }
 
 /**
- * Delete a draft or the record of a sent issue. Refused while a run is mailing
- * it: the record is what keeps anyone from getting two copies.
+ * Delete an issue nobody has been mailed. Once sending has started the record
+ * stays for good: it is what keeps anyone from getting a second copy.
  */
-export async function deleteDraft(store: Store, id: string, actor: string): Promise<void> {
-  const deleted = await store.deleteNewsletterDraft(id, (draft) => !sendInProgress(draft));
+export async function deleteIssue(store: Store, id: string, actor: string): Promise<void> {
+  const isDraft = ({ status }: { status: string }) => status === "draft";
+  const deleted = await store.deleteNewsletterIssue(id, isDraft) ??
+    await store.deleteOldNewsletterDraft(id, isDraft);
   if (!deleted) {
+    const exists = await store.getNewsletterIssue(id) ?? await store.getOldNewsletterDraft(id);
     throw new ValidationError(
-      await store.getNewsletterDraft(id)
-        ? "this newsletter is being sent; wait until it is done"
-        : "newsletter draft not found",
+      exists ? "a newsletter that was sent can't be deleted" : "newsletter not found",
     );
   }
   await store.appendAudit({
@@ -312,7 +380,7 @@ export async function deleteDraft(store: Store, id: string, actor: string): Prom
     actor,
     action: "newsletter_delete",
     targetId: id,
-    detail: `Deleted ${deleted.status} for ${deleted.month} (${deleted.segment})`,
+    detail: `Deleted the draft for ${deleted.month}`,
   });
 }
 
@@ -320,71 +388,54 @@ export async function deleteDraft(store: Store, id: string, actor: string): Prom
  * The same key for every try at the same mail until the provider refuses it,
  * and nothing readable in it. `canTry` relies on this.
  */
-async function deliveryKey(id: string, delivery: NewsletterDelivery): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(delivery.email));
-  const hex = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0"));
-  return `newsletter/${id}/${hex.join("")}/${delivery.refusals ?? 0}`;
+function deliveryKey(id: string, delivery: NewsletterDelivery): string {
+  return `newsletter/${id}/${delivery.viewerId}/${delivery.refusals ?? 0}`;
 }
 
 /**
- * The email for an issue: the HTML template, plus a plain-text version with the
- * same way out. It must come out identical for every try at the same mail, or
- * the provider rejects the repeated idempotency key.
- */
-function newsletterMessage(issue: NewsletterDraft, to: string, subject: string): EmailMessage {
-  const profileUrl = newsletterProfileUrl();
-  return {
-    to,
-    subject,
-    text: `${issue.body}\n\n—\nAdministrer eller meld deg av: ${profileUrl}`,
-    html: renderNewsletterEmail(issue, profileUrl),
-    headers: { "List-Unsubscribe": `<${profileUrl}>` },
-  };
-}
-
-/**
- * The monthly job: draft next month's issue for everyone the launch stage
- * covers, and mail those admins a link to review it. It never mails the
- * newsletter itself. Safe to run again: only missing drafts are made, and the
- * mail goes out only when there are new ones.
+ * The monthly job: make next month's issue if somebody would get it, and mail
+ * the admins a link to review it. It never mails the newsletter itself. Safe to
+ * run again: an issue that is there already is left alone, and nobody is told
+ * twice.
  */
 export async function prepareNextIssue(
   store: Store,
   sender: EmailSender,
   introWriter: IntroWriter | null,
   now = new Date(),
-): Promise<{ month: string; stage: Stage; drafts: number; notified: number }> {
+): Promise<{ month: string; stage: Stage; created: boolean; notified: number }> {
   const today = osloToday(now);
   const target = addMonths({ year: today.year, month: today.month }, 1);
   const month = monthKey(target);
   const stage = await flagStage(store, "newsletter");
-  if (stage === "off") return { month, stage, drafts: 0, notified: 0 };
+  const nothing = { month, stage, created: false, notified: 0 };
+  if (stage === "off") return nothing;
+  const viewers = await store.listViewers();
+  if (!issueReaders(viewers, await loadFamily(store), target, stage).length) return nothing;
+  const { created } = await createIssue(store, target, "Scheduler", introWriter);
+  if (!created) return nothing;
 
-  const drafts = (await generateMissingDrafts(store, target, "Scheduler", introWriter)).length;
-  if (!drafts) return { month, stage, drafts, notified: 0 };
-
-  const baseUrl = (Deno.env.get("BASE_URL") ?? "").replace(/\/+$/, "");
-  const admins = (await store.listViewers())
-    .filter((viewer) => viewer.isAdmin && mailAddress(viewer) && viewerIsActive(viewer));
   let notified = 0;
-  for (const admin of admins) {
+  for (const admin of viewers) {
+    const to = mailAddress(admin);
+    if (!admin.isAdmin || !to || !viewerIsActive(admin)) continue;
     try {
       await sender.send({
-        to: mailAddress(admin)!,
+        to,
         subject: `Nyhetsbrev klart til gjennomgang (${month})`,
         text: [
           `Hei ${admin.name.split(" ")[0] || admin.name},`,
           "",
-          `Nyhetsbrevet for ${month} er klart med ${drafts} utkast.`,
+          `Nyhetsbrevet for ${month} er klart.`,
           "Se gjennom, rediger om nødvendig, og send det herfra:",
-          `${baseUrl}/admin/newsletters/`,
+          `${mailBaseUrl()}/admin/newsletters/${month}`,
         ].join("\n"),
       });
       notified++;
     } catch (error) {
-      // The drafts are there either way; one bad address must not hide them from the rest.
+      // The issue is there either way; one bad address must not hide it from the rest.
       console.error("[newsletter] could not notify an admin:", error);
     }
   }
-  return { month, stage, drafts, notified };
+  return { month, stage, created, notified };
 }

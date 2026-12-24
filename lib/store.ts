@@ -16,7 +16,9 @@ import type {
   FeedActivity,
   GroupInfo,
   Invite,
-  NewsletterDraft,
+  NewsletterIssue,
+  NewsletterMail,
+  OldNewsletterDraft,
   Passkey,
   Person,
   Session,
@@ -36,7 +38,9 @@ const INVITES = "invites";
 const PASSKEYS = "passkeys";
 const EVENTS = "events";
 const AUDIT = "audit";
-const NEWSLETTER_DRAFTS = "newsletter_drafts";
+const NEWSLETTER_ISSUES = "newsletter_issues";
+const NEWSLETTER_MAILS = "newsletter_mails";
+const OLD_NEWSLETTER_DRAFTS = "newsletter_drafts";
 const FEED_ACTIVITY = "feed_activity";
 const FEATURE_STAGES = "feature_stages";
 
@@ -118,6 +122,20 @@ export class Store {
       await new Promise((resolve) => setTimeout(resolve, Math.random() * Math.min(attempt, 20)));
     }
     throw new Error(`Gave up updating ${String(key[0])}: too many concurrent writes`);
+  }
+
+  /** Writes a record that isn't there yet; false when it is. */
+  async #create(key: Deno.KvKey, value: unknown): Promise<boolean> {
+    return (await this.#kv.atomic().check({ key, versionstamp: null }).set(key, value).commit()).ok;
+  }
+
+  async #deleteIf<T>(key: Deno.KvKey, mayDelete: (value: T) => boolean): Promise<T | null> {
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      const current = await this.#kv.get<T>(key);
+      if (current.value === null || !mayDelete(current.value)) return null;
+      if ((await this.#kv.atomic().check(current).delete(key).commit()).ok) return current.value;
+    }
+    throw new Error(`Gave up deleting from ${String(key[0])}: too many concurrent writes`);
   }
 
   /** `#update` for a record that must exist: a missing one is left missing. */
@@ -341,38 +359,74 @@ export class Store {
     await this.#kv.delete([PASSKEYS, id]);
   }
 
-  getNewsletterDraft(id: string): Promise<NewsletterDraft | null> {
-    return this.#get([NEWSLETTER_DRAFTS, id]);
+  getNewsletterIssue(id: string): Promise<NewsletterIssue | null> {
+    return this.#get([NEWSLETTER_ISSUES, id]);
   }
 
-  listNewsletterDrafts(): Promise<NewsletterDraft[]> {
-    return this.#list(NEWSLETTER_DRAFTS);
+  listNewsletterIssues(): Promise<NewsletterIssue[]> {
+    return this.#list(NEWSLETTER_ISSUES);
   }
 
-  async upsertNewsletterDraft(draft: NewsletterDraft): Promise<NewsletterDraft> {
-    await this.#kv.set([NEWSLETTER_DRAFTS, draft.id], draft);
-    return draft;
+  /** False, and nothing written, when there already is one with this id. */
+  createNewsletterIssue(issue: NewsletterIssue): Promise<boolean> {
+    return this.#create([NEWSLETTER_ISSUES, issue.id], issue);
   }
 
-  updateNewsletterDraft(
+  updateNewsletterIssue(
     id: string,
-    change: Change<NewsletterDraft>,
-  ): Promise<NewsletterDraft | null> {
-    return this.#updateExisting([NEWSLETTER_DRAFTS, id], change);
+    change: Change<NewsletterIssue>,
+  ): Promise<NewsletterIssue | null> {
+    return this.#updateExisting([NEWSLETTER_ISSUES, id], change);
   }
 
-  /** Deletes only a draft that `mayDelete` accepts, and returns it; null when it did not. */
-  async deleteNewsletterDraft(
+  /** Deletes only an issue that `mayDelete` accepts, and returns it; null when it did not. */
+  deleteNewsletterIssue(
     id: string,
-    mayDelete: (draft: NewsletterDraft) => boolean = () => true,
-  ): Promise<NewsletterDraft | null> {
-    const key = [NEWSLETTER_DRAFTS, id];
-    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-      const current = await this.#kv.get<NewsletterDraft>(key);
-      if (current.value === null || !mayDelete(current.value)) return null;
-      if ((await this.#kv.atomic().check(current).delete(key).commit()).ok) return current.value;
+    mayDelete: (issue: NewsletterIssue) => boolean,
+  ): Promise<NewsletterIssue | null> {
+    return this.#deleteIf([NEWSLETTER_ISSUES, id], mayDelete);
+  }
+
+  getNewsletterMail(issueId: string, viewerId: string): Promise<NewsletterMail | null> {
+    return this.#get([NEWSLETTER_MAILS, issueId, viewerId]);
+  }
+
+  /** Keeps the mail that is there already: false, and nothing written. */
+  createNewsletterMail(
+    issueId: string,
+    viewerId: string,
+    mail: NewsletterMail,
+  ): Promise<boolean> {
+    return this.#create([NEWSLETTER_MAILS, issueId, viewerId], mail);
+  }
+
+  async replaceNewsletterMail(
+    issueId: string,
+    viewerId: string,
+    mail: NewsletterMail,
+  ): Promise<void> {
+    await this.#kv.set([NEWSLETTER_MAILS, issueId, viewerId], mail);
+  }
+
+  async deleteNewsletterMails(issueId: string): Promise<void> {
+    for await (const { key } of this.#kv.list({ prefix: [NEWSLETTER_MAILS, issueId] })) {
+      await this.#kv.delete(key);
     }
-    throw new Error("Gave up deleting a newsletter: too many concurrent writes");
+  }
+
+  getOldNewsletterDraft(id: string): Promise<OldNewsletterDraft | null> {
+    return this.#get([OLD_NEWSLETTER_DRAFTS, id]);
+  }
+
+  listOldNewsletterDrafts(): Promise<OldNewsletterDraft[]> {
+    return this.#list(OLD_NEWSLETTER_DRAFTS);
+  }
+
+  deleteOldNewsletterDraft(
+    id: string,
+    mayDelete: (draft: OldNewsletterDraft) => boolean,
+  ): Promise<OldNewsletterDraft | null> {
+    return this.#deleteIf([OLD_NEWSLETTER_DRAFTS, id], mayDelete);
   }
 
   /** Launch stages of the features in `flags.ts`, which holds the defaults. */

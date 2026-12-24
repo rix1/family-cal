@@ -98,27 +98,26 @@ Deno.test("Store upsertViewer round-trips members", async () => {
   }
 });
 
-Deno.test("Store persists newsletter drafts", async () => {
+Deno.test("Store keeps one newsletter a month, and deletes it only when allowed", async () => {
   const store = await freshStore();
   try {
-    assertEquals(await store.listNewsletterDrafts(), []);
-    const draft = {
-      id: "draft-1",
+    assertEquals(await store.listNewsletterIssues(), []);
+    const issue = {
+      id: "2026-07",
       month: "2026-07",
-      segment: "all",
       subject: "Familiekalenderen: bursdager i juli 2026",
-      body: "body",
-      prompt: "prompt",
-      groups: [],
+      intro: "Hei",
       createdAt: "2026-06-24T00:00:00.000Z",
       updatedAt: "2026-06-24T00:00:00.000Z",
       status: "draft" as const,
     };
-    await store.upsertNewsletterDraft(draft);
-    assertEquals(await store.getNewsletterDraft("draft-1"), draft);
-    assertEquals((await store.listNewsletterDrafts()).length, 1);
-    await store.deleteNewsletterDraft("draft-1");
-    assertEquals(await store.getNewsletterDraft("draft-1"), null);
+    assertEquals(await store.createNewsletterIssue(issue), true);
+    assertEquals(await store.createNewsletterIssue({ ...issue, intro: "Hallo" }), false);
+    assertEquals(await store.listNewsletterIssues(), [issue]);
+    await store.deleteNewsletterIssue(issue.id, () => false);
+    assertEquals(await store.getNewsletterIssue(issue.id), issue);
+    await store.deleteNewsletterIssue(issue.id, () => true);
+    assertEquals(await store.getNewsletterIssue(issue.id), null);
   } finally {
     store.close();
   }

@@ -13,7 +13,7 @@ const DEBOUNCE_MS = 600;
  * iframe, so the admin previews exactly what recipients get — page styles
  * can't leak in, and the email's own inline styles apply.
  *
- * The preview follows the editor live: edits to the subject/title/body fields
+ * The preview follows the editor live: edits to the subject/title/text fields
  * are debounced and posted to the route's read-only `preview` action, which
  * renders the email for the unsaved values. "Copy HTML" hands the currently
  * shown document to the clipboard for pasting into email testers.
@@ -28,7 +28,7 @@ export function NewsletterPreview({ html }: Props) {
     // The editor form is server-rendered JSX (not part of this island), so we
     // reach it by field name; sent drafts render no form and this is a no-op.
     const fields = document.querySelectorAll<HTMLElement>(
-      'input[name="subject"], input[name="title"], textarea[name="body"]',
+      'input[name="subject"], input[name="title"], textarea[name="intro"]',
     );
     if (!fields.length) return;
 

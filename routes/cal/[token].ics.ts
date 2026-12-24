@@ -3,6 +3,7 @@ import { viewerByFeedToken } from "@/lib/access_links.ts";
 import { getStore } from "@/lib/db.ts";
 import { buildFeed, feedEtag, feedOptionsForViewer } from "@/lib/feed.ts";
 import { recordFeedFetch } from "@/lib/feed_activity.ts";
+import { DEFAULT_LOCALE, translate } from "@/lib/i18n.ts";
 import { viewerIsActive } from "@/lib/model.ts";
 
 export const handler = define.handlers({
@@ -12,9 +13,13 @@ export const handler = define.handlers({
     // Prefer the stable feed token; fall back to the session token for links
     // issued before feed tokens existed.
     const viewer = (await viewerByFeedToken(store, token)) ?? (await store.getViewer(token));
-    if (!viewer) return new Response("Unknown calendar link", { status: 404 });
+    if (!viewer) {
+      return new Response(translate(DEFAULT_LOCALE, "feed.error.unknown"), { status: 404 });
+    }
     if (!viewerIsActive(viewer)) {
-      return new Response("Calendar link expired; ask for a new one", { status: 410 });
+      return new Response(translate(viewer.locale ?? DEFAULT_LOCALE, "feed.error.expired"), {
+        status: 410,
+      });
     }
 
     const opts = feedOptionsForViewer(viewer);

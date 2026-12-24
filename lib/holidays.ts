@@ -3,21 +3,16 @@ import { addDays } from "./dates.ts";
 
 export interface Holiday {
   date: CalDate;
-  name: string;
+  /** Part of the UID in people's calendar apps, so a key never changes. */
+  key: string;
   countries: Country[];
 }
 
-/**
- * Display name for a holiday: country-qualified when observed in only one of the
- * two countries ("Norwegian Constitution Day"), or the plain name when shared
- * ("Christmas Day").
- */
-export function holidayLabel(holiday: Pick<Holiday, "name" | "countries">): string {
-  const no = holiday.countries.includes("NO");
-  const dk = holiday.countries.includes("DK");
-  if (no && !dk) return `Norwegian ${holiday.name}`;
-  if (dk && !no) return `Danish ${holiday.name}`;
-  return holiday.name;
+/** Translation key for a holiday's name. Both countries have a constitution day of their own. */
+export function holidayNameKey(holiday: Pick<Holiday, "key" | "countries">): string {
+  return holiday.key === "constitution-day"
+    ? `holiday.constitution-day.${holiday.countries[0].toLowerCase()}`
+    : `holiday.${holiday.key}`;
 }
 
 /**
@@ -42,25 +37,25 @@ export function easterSunday(year: number): CalDate {
   return { year, month, day };
 }
 
-const FIXED: Array<{ month: number; day: number; name: string; countries: Country[] }> = [
-  { month: 1, day: 1, name: "New Year's Day", countries: ["NO", "DK"] },
-  { month: 5, day: 1, name: "Labour Day", countries: ["NO"] },
-  { month: 5, day: 17, name: "Constitution Day", countries: ["NO"] },
-  { month: 6, day: 5, name: "Constitution Day", countries: ["DK"] },
-  { month: 12, day: 24, name: "Christmas Eve", countries: ["DK"] },
-  { month: 12, day: 25, name: "Christmas Day", countries: ["NO", "DK"] },
-  { month: 12, day: 26, name: "Boxing Day", countries: ["NO", "DK"] },
-  { month: 12, day: 31, name: "New Year's Eve", countries: ["DK"] },
+const FIXED: Array<{ month: number; day: number; key: string; countries: Country[] }> = [
+  { month: 1, day: 1, key: "new-year-s-day", countries: ["NO", "DK"] },
+  { month: 5, day: 1, key: "labour-day", countries: ["NO"] },
+  { month: 5, day: 17, key: "constitution-day", countries: ["NO"] },
+  { month: 6, day: 5, key: "constitution-day", countries: ["DK"] },
+  { month: 12, day: 24, key: "christmas-eve", countries: ["DK"] },
+  { month: 12, day: 25, key: "christmas-day", countries: ["NO", "DK"] },
+  { month: 12, day: 26, key: "boxing-day", countries: ["NO", "DK"] },
+  { month: 12, day: 31, key: "new-year-s-eve", countries: ["DK"] },
 ];
 
-const EASTER_RELATIVE: Array<{ offset: number; name: string; countries: Country[] }> = [
-  { offset: -3, name: "Maundy Thursday", countries: ["NO", "DK"] },
-  { offset: -2, name: "Good Friday", countries: ["NO", "DK"] },
-  { offset: 0, name: "Easter Sunday", countries: ["NO", "DK"] },
-  { offset: 1, name: "Easter Monday", countries: ["NO", "DK"] },
-  { offset: 39, name: "Ascension Day", countries: ["NO", "DK"] },
-  { offset: 49, name: "Whit Sunday", countries: ["NO", "DK"] },
-  { offset: 50, name: "Whit Monday", countries: ["NO", "DK"] },
+const EASTER_RELATIVE: Array<{ offset: number; key: string; countries: Country[] }> = [
+  { offset: -3, key: "maundy-thursday", countries: ["NO", "DK"] },
+  { offset: -2, key: "good-friday", countries: ["NO", "DK"] },
+  { offset: 0, key: "easter-sunday", countries: ["NO", "DK"] },
+  { offset: 1, key: "easter-monday", countries: ["NO", "DK"] },
+  { offset: 39, key: "ascension-day", countries: ["NO", "DK"] },
+  { offset: 49, key: "whit-sunday", countries: ["NO", "DK"] },
+  { offset: 50, key: "whit-monday", countries: ["NO", "DK"] },
 ];
 
 /** All NO/DK public holidays for one year, sorted by date. */
@@ -69,18 +64,17 @@ export function holidaysForYear(year: number): Holiday[] {
   const holidays: Holiday[] = [
     ...FIXED.map((h) => ({
       date: { year, month: h.month, day: h.day },
-      name: h.name,
+      key: h.key,
       countries: h.countries,
     })),
     ...EASTER_RELATIVE.map((h) => ({
       date: addDays(easter, h.offset),
-      name: h.name,
+      key: h.key,
       countries: h.countries,
     })),
   ];
   return holidays.sort(
-    (a, b) =>
-      a.date.month - b.date.month || a.date.day - b.date.day || a.name.localeCompare(b.name),
+    (a, b) => a.date.month - b.date.month || a.date.day - b.date.day || a.key.localeCompare(b.key),
   );
 }
 

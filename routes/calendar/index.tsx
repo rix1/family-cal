@@ -1,9 +1,10 @@
 import { Calendar } from "@/islands/Calendar.tsx";
 import { WelcomeTour } from "@/islands/WelcomeTour.tsx";
 import { ensureFeedToken } from "@/lib/access_links.ts";
+import { cookieValue } from "@/lib/auth_cookies.ts";
 import { getStore } from "@/lib/db.ts";
 import { ownPersonalGroup } from "@/lib/groups.ts";
-import { t } from "@/lib/i18n.ts";
+import { LANG_COOKIE, parseLocale, t } from "@/lib/i18n.ts";
 import { passkeysFor } from "@/lib/passkeys.ts";
 import { sessionViewer } from "@/lib/viewer_auth.ts";
 import { calendarViewData } from "@/lib/view_data.ts";
@@ -15,6 +16,13 @@ export const handlers = define.handlers({
     const store = await getStore();
     const viewer = await sessionViewer(ctx.req, store);
     if (!viewer) throw new HttpError(404, t("calendar.error.requiresLink"));
+    // The feed is fetched by a calendar app, without this cookie, so keep the
+    // choice on the member. Only a choice: no cookie says nothing.
+    const chosen = cookieValue(ctx.req, LANG_COOKIE);
+    const locale = chosen ? parseLocale(chosen) : viewer.locale;
+    if (locale !== viewer.locale) {
+      await store.updateViewer(viewer.token, (current) => ({ ...current, locale }));
+    }
     const calendar = await calendarViewData(store, viewer.groups);
     const ownList = ownPersonalGroup(await store.listGroups(), viewer.email);
     // The welcome tour shows on the first visit — however the viewer got their
@@ -46,7 +54,7 @@ export const handlers = define.handlers({
 
 export default define.page<typeof handlers>(({ data }) => (
   <>
-    <title>Family Calendar</title>
+    <title>{t("app.name")}</title>
     <Calendar
       {...data.calendar}
       viewerName={data.viewerName}

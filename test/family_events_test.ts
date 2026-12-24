@@ -65,10 +65,15 @@ Deno.test("occasionEvents emits yearly recurring entries", () => {
     notes: "Lofoten",
   };
   const [cal] = occasionEvents([event]);
-  assertEquals(cal.summary, "💍 Solveig & Halvor (wedding)");
+  assertEquals(cal.summary, "💍 Solveig & Halvor (bryllup)");
   assertEquals(cal.start, { year: 2018, month: 8, day: 4 });
   assertEquals(cal.recurring, true);
   assertEquals(cal.description, "Lofoten");
+  assertEquals(cal.categories, ["Bryllup"]);
+
+  // "Other" says nothing the title doesn't.
+  const [other] = occasionEvents([{ ...event, kind: "other", title: "Slektstreff" }]);
+  assertEquals(other.summary, "🎉 Slektstreff");
 });
 
 Deno.test("calendarViewData subsets events by the viewer's groups", async () => {

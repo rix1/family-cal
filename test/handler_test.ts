@@ -300,6 +300,23 @@ routeTest("PATCH /api/people lets any member edit a person", async () => {
   assertEquals((await res.json()).person.name, "Solveig Member-Edited");
 });
 
+routeTest("the calendar feed follows the language a member chose on the site", async () => {
+  const visit = (cookie: string) =>
+    calendarPageRoute.handlers.GET(ctx("http://localhost/calendar/", { headers: { cookie } }));
+  const feed = async () =>
+    await (await calRoute.handler.GET(
+      ctx("http://localhost/cal/view-dk.ics", {}, { token: "view-dk" }),
+    )).text();
+
+  await visit("family_viewer=view-dk");
+  assertStringIncludes(await feed(), "Til minne om Henrik");
+  await visit("family_viewer=view-dk; family_lang=en");
+  assertStringIncludes(await feed(), "In memory of Henrik");
+  // A device where no language was chosen doesn't undo the choice.
+  await visit("family_viewer=view-dk");
+  assertStringIncludes(await feed(), "In memory of Henrik");
+});
+
 routeTest("private calendar and admin pages enforce viewer capabilities", async () => {
   const login = await viewRoute.handlers.GET(
     ctx("http://localhost/view/view-dk", {}, { token: "view-dk" }),
@@ -795,7 +812,7 @@ routeTest("expired capabilities return a specific expired response", async () =>
     ctx("http://localhost/cal/expired.ics", {}, { token: "expired" }),
   );
   assertEquals(calendar.status, 410);
-  assertStringIncludes(await calendar.text(), "expired");
+  assertStringIncludes(await calendar.text(), t("feed.error.expired"));
 
   const pageError = await viewRoute.handlers.GET(
     ctx("http://localhost/view/expired", {}, { token: "expired" }),

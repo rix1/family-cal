@@ -1,5 +1,5 @@
 import { dateKey, osloToday } from "@/lib/dates.ts";
-import { holidayLabel, holidaysForYears } from "@/lib/holidays.ts";
+import { holidayNameKey, holidaysForYears } from "@/lib/holidays.ts";
 import { type FamilyEvent, type GroupInfo, isPersonalGroup, type Person } from "@/lib/model.ts";
 import type { Store } from "@/lib/store.ts";
 
@@ -23,7 +23,8 @@ export interface ViewPerson {
 
 export interface ViewHoliday {
   date: string;
-  name: string;
+  /** Translation key, so the name follows the language of the page. */
+  nameKey: string;
 }
 
 /** An explicit life event (wedding, baptism, ...); all recur yearly. */
@@ -72,7 +73,7 @@ function holidayWindow(): ViewHoliday[] {
   const { year } = osloToday();
   return holidaysForYears(year - 5, year + 50).map((h) => ({
     date: dateKey(h.date),
-    name: holidayLabel(h),
+    nameKey: holidayNameKey(h),
   }));
 }
 

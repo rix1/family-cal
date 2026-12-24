@@ -1,6 +1,6 @@
 import { ageAtDate, occurrenceInYear, splitDate } from "@/lib/dates.ts";
 import { t } from "@/lib/i18n.ts";
-import type { ViewEvent, ViewPerson } from "@/lib/view_data.ts";
+import type { ViewEvent, ViewHoliday, ViewPerson } from "@/lib/view_data.ts";
 import { compareMonthDayKeys } from "@/lib/calendar/dates.ts";
 import { occasionLabel } from "@/lib/calendar/labels.ts";
 import { ageOn, milestone } from "@/lib/calendar/people.ts";
@@ -60,7 +60,7 @@ export interface TableSort {
 /** Every occurrence of every event between `startYear` and `endYear`, date-sorted. */
 export function buildRawEvents(
   people: ViewPerson[],
-  holidays: { date: string; name: string }[],
+  holidays: ViewHoliday[],
   occasions: ViewEvent[],
   startYear: number,
   endYear: number,
@@ -110,7 +110,7 @@ export function buildRawEvents(
   for (const holiday of holidays) {
     const year = Number(holiday.date.slice(0, 4));
     if (year >= startYear && year <= endYear) {
-      out.push({ ...holiday, type: "holiday" });
+      out.push({ date: holiday.date, type: "holiday", name: t(holiday.nameKey) });
     }
   }
 

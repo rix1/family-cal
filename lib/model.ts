@@ -7,6 +7,8 @@
  * stored.
  */
 
+import type { Locale } from "./i18n.ts";
+
 /**
  * A calendar date: `YYYY-MM-DD`, or `MM-DD` when the year is unknown. Only a
  * birth date may be saved without its year; readers accept it everywhere. Read
@@ -128,6 +130,11 @@ export interface Viewer {
    * first needed; `ensureFeedToken` backfills it.
    */
   feedToken?: string;
+  /**
+   * The language this member chose, for what reaches them outside the site (the
+   * calendar feed). Absent until they pick one = Norwegian.
+   */
+  locale?: Locale;
   /** Monthly email opt-in. Absent = unsubscribed. */
   newsletter?: NewsletterPreference;
   /** Set once the welcome tour was finished or skipped; it never shows again. */

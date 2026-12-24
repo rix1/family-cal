@@ -1,4 +1,4 @@
-import { buildFeed, feedEtag } from "../lib/feed.ts";
+import { buildFeed, feedEtag, feedOptionsForViewer } from "../lib/feed.ts";
 import { assert, assertEquals, assertStringIncludes } from "./asserts.ts";
 import { memoryStore, TEST_GROUPS, TEST_PEOPLE, TEST_VIEWERS } from "./fixtures.ts";
 
@@ -12,7 +12,7 @@ Deno.test("buildFeed produces a well-formed calendar from the seed store", async
   });
 
   assertStringIncludes(ics, "BEGIN:VCALENDAR");
-  assertStringIncludes(ics, "X-WR-CALNAME:Family Calendar");
+  assertStringIncludes(ics, "X-WR-CALNAME:Familiekalenderen");
   assert(!/[^\r]\n/.test(ics), "all newlines must be CRLF");
 
   // One recurring birthday per dated person, plus one recurring death
@@ -29,7 +29,7 @@ Deno.test("buildFeed produces a well-formed calendar from the seed store", async
 
   // A known seeded birthday and a computed holiday are both present.
   assertStringIncludes(ics, "🎂 Solveig");
-  assertStringIncludes(ics, "Constitution Day"); // May 17, computed
+  assertStringIncludes(ics, "Grunnlovsdagen 17. mai"); // computed
 });
 
 Deno.test("buildFeed group filter subsets people (the per-viewer seam)", async () => {
@@ -42,7 +42,7 @@ Deno.test("buildFeed group filter subsets people (the per-viewer seam)", async (
   assert(!dkOnly.includes("🎂 Solveig"), "NO person should be excluded");
 
   // Holidays are independent of the people filter.
-  assertStringIncludes(dkOnly, "Christmas Day");
+  assertStringIncludes(dkOnly, "1. juledag");
 });
 
 Deno.test("feedEtag is deterministic and tracks content, not timestamps", async () => {
@@ -72,8 +72,36 @@ Deno.test("buildFeed holiday window scales with past/future years", async () => 
     pastYears: 0,
     futureYears: 0,
   });
-  // Only 2026 holidays in a single-year window: New Year's Day appears once.
-  assertEquals((wide.match(/New Year's Day/g) ?? []).length, 1);
+  // Only 2026 holidays in a single-year window: 1 January appears once.
+  assertEquals((wide.match(/1\. nyttårsdag/g) ?? []).length, 1);
+});
+
+Deno.test("the feed is Norwegian unless the member chose English; UIDs never differ", async () => {
+  const store = await memoryStore(TEST_PEOPLE, TEST_GROUPS, TEST_VIEWERS);
+  const viewer = { ...TEST_VIEWERS[1], name: "Kari" };
+  const feed = (locale?: "nb" | "en") =>
+    buildFeed(store, {
+      ...feedOptionsForViewer({ ...viewer, locale }),
+      now: fixedNow,
+      dtstamp: fixedStamp,
+    });
+  const nb = await feed();
+  assertStringIncludes(nb, "X-WR-CALNAME:Familiekalenderen — Kari");
+  assertStringIncludes(nb, "SUMMARY:🕯️ Til minne om Henrik");
+  assertStringIncludes(nb, "SUMMARY:🕯️ Henrik (bursdag)");
+  assertStringIncludes(nb, "CATEGORIES:Bursdag");
+  assertStringIncludes(nb, "CATEGORIES:Minnedag");
+  assertStringIncludes(nb, "CATEGORIES:Helligdag");
+  assert(!/birthday|memory|holiday,|Remembrance/i.test(nb.replace(/^UID:.*$/gm, "")));
+  assertEquals(await feed("nb"), nb);
+
+  const en = await feed("en");
+  assertStringIncludes(en, "X-WR-CALNAME:Family Calendar — Kari");
+  assertStringIncludes(en, "SUMMARY:🕯️ In memory of Henrik");
+  assertStringIncludes(en, "Norwegian Constitution Day");
+
+  const uids = (ics: string) => ics.match(/^UID:.*$/gm);
+  assertEquals(uids(en), uids(nb));
 });
 
 Deno.test("the ETag moves when the 29 February window does, at new year in Oslo", async () => {

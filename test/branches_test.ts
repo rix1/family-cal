@@ -6,8 +6,9 @@ import {
   updateBranch,
 } from "../lib/branches.ts";
 import { addEvent, deleteEvent } from "../lib/family_events.ts";
-import { ensureBranch } from "../lib/groups.ts";
+import { ensureBranch, resolveAffiliation } from "../lib/groups.ts";
 import { deletedPeople, erasePerson, recentChanges, undoChange } from "../lib/history.ts";
+import { createMember, joinThroughInvite, setFollow } from "../lib/members.ts";
 import type { FamilyEvent, GroupInfo, Person } from "../lib/model.ts";
 import { addPerson, deletePerson, updatePerson } from "../lib/people.ts";
 import type { Store } from "../lib/store.ts";
@@ -125,8 +126,8 @@ Deno.test("admins working on different branches keep each other's changes", asyn
   ]);
   const groups = new Map((await store.listGroups()).map((group) => [group.key, group]));
   assertEquals(
-    [...groups.keys()].sort(),
-    ["Dahl", "berg", "enda-en", "lie", "list-1", "ny-gren"],
+    [...groups.values()].map(({ label }) => label).sort(),
+    ["Berg og Bakke", "Dahl", "Enda en", "Karis folk", "Lie", "Ny gren"],
   );
   const berg = groups.get("berg")!;
   assertEquals([berg.label, berg.description, berg.color], ["Berg og Bakke", undefined, "green"]);
@@ -294,4 +295,85 @@ Deno.test("only a branch that never held anything is deleted, and never the last
   assertEquals((await empty.getViewer("emil"))?.follow, [last.key]);
   assertStringIncludes(await refusal(() => deleteBranch(empty, last.key, ASE)), "only branch");
   assertEquals((await empty.listAudit())[0].action, "delete_group");
+});
+
+/** Runs `run` just before or just after the next call of a store method. */
+function during(
+  store: Store,
+  method: "listViewers" | "rewritePeople",
+  when: "before" | "after",
+  run: () => Promise<unknown>,
+) {
+  const original = store[method].bind(store) as (...args: unknown[]) => Promise<unknown>;
+  // deno-lint-ignore no-explicit-any
+  const patched = store as any;
+  patched[method] = async (...args: unknown[]) => {
+    delete patched[method];
+    if (when === "before") await run();
+    const result = await original(...args);
+    if (when === "after") await run();
+    return result;
+  };
+}
+
+Deno.test("nobody is left following a branch that is gone", async () => {
+  const follows = async (store: Store, id: string) => (await store.getViewer(id))?.follow;
+  const invite = {
+    token: "invite",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    expiresAt: "2099-01-01T00:00:00.000Z",
+    isAdmin: false,
+  };
+
+  // They choose it after the merge has been through the members.
+  const late = await setup();
+  await late.upsertInvite(invite);
+  const joined: string[] = [];
+  during(late, "listViewers", "after", async () => {
+    await setFollow(late, KARI, ["berg", "list-1"]);
+    joined.push((await createMember(late, { name: "Solveig", follow: ["berg"] }, "Åse")).id);
+    joined.push((await joinThroughInvite(late, "invite", { name: "Tor", follow: ["berg"] }))!.id);
+    // Refused to file anyone there, and doesn't leave them following it either.
+    await resolveAffiliation(late, EMIL, "berg");
+  });
+  await mergeBranch(late, "berg", "Dahl", ASE);
+  assertEquals(joined.length, 2);
+  for (const id of joined) assertEquals(await follows(late, id), ["Dahl"]);
+  assertEquals(await follows(late, "kari"), ["Dahl", "list-1"]);
+  assertEquals(await follows(late, "emil"), ["Dahl", "lie"]);
+
+  // And at any other moment during it.
+  for (let offset = 0; offset < 40; offset++) {
+    const store = await setup();
+    await store.upsertInvite(invite);
+    const moment = async () => {
+      for (let i = 0; i < offset; i++) await store.getInvite("invite");
+    };
+    const saves: (() => Promise<unknown>)[] = [
+      () => setFollow(store, KARI, ["berg"]),
+      () => createMember(store, { name: "Tor", follow: ["berg"] }, "Åse"),
+      () => joinThroughInvite(store, "invite", { name: "Tor", follow: ["berg"] }),
+      () => resolveAffiliation(store, EMIL, "berg"),
+    ];
+    const saving = saves.map((save) => moment().then(save).catch(() => {}));
+    await Promise.all([mergeBranch(store, "berg", "Dahl", ASE), ...saving]);
+    for (const { name, follow } of await store.listViewers()) {
+      assert(follow === "all" || !follow.includes("berg"), `${name} follows a branch that is gone`);
+    }
+    store.close();
+  }
+});
+
+Deno.test("a merge started twice leaves a new branch with the same name alone", async () => {
+  const store = await setup();
+  let created!: GroupInfo;
+  during(store, "rewritePeople", "before", async () => {
+    await mergeBranch(store, "berg", "Dahl", ODD);
+    created = await createBranch(store, input("Berg"), ODD);
+    await addPerson(store, { name: "Ny", affiliation: created.key }, ODD);
+  });
+  await mergeBranch(store, "berg", "Dahl", ASE);
+  assert((await keysOf(store)).includes(created.key));
+  const added = (await store.listPeople()).find(({ name }) => name === "Ny");
+  assertEquals(added?.affiliation, created.key);
 });

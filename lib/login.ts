@@ -259,13 +259,13 @@ async function claimMailedLink(
     (current) => current.usedAt ? null : { ...current, usedAt: at },
   );
   if (!claimed) throw dead();
-  const verified = await store.updateViewer(
-    found.viewer.id,
-    (current) =>
-      current.email === claimed.email && !current.emailVerifiedAt
-        ? { ...current, emailVerifiedAt: at }
-        : null,
-  );
+  // They may have been signed out, lost access or changed address since it was found.
+  let stillWorks = false;
+  const verified = await store.updateViewer(found.viewer.id, (current) => {
+    stillWorks = linkIsUsable(found.link, current, now);
+    return stillWorks && !current.emailVerifiedAt ? { ...current, emailVerifiedAt: at } : null;
+  });
+  if (!stillWorks) throw dead();
   return verified ?? found.viewer;
 }
 

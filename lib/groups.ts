@@ -29,12 +29,16 @@ function personalLabel(viewerName: string): string {
   return /s$/i.test(first) ? `${first}' folk` : `${first}s folk`;
 }
 
-/** Follow a branch as well, if the viewer doesn't already. Returns them as they are now. */
+/**
+ * Follow a branch as well, if the viewer doesn't already and it isn't on its way
+ * out. Returns them as they are now.
+ */
 async function followBranch(store: Store, viewer: Viewer, key: string): Promise<Viewer> {
-  const updated = await store.updateViewer(
+  const updated = await store.updateFollow(
     viewer.id,
-    (current) =>
-      current.follow === "all" || current.follow.includes(key)
+    (current, groups) =>
+      current.follow === "all" || current.follow.includes(key) ||
+        !groups.some((group) => group.key === key && !group.closing)
         ? null
         : { ...current, follow: [...current.follow, key].sort() },
   );
@@ -93,13 +97,13 @@ export async function ensurePersonalGroup(store: Store, viewer: Viewer): Promise
   return group;
 }
 
-/** A key for a new branch, unlike any in use. */
-export function newBranchKey(label: string, groups: GroupInfo[]): string {
-  const taken = new Set(groups.map(({ key }) => key));
-  const wanted = slug(label);
-  let key = wanted;
-  for (let n = 2; taken.has(key); n++) key = `${wanted}-${n}`;
-  return key;
+/**
+ * A key for a new branch, unlike any there is or has been. If it could be that of
+ * a branch merged or deleted earlier, a page or a merge that still means the old
+ * one would act on the new.
+ */
+export function newBranchKey(label: string): string {
+  return `${slug(label)}-${crypto.randomUUID().slice(0, 8)}`;
 }
 
 /**
@@ -123,7 +127,7 @@ export async function ensureBranch(
     // with, so it may stand for a different name than the same slug would today.
     (groups) => groups.find((group) => !isPersonalGroup(group) && slug(group.label) === wanted),
     (groups) => ({
-      key: newBranchKey(trimmed, groups),
+      key: newBranchKey(trimmed),
       label: trimmed,
       color: nextFreeColor(groups.filter((g) => !isPersonalGroup(g)).map((g) => g.color)),
     }),

@@ -1,6 +1,7 @@
 import { Store } from "../lib/store.ts";
-import { assert, assertEquals } from "./asserts.ts";
+import { assert, assertEquals, assertRejects } from "./asserts.ts";
 import { member } from "./fixtures.ts";
+import { writeAlong } from "./write_along.ts";
 
 async function freshStore(): Promise<Store> {
   // ":memory:" gives each test an isolated, ephemeral KV.
@@ -224,6 +225,98 @@ Deno.test("an update leaves missing and declined records alone", async () => {
     assertEquals(await store.updateViewer("kari", () => null), null);
     assertEquals((await store.getViewer("kari"))?.name, "Kari");
   } finally {
+    store.close();
+  }
+});
+
+Deno.test("two processes writing at once both get everything stored, once", async () => {
+  const dir = await Deno.makeTempDir();
+  const path = `${dir}/kv.sqlite3`;
+  const store = await Store.open(path);
+  try {
+    await store.setGroups([{ key: "no", label: "Family", color: "blue" }]);
+    await store.upsertInvite({
+      token: "shared",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      isAdmin: false,
+    });
+    await store.upsertPerson({
+      id: "shared",
+      name: "Astrid",
+      born: null,
+      died: null,
+      affiliation: "no",
+      notes: "",
+    });
+    const rounds = 150;
+    const script = new Deno.Command(Deno.execPath(), {
+      args: [
+        ...["run", "--quiet", "--allow-read", "--allow-write", "test/write_along.ts"],
+        ...[path, "b", String(rounds)],
+      ],
+      stdout: "piped",
+      stderr: "piped",
+    }).spawn();
+    const output = script.stdout.getReader();
+    await output.read(); // It has the database open now.
+    await writeAlong(store, "a", rounds);
+    await output.cancel();
+    const stderr = await new Response(script.stderr).text();
+    assertEquals((await script.status).code, 0, stderr);
+
+    // Nothing lost, and nothing stored by both a failed try and its repetition.
+    assertEquals((await store.getInvite("shared"))?.uses, 2 * rounds);
+    const audit = (await store.listAudit(10 * rounds)).map((entry) => entry.at);
+    assertEquals([audit.length, new Set(audit).size], [2 * rounds, 2 * rounds]);
+    const notes = (await store.getPerson("shared"))!.notes;
+    for (const name of ["a", "b"]) assertEquals(notes.split(name).length - 1, rounds);
+    assertEquals((await store.listChanges()).length, 2 * rounds);
+  } finally {
+    store.close();
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("a write waits for another process, but not for ever, and only for that", async () => {
+  const kv = await Deno.openKv(":memory:");
+  let answers: Error[] = [];
+  let tries = 0;
+  const store = new Store(
+    new Proxy(kv, {
+      get(target, name) {
+        const value = Reflect.get(target, name);
+        if (name === "set") {
+          return (...args: Parameters<Deno.Kv["set"]>) => {
+            tries++;
+            const error = answers.shift();
+            return error ? Promise.reject(error) : target.set(...args);
+          };
+        }
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }),
+  );
+  const locked = () => new TypeError("database is locked");
+  answers = [locked(), locked()];
+  await store.upsertViewer(member("kari", "Kari"));
+  assertEquals([(await store.getViewer("kari"))?.name, tries], ["Kari", 3]);
+
+  // After any other error the write may have been stored, so it isn't repeated.
+  tries = 0;
+  answers = [new TypeError("disk I/O error")];
+  await assertRejects(() => store.upsertViewer(member("odd", "Odd")), "disk");
+  assertEquals(tries, 1);
+
+  const { now } = Date;
+  try {
+    Date.now = () => now() + tries * 1000;
+    tries = 0;
+    answers = Array.from({ length: 50 }, locked);
+    await assertRejects(() => store.upsertViewer(member("odd", "Odd")), "locked");
+    assert(tries < 6, `tried ${tries} times`);
+  } finally {
+    Date.now = now;
     store.close();
   }
 });

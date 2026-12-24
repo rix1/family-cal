@@ -4,7 +4,7 @@ import { osloToday } from "../lib/dates.ts";
 import { buildFeed, feedEtag, feedOptionsForViewer } from "../lib/feed.ts";
 import type { GroupInfo, Person } from "../lib/model.ts";
 import { loadFamily, readerDates, renderIssue } from "../lib/newsletter.ts";
-import { addPerson, applyPeople, updatePerson } from "../lib/people.ts";
+import { addPerson, updatePerson } from "../lib/people.ts";
 import { MAX_PHOTO_BYTES, photoUrl, readPhoto } from "../lib/photos.ts";
 import { ValidationError } from "../lib/validation.ts";
 import { calendarViewData } from "../lib/view_data.ts";
@@ -85,24 +85,26 @@ Deno.test("readPhoto: JPEG and WebP by their bytes, up to the limit", () => {
 
 Deno.test("a photo is stored beside the person, and earlier ones stay until erased", async () => {
   const store = await memoryStore([ASTRID], GROUPS, [KARI]);
-  const first = (await updatePerson(store, "astrid", { photo: dataUrl(jpeg()) }, KARI)).photo!;
+  const first = (await updatePerson(store, "astrid", { photo: dataUrl(jpeg()) }, KARI)).record
+    .photo!;
   assertEquals((await store.getPhoto("astrid", first))?.bytes, jpeg());
   assert(JSON.stringify(await store.getPerson("astrid")).length < 300, "only the id");
 
   const largest = dataUrl(jpeg(MAX_PHOTO_BYTES));
-  const second = (await updatePerson(store, "astrid", { photo: largest }, KARI)).photo!;
+  const second = (await updatePerson(store, "astrid", { photo: largest }, KARI)).record.photo!;
   assert(second !== first);
-  assertEquals((await updatePerson(store, "astrid", { notes: "a" }, KARI)).photo, second);
-  await applyPeople(store, [{ id: "astrid", name: "Astrid", affiliation: "no" }], KARI);
-  assertEquals((await store.getPerson("astrid"))?.photo, second);
+  assertEquals((await updatePerson(store, "astrid", { notes: "a" }, KARI)).record.photo, second);
 
-  assertEquals("photo" in await updatePerson(store, "astrid", { photo: null }, KARI), false);
+  assertEquals(
+    "photo" in (await updatePerson(store, "astrid", { photo: null }, KARI)).record,
+    false,
+  );
   assert(await store.getPhoto("astrid", first), "an undo can still find it");
   await store.deletePhotosOf("astrid");
   assertEquals(await store.getPhoto("astrid", first), null);
   assertEquals(await store.getPhoto("astrid", second), null);
 
-  const emil = await addPerson(store, {
+  const { record: emil } = await addPerson(store, {
     name: "Emil",
     affiliation: "no",
     photo: dataUrl(webp(), "image/webp"),
@@ -116,12 +118,15 @@ Deno.test("a photo is stored beside the person, and earlier ones stay until eras
 Deno.test("phone: checked and tidied when saved, kept when left out", async () => {
   const store = await memoryStore([ASTRID], GROUPS, [KARI]);
   assertEquals(
-    (await updatePerson(store, "astrid", { phone: "912 34 567" }, KARI)).phone,
+    (await updatePerson(store, "astrid", { phone: "912 34 567" }, KARI)).record.phone,
     "+4791234567",
   );
-  assertEquals((await updatePerson(store, "astrid", { name: "Åse" }, KARI)).phone, "+4791234567");
+  assertEquals(
+    (await updatePerson(store, "astrid", { name: "Åse" }, KARI)).record.phone,
+    "+4791234567",
+  );
   await assertRejects(() => updatePerson(store, "astrid", { phone: "123" }, KARI));
-  assertEquals("phone" in await updatePerson(store, "astrid", { phone: "" }, KARI), false);
+  assertEquals("phone" in (await updatePerson(store, "astrid", { phone: "" }, KARI)).record, false);
 });
 
 Deno.test("GET /photos: the person's current photo, for those with access", async () => {
@@ -130,8 +135,10 @@ Deno.test("GET /photos: the person's current photo, for those with access", asyn
     await store.setGroups(GROUPS);
     await store.upsertPerson(ASTRID);
     for (const viewer of [KARI, ODD]) await addMember(store, viewer);
-    const old = (await updatePerson(store, "astrid", { photo: dataUrl(jpeg()) }, KARI)).photo!;
-    const photo = (await updatePerson(store, "astrid", { photo: dataUrl(jpeg(300)) }, KARI)).photo!;
+    const old = (await updatePerson(store, "astrid", { photo: dataUrl(jpeg()) }, KARI)).record
+      .photo!;
+    const photo = (await updatePerson(store, "astrid", { photo: dataUrl(jpeg(300)) }, KARI)).record
+      .photo!;
 
     const get = (viewer: string, person: string, id: string, headers = {}) => {
       const req = new Request(`http://localhost/photos/${person}/${id}`, {
@@ -173,7 +180,7 @@ Deno.test("phone and photo stay on the pages: not in the feed, the printout or m
   const store = await memoryStore([ASTRID], GROUPS, [KARI, ODD]);
   const options = feedOptionsForViewer(KARI, GROUPS);
   const etag = await feedEtag(store, options);
-  const { photo } = await updatePerson(
+  const { record: { photo } } = await updatePerson(
     store,
     "astrid",
     { phone: "91234567", photo: dataUrl(jpeg()) },

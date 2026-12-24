@@ -137,67 +137,16 @@ routeTest("a calendar address shows what its member follows; an unknown one is 4
   await bad.text();
 });
 
-routeTest(
-  "only admins can replace the whole list, and changes are attributed",
-  async () => {
-    const denied = await peopleRoute.handler.POST(
-      ctx(
-        "http://localhost/api/people",
-        {
-          method: "POST",
-          headers: { cookie: "family_viewer=view-all", "content-type": "application/json" },
-          body: JSON.stringify({ people: [] }),
-        },
-      ),
-    );
-    assertEquals(denied.status, 403);
-
-    const res = await peopleRoute.handler.POST(
-      ctx(
-        "http://localhost/api/people",
-        {
-          method: "POST",
-          headers: { cookie: "family_viewer=admin", "content-type": "application/json" },
-          body: JSON.stringify({
-            people: [
-              {
-                id: "solveig",
-                name: "Solveig",
-                born: "1992-05-13",
-                affiliation: "no",
-                notes: "",
-              },
-            ],
-          }),
-        },
-      ),
-    );
-    assertEquals(res.status, 200);
-    const { people } = await res.json();
-    assertEquals(people.length, 1);
-
-    const audit = await (await getStore()).listAudit();
-    assert(audit.some((entry) => entry.action === "delete"), "changes should be audited");
-    assert(audit.every((entry) => entry.actor === "Family admin"));
-  },
-);
-
-routeTest("POST /api/people rejects invalid dates with 400", async () => {
-  const res = await peopleRoute.handler.POST(
-    ctx(
-      "http://localhost/api/people",
-      {
-        method: "POST",
-        headers: { cookie: "family_viewer=admin", "content-type": "application/json" },
-        body: JSON.stringify({
-          people: [{ name: "Bad", born: "13-40-99", affiliation: "no" }],
-        }),
-      },
-    ),
+routeTest("PUT /api/people rejects invalid dates with 400", async () => {
+  const res = await peopleRoute.handler.PUT(
+    ctx("http://localhost/api/people", {
+      method: "PUT",
+      headers: { cookie: "family_viewer=admin", "content-type": "application/json" },
+      body: JSON.stringify({ person: { name: "Bad", born: "13-40-99", affiliation: "no" } }),
+    }),
   );
   assertEquals(res.status, 400);
-  const body = await res.json();
-  assertEquals(body.error, t("validation.date.incomplete"));
+  assertEquals((await res.json()).error, t("validation.date.incomplete"));
 });
 
 routeTest("PATCH /api/people updates one person", async () => {

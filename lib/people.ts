@@ -1,17 +1,16 @@
-import { accessibleKeys, othersPrivateKeys } from "./access.ts";
+import { editableKeys, type EditScope } from "./access.ts";
 import type { Person, Viewer } from "./model.ts";
 import { type DateKind, dateProblem, diedBeforeBorn, osloTodayKey, slug } from "./dates.ts";
 import { normalizePhone } from "./phone.ts";
 import { readPhoto } from "./photos.ts";
-import { relationWrites, visiblePeople, withRelations, withVisibleRelations } from "./relations.ts";
+import { canAccess, type Saved, savePeople } from "./records.ts";
+import { relationWrites, withRelations, withVisibleRelations } from "./relations.ts";
 import type { Store } from "./store.ts";
 import { ValidationError } from "./validation.ts";
 
 export { ValidationError, validationMessage } from "./validation.ts";
 
 export interface PersonInput {
-  /** Only matched against existing people in a bulk save; new people always get a server-made id. */
-  id?: string;
   name?: string;
   born?: string | null;
   died?: string | null;
@@ -54,7 +53,7 @@ function relativeIds(value: unknown): string[] {
 
 /**
  * Validate and normalize one input into a Person. The id is the caller's to
- * decide: an existing person's, or a fresh one by default. `input.id` is ignored.
+ * decide: an existing person's, or a fresh one by default.
  * How relatives fit with everyone else is checked by `relationWrites`. `photo`
  * is the id of one that `readPhoto` has checked.
  */
@@ -107,116 +106,37 @@ export function normalizePerson(
   );
 }
 
-/**
- * Apply a full replacement of the people an admin manages: deletes removed, upserts changed
- * or new, and records each change in the audit log. People in other members'
- * own lists are not the admin's to see, so they are left alone. Returns the
- * resulting list.
- */
-export async function applyPeople(
-  store: Store,
-  inputs: PersonInput[],
-  admin: Viewer,
-): Promise<Person[]> {
-  if (!Array.isArray(inputs)) throw new ValidationError("expected an array of people");
-
-  const groups = await store.listGroups();
-  const hidden = othersPrivateKeys(admin, groups);
-  const actor = admin.name;
-  const knownGroups = new Set(groups.map((g) => g.key).filter((key) => !hidden.has(key)));
-  const current = (await store.listPeople()).filter((p) => !hidden.has(p.affiliation));
-  const currentById = new Map(current.map((p) => [p.id, p]));
-  const next = inputs.map((input) => {
-    const prev = input.id ? currentById.get(input.id) : undefined;
-    // The table doesn't show relations, phone or photo, so it doesn't change them either.
-    return withRelations(
-      normalizePerson(
-        { ...input, phone: prev?.phone, photo: prev?.photo },
-        knownGroups,
-        prev?.id,
-      ),
-      prev?.parents,
-      prev?.partners,
-    );
-  });
-
-  const ids = new Set<string>();
-  for (const p of next) {
-    if (ids.has(p.id)) throw new ValidationError(`duplicate id "${p.id}"`);
-    ids.add(p.id);
-  }
-
-  const at = new Date().toISOString();
-
-  for (const p of current) {
-    if (!ids.has(p.id)) {
-      await store.deletePerson(p.id);
-      await store.appendAudit({
-        at,
-        actor,
-        action: "delete",
-        targetId: p.id,
-        detail: p.name,
-        groups: [p.affiliation],
-      });
-    }
-  }
-
-  for (const p of next) {
-    const prev = currentById.get(p.id);
-    if (!prev) {
-      await store.upsertPerson(p);
-      await store.appendAudit({
-        at,
-        actor,
-        action: "create",
-        targetId: p.id,
-        detail: p.name,
-        groups: [p.affiliation],
-      });
-    } else if (JSON.stringify(prev) !== JSON.stringify(p)) {
-      await store.upsertPerson(p);
-      await store.appendAudit({
-        at,
-        actor,
-        action: "update",
-        targetId: p.id,
-        detail: p.name,
-        groups: [...new Set([prev.affiliation, p.affiliation])],
-      });
-    }
-  }
-
-  return visiblePeople(await store.listPeople(), (p) => !hidden.has(p.affiliation));
+/** Someone out of reach looks the same as someone who doesn't exist. */
+function personNotFound(): ValidationError {
+  return new ValidationError("person not found", { key: "validation.personNotFound" });
 }
 
 /**
- * Validate and create one new person, in a group `viewer` has access to.
- * Returns what the viewer may see of them.
+ * Validate and create one new person, in a group `viewer` may edit. Returns
+ * what the viewer may see of them.
  */
-export async function addPerson(
+export function addPerson(
   store: Store,
   input: PersonInput,
   viewer: Viewer,
-): Promise<Person> {
-  return (await savePerson(store, null, input, viewer))!;
+  scope: EditScope = {},
+): Promise<Saved<Person>> {
+  return savePerson(store, null, input, viewer, scope);
 }
 
 /**
  * Change the given fields of one person, leaving the rest as they are. The
- * person has to be in a group `viewer` has access to, before and after.
- * Returns what the viewer may see of them.
+ * person has to be in a group `viewer` may edit, before and after. Returns what
+ * the viewer may see of them.
  */
-export async function updatePerson(
+export function updatePerson(
   store: Store,
   id: string,
   input: PersonInput,
   viewer: Viewer,
-): Promise<Person> {
-  const saved = await savePerson(store, id, input, viewer);
-  // Someone out of reach looks the same as someone who doesn't exist.
-  if (!saved) throw new ValidationError("person not found", { key: "validation.personNotFound" });
-  return saved;
+  scope: EditScope = {},
+): Promise<Saved<Person>> {
+  return savePerson(store, id, input, viewer, scope);
 }
 
 /** Save one person together with relatives that change or are added along with them. */
@@ -225,23 +145,21 @@ async function savePerson(
   id: string | null,
   input: PersonInput,
   viewer: Viewer,
-): Promise<Person | null> {
-  const accessible = accessibleKeys(viewer, await store.listGroups());
+  scope: EditScope,
+): Promise<Saved<Person>> {
+  const keys = editableKeys(viewer, await store.listGroups(), scope);
   const given = Object.fromEntries(
     Object.entries(input).filter(([, value]) => value !== undefined),
   );
   // Only a photo sent along is accepted, never the id of one that exists.
   const photo = input.photo ? readPhoto(input.photo) : undefined;
   if (photo) given.photo = photo.id;
-  let before = new Map<string, Person>();
-  let everyone = before;
-  const sees = (other: string) => accessible.has(everyone.get(other)?.affiliation ?? "");
+  let saved!: Person;
 
-  const written = await store.updatePeople((people) => {
-    before = people;
-    everyone = new Map(people);
+  const changes = await savePeople(store, viewer, (people) => {
+    const sees = (other: string) => keys.has(people.get(other)?.affiliation ?? "");
     const current = id === null ? null : people.get(id) ?? null;
-    if (id !== null && (!current || !accessible.has(current.affiliation))) return null;
+    if (id !== null && (!current || !canAccess(current, keys))) throw personNotFound();
 
     const merged: PersonInput = {
       ...(current ? withVisibleRelations(current, sees) : {}),
@@ -254,39 +172,45 @@ async function savePerson(
           if (typeof relative === "string" || !relative) return relative;
           const person = normalizePerson(
             { name: String(relative.name ?? ""), affiliation: merged.affiliation },
-            accessible,
+            keys,
           );
           added.push(person);
-          everyone.set(person.id, person);
+          people.set(person.id, person);
           return person.id;
         })
         : relatives;
     const next = normalizePerson(
       { ...merged, parents: addNamed(merged.parents), partners: addNamed(merged.partners) },
-      accessible,
+      keys,
       id ?? undefined,
     );
-    const writes = relationWrites(everyone, current, next, sees);
-    const covered = new Set(writes.map((person) => person.id));
-    return [...writes, ...added.filter((person) => !covered.has(person.id))];
-  }, photo);
-  if (!written) return null;
+    const writes = relationWrites(people, current, next, sees);
+    saved = withVisibleRelations(writes[0], sees);
+    // Those added come first, so that a new partner is written with the link.
+    const all = new Map([...added, ...writes].map((person) => [person.id, person]));
+    return new Map([[next.id, writes[0]], ...all]);
+  }, { photo });
+  const change = changes.find((one) => one.id === saved.id);
+  return { record: saved, change: change?.number ?? null };
+}
 
-  const at = new Date().toISOString();
-  for (const person of written) {
-    const previous = before.get(person.id);
-    everyone.set(person.id, person);
-    if (JSON.stringify(previous) === JSON.stringify(person)) continue;
-    await store.appendAudit({
-      at,
-      actor: viewer.name,
-      action: previous ? "update" : "create",
-      targetId: person.id,
-      detail: person.name,
-      groups: [...new Set([previous?.affiliation ?? person.affiliation, person.affiliation])],
-    });
-  }
-  return withVisibleRelations(written[0], sees);
+/**
+ * Delete one person. Their history is kept, so it can be undone, and their
+ * relatives keep the id, so that the relations are back then too.
+ */
+export async function deletePerson(
+  store: Store,
+  id: string,
+  viewer: Viewer,
+  scope: EditScope = {},
+): Promise<{ change: number }> {
+  const keys = editableKeys(viewer, await store.listGroups(), scope);
+  const [deleted] = await savePeople(store, viewer, (people) => {
+    const current = people.get(id);
+    if (!current || !canAccess(current, keys)) throw personNotFound();
+    return new Map([[id, null]]);
+  });
+  return { change: deleted.number };
 }
 
 /** Member names per group key, alphabetized for display (GroupPicker preview). */

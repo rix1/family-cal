@@ -107,7 +107,8 @@ Turns stored facts into a per-viewer iCal document on request:
 - Writes go through a small authenticated endpoint (replacing today's
   download-and-commit flow).
 - The member comes from the session cookie. No API path or page carries a token.
-- Every change is recorded with who made it, in the audit log.
+- People and events are saved one at a time, with their history (see below).
+- The audit log records who did what, for admins.
 
 ## Data model (sketch, not final)
 
@@ -246,8 +247,8 @@ and "how are we related" are worked out from those (`lib/calendar/family.ts`).
   see them all can remove one.
 - A partner is stored on both people. Everything that changes `parents` or
   `partners`, including bringing back an older version of a person, goes through
-  `store.updatePeople`, and writes what `partnerWrites(people, before, after)`
-  returns in the same commit.
+  `savePeople`, and writes what `partnerWrites(people, before, after)` returns in
+  the same commit.
 - Deleting a person leaves their id with their relatives, where it is ignored. If
   the person is restored, the relations are back.
 
@@ -261,17 +262,61 @@ and "how are we related" are worked out from those (`lib/calendar/family.ts`).
   and the person holds only the id.
 - Each upload gets a new id. Photos that were replaced or removed are no longer
   served, but stay stored so that an undo can point back to them.
-  `store.deletePhotosOf(personId)` deletes them all and belongs in erasing a
-  person for good.
+  They are deleted when the person is erased.
 - `/photos/<person id>/<photo id>` checks access on every request. The browser may
   keep a copy, but has to ask before using it.
 - Phone numbers are stored as `+` and digits (`lib/phone.ts`). Eight digits
   without a country code count as Norwegian, and the form says so while typing.
 
+### History and permanent removal
+
+Everyone may change what they have access to, so every change can be taken back.
+People are only written through `savePeople` and events through `saveEvent`
+(`lib/records.ts`), which store the change in the same commit: who, when, and the
+whole record before and after. New fields need nothing extra, except those that
+point to another person: they must follow `parents` and `partners` in
+`lib/relations.ts` and `lib/history.ts`. A record has to fit twice in one database
+value (64 KB), so keep anything large, such as a photo, in a record of its own.
+
+- **Deleting** removes the record and leaves the history, so undoing the deletion
+  brings it back as it was. Nothing that lists people or events has to filter
+  out deleted ones.
+- **Undoing** applies to the latest change only. When something newer has been
+  saved, the answer says so. An undo is a change like any other, and can be
+  undone.
+- **One save, one undo.** What a save changed shares its `save` number: the person
+  who was edited (`part` 0), partners, and relatives added along. An undo takes
+  back all of it. Relatives something newer has been saved about are left as they
+  are, and the answer names them in `missed`.
+- **Editing** sends only the fields that were changed, so two people can work on
+  the same person at once.
+- **Access** to the history follows the record. A change is shown to someone with
+  access to both sides of it, and only while they have access to the record as it
+  is now. Moving someone out of a private list reveals nothing from the list.
+- **Relations** in the history show only when the relative is within reach now and
+  was then. A change that was only about others isn't shown, doesn't count as
+  something newer, and stays as it is through an undo.
+
+**Permanent removal.** History is kept until an admin removes a person for good.
+The rule: *only someone already deleted can be erased, and erasing removes the
+person, their whole history, their photos, every audit entry about them, and
+their id from relatives and members.* Whoever stores something new about people
+adds it to `removeDataOf` in `lib/history.ts`. The audit log then
+says that somebody was erased, by whom and when, but not who. An admin can't
+erase someone in another member's private list; the owner has to move them to a
+branch first. Erasing doesn't reach what others wrote about the person in their
+own notes, newsletters already made, calendars that already fetched the birthday,
+or backups.
+
 ### Functions to build on
 
 | Need                                   | Function                                                      | In                   |
 | -------------------------------------- | ------------------------------------------------------------- | -------------------- |
+| Change a person                        | `addPerson`, `updatePerson`, `deletePerson`, returning `change` | `lib/people.ts`  |
+| Change an event                        | `addEvent`, `updateEvent`, `deleteEvent`, returning `change`  | `lib/family_events.ts` |
+| History and undo                       | `recentChanges(store, viewer)`, `undoChange(store, {kind, id, number}, viewer)` | `lib/history.ts` |
+| Erase a deleted person                 | `deletedPeople(store, admin)`, `erasePerson(store, id, admin)` | `lib/history.ts` |
+| A JSON route for members               | `memberApi(ctx, run)`                                         | `lib/member_api.ts` |
 | Who is asking                          | `sessionViewer(req, store)`, `adminViewer(req, store)`        | `lib/viewer_auth.ts`, `lib/admin_auth.ts` |
 | Send them to sign in, and back         | `signInFirst(ctx)`, `nextPath(ctx)`                           | `lib/viewer_auth.ts` |
 | Check a return address                 | `returnPath(value, publicOrigin(url))`                        | `lib/return_path.ts` |

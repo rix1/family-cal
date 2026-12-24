@@ -34,9 +34,9 @@ export default define.page<typeof handlers>(({ data }) => (
       <Editor
         groups={data.groups}
         people={data.people}
-        viewerName={data.viewer.name}
         calendarUrl="/calendar/"
         saveUrl="/api/people"
+        changesUrl="/api/changes"
         focusPersonId={data.focusPersonId}
         embedded
       />

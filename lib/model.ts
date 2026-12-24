@@ -110,6 +110,35 @@ export interface FamilyEvent {
   notes: string;
 }
 
+/** The records members edit together, which keep a history. */
+export interface Records {
+  person: Person;
+  event: FamilyEvent;
+}
+export type RecordKind = keyof Records;
+
+/** One change to a person or an event, with the whole record before and after it. */
+export interface RecordChange<K extends RecordKind = RecordKind> {
+  kind: K;
+  id: string;
+  /** Counts up from 1 for each record. */
+  number: number;
+  /** Counts up for every save. One save can change several people. */
+  save: number;
+  /** Place in the save. The one that was edited is 0; the others follow from it. */
+  part: number;
+  at: string;
+  /** The member who made it, and their name at the time. */
+  actorId: string;
+  actor: string;
+  /** Null when this change created the record. */
+  before: Records[K] | null;
+  /** Null when this change deleted the record. */
+  after: Records[K] | null;
+  /** The change this one took back. */
+  undoes?: number;
+}
+
 /**
  * A viewer's opt-in to the monthly birthday email. Absence on the viewer means
  * unsubscribed. It goes to the viewer's own verified address and covers the
@@ -143,8 +172,8 @@ export interface Viewer {
   follow: Follow;
   /**
    * Whether this member may administer the family: manage members and invites,
-   * delete events, send the newsletter, read the audit log. Adding and editing
-   * people/events is open to every active member.
+   * remove people for good, send the newsletter, read the audit log. Adding,
+   * editing and deleting people and events is open to every active member.
    */
   isAdmin: boolean;
   /** Set when an admin removed this member's access. */
@@ -435,6 +464,8 @@ export interface AuditEntry {
    * against people — which breaks for deletions. Absent on old entries.
    */
   groups?: string[];
+  /** The groups of the relatives, when all that changed was who is related to whom. */
+  relativeGroups?: string[];
 }
 
 /** Country codes used for holiday sets. */

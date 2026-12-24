@@ -2,7 +2,7 @@ import { closeStoreForTests, getStore } from "../lib/db.ts";
 import { buildFeed, feedOptionsForViewer } from "../lib/feed.ts";
 import { setOwnPerson } from "../lib/members.ts";
 import type { GroupInfo, Person } from "../lib/model.ts";
-import { addPerson, applyPeople, type PersonInput, updatePerson } from "../lib/people.ts";
+import { addPerson, type PersonInput, updatePerson } from "../lib/people.ts";
 import { partnerWrites } from "../lib/relations.ts";
 import type { Store } from "../lib/store.ts";
 import { ValidationError } from "../lib/validation.ts";
@@ -135,7 +135,7 @@ Deno.test("two saves at once can't make a loop or half a partnership", async () 
 
 Deno.test("a relative who is missing is added in the same save, in the same branch", async () => {
   const store = await family(person("astrid"));
-  const emil = await addPerson(store, {
+  const { record: emil } = await addPerson(store, {
     name: "Emil",
     affiliation: "no",
     parents: ["astrid", { name: " Halvor " }],
@@ -154,7 +154,7 @@ Deno.test("a relative who is missing is added in the same save, in the same bran
   assertEquals((await store.listPeople()).length, 4);
 });
 
-Deno.test("fields left out keep the relations, and so does the admin table", async () => {
+Deno.test("fields left out keep the relations", async () => {
   const store = await family(
     person("astrid", { partners: ["odd"] }),
     person("odd", { partners: ["astrid"] }),
@@ -162,11 +162,6 @@ Deno.test("fields left out keep the relations, and so does the admin table", asy
   );
   await updatePerson(store, "emil", { name: "Emil B" }, ODD);
   assertEquals((await relations(store, "emil")).parents, ["astrid", "odd"]);
-  await applyPeople(
-    store,
-    (await store.listPeople()).map(({ parents: _, partners: __, ...row }) => row),
-    ADMIN,
-  );
   assertEquals((await relations(store, "emil")).parents, ["astrid", "odd"]);
   assertEquals((await relations(store, "odd")).partners, ["astrid"]);
 });
@@ -189,7 +184,7 @@ Deno.test("relations to someone the editor can't see survive every kind of save"
   assertEquals((await relations(store, "emil")).parents, ["halvor", "astrid"]);
   await updatePerson(store, "emil", { parents: [] }, ODD);
   assertEquals((await relations(store, "emil")).parents, ["halvor"]);
-  const seen = await updatePerson(store, "emil", { parents: ["liv", "tor"] }, ODD);
+  const { record: seen } = await updatePerson(store, "emil", { parents: ["liv", "tor"] }, ODD);
   assertEquals(seen.parents, ["liv", "tor"], "room for two, whatever else is there");
   assertEquals((await relations(store, "emil")).parents, ["halvor", "liv", "tor"]);
 
@@ -221,7 +216,7 @@ Deno.test("relations to someone the editor can't see survive every kind of save"
 Deno.test("someone deleted leaves no trace, and has their family back if restored", async () => {
   const store = await family(person("astrid", { partners: ["odd"] }), person("emil"));
   const odd = person("odd", { partners: ["astrid"] });
-  const seen = await updatePerson(store, "astrid", { notes: "a" }, ODD);
+  const { record: seen } = await updatePerson(store, "astrid", { notes: "a" }, ODD);
   assert(!("partners" in seen));
   await store.upsertPerson(odd);
   assertEquals((await relations(store, "astrid")).partners, ["odd"]);
@@ -236,8 +231,9 @@ Deno.test("partnerWrites: bringing back an older copy brings the other half alon
   await store.updatePeople((people) => {
     const current = people.get("astrid")!;
     const older = person("astrid", { partners: ["odd"] });
-    return [older, ...partnerWrites(people, current, older)];
-  });
+    const writes = [older, ...partnerWrites(people, current, older)];
+    return new Map(writes.map((one) => [one.id, one]));
+  }, { actorId: "odd", actor: "Odd" });
   assertEquals((await relations(store, "emil")).partners, []);
   assertEquals((await relations(store, "odd")).partners, ["astrid"]);
 });
@@ -285,8 +281,8 @@ Deno.test("pages, answers, feed and print never hint at a relative out of reach"
     }
     const admin = data(await adminPeopleRoute.handlers.GET(ctx("/admin/people/", "admin")));
     assert(admin.includes("Astrid") && !/halvor/i.test(admin), admin);
-    const table = await peopleRoute.handler.POST(
-      ctx("/api/people", "admin", "POST", { people: [person("astrid"), person("emil")] }),
+    const table = await peopleRoute.handler.PATCH(
+      ctx("/api/people?any-branch", "admin", "PATCH", { id: "emil", person: { notes: "x" } }),
     );
     assertEquals(table.status, 200);
     assert(!/halvor/i.test(await table.text()));

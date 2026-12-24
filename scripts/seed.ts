@@ -31,7 +31,7 @@ await runScript(async () => {
 
     const seed = await loadSeedData(`${Deno.cwd()}/${seedDir}`);
     if (force) {
-      for (const person of people) await store.deletePerson(person.id);
+      await store.deleteAllPeople();
       for (const viewer of viewers) await store.deleteViewer(viewer.id);
       for (const invite of invites) await store.deleteInvite(invite.token);
     }

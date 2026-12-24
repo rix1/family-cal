@@ -3,7 +3,7 @@ import { ConfirmPopover } from "@/components/ConfirmPopover.tsx";
 import { adminDenied, adminViewer } from "@/lib/admin_auth.ts";
 import { othersPrivateKeys } from "@/lib/access.ts";
 import { getStore } from "@/lib/db.ts";
-import { addEvent, eventKindLabels } from "@/lib/family_events.ts";
+import { addEvent, deleteEvent, eventKindLabels } from "@/lib/family_events.ts";
 import { EVENT_KINDS } from "@/lib/model.ts";
 import { ValidationError } from "@/lib/people.ts";
 import { MentionTextarea } from "@/islands/MentionTextarea.tsx";
@@ -42,17 +42,12 @@ export const handlers = define.handlers({
 
     if (form.get("action") === "delete") {
       const id = String(form.get("id") ?? "");
-      const event = await store.getEvent(id);
-      if (!event) throw new HttpError(404, "Event was not found.");
-      await store.deleteEvent(id);
-      await store.appendAudit({
-        at: new Date().toISOString(),
-        actor: viewer.name,
-        action: "delete_event",
-        targetId: id,
-        detail: `Deleted ${event.kind} "${event.title}" on ${event.date}`,
-        groups: event.groups,
-      });
+      try {
+        await deleteEvent(store, id, viewer, { anyBranch: true });
+      } catch (error) {
+        if (error instanceof ValidationError) throw new HttpError(404, "Event was not found.");
+        throw error;
+      }
       return new Response(null, {
         status: 303,
         headers: { location: "/admin/events/?deleted=1" },
@@ -207,7 +202,7 @@ export default define.page<typeof handlers>(({ data }) => {
                       id={`confirm-del-${event.id}`}
                       triggerClass="btn btn-danger btn-sm"
                       trigger="Delete"
-                      message="Delete this family event permanently? It will stop appearing on the calendar and in newsletters."
+                      message="Delete this family event? It stops appearing on the calendar and in newsletters."
                       confirmLabel="Delete event"
                     >
                       <input type="hidden" name="action" value="delete" />

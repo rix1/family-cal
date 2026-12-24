@@ -8,6 +8,7 @@
  * a new branch anyone can follow.
  */
 
+import type { EditScope } from "./access.ts";
 import { slug } from "./dates.ts";
 import { nextFreeColor, PERSONAL_GROUP_COLOR } from "./group_colors.ts";
 import { type GroupInfo, isPersonalGroup, type Viewer } from "./model.ts";
@@ -154,7 +155,10 @@ export async function resolveAffiliation(
   store: Store,
   viewer: Viewer,
   affiliation: string | undefined,
+  { anyBranch }: EditScope = {},
 ): Promise<Target> {
+  // An admin tidying up branches is not choosing to follow them.
+  if (anyBranch) return { key: affiliation, viewer, isNew: false };
   if (affiliation === PERSONAL_AFFILIATION) {
     return { key: (await ensurePersonalGroup(store, viewer)).key, viewer, isNew: true };
   }
@@ -166,4 +170,16 @@ export async function resolveAffiliation(
   if (!group || isPersonalGroup(group)) return { key, viewer, isNew: false };
   const follower = await followBranch(store, viewer, group.key);
   return { key, viewer: follower, isNew: key !== affiliation || follower !== viewer };
+}
+
+/** The group a target is about, for a page that doesn't know it yet; otherwise undefined. */
+export async function groupBrief(store: Store, { key, isNew }: Target) {
+  const group = isNew && (await store.listGroups()).find((candidate) => candidate.key === key);
+  if (!group) return undefined;
+  return {
+    key: group.key,
+    label: group.label,
+    color: group.color,
+    ...(isPersonalGroup(group) ? { kind: "personal" as const } : {}),
+  };
 }

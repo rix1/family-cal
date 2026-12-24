@@ -34,6 +34,17 @@ export function onDevice(
   return { detail: `${summary} (${device || "unknown device"})`, device };
 }
 
+/**
+ * An entry as someone without access to the groups in `hidden` may read it. What
+ * happened inside those is on record, but not whom it was about. A relation is
+ * inside when either of the two is.
+ */
+export function readableEntry(entry: AuditEntry, hidden: Set<string>): AuditEntry {
+  const inside = [entry.groups, entry.relativeGroups]
+    .some((groups) => groups?.length && groups.every((key) => hidden.has(key)));
+  return inside ? { ...entry, targetId: undefined, detail: "In their own list" } : entry;
+}
+
 /** Actions about getting, using or losing access, as opposed to editing content. */
 const ACCESS_ACTIONS = new Set([
   "accept_invite",

@@ -1,9 +1,11 @@
 import { getStore } from "@/lib/db.ts";
+import { publicOrigin } from "@/lib/env.ts";
 import { json } from "@/lib/http.ts";
 import { t } from "@/lib/i18n.ts";
 import { loginOptions, loginWithPasskey, relyingParty } from "@/lib/passkeys.ts";
 import { ValidationError } from "@/lib/people.ts";
 import { clientKey, RateLimiter } from "@/lib/rate_limit.ts";
+import { HOME, returnPath } from "@/lib/return_path.ts";
 import { define } from "@/utils.ts";
 
 // Unauthenticated, like /login. One sign-in is two requests (options + verify).
@@ -12,7 +14,7 @@ const passkeyLimiter = new RateLimiter({ windowMs: 10 * 60_000, max: 40 });
 /**
  * Passkey sign-in for the login page. `options` hands the browser a challenge;
  * `verify` checks the signed result and, like a redeemed magic link, starts a
- * session on this device.
+ * session on this device and says where to go: the checked `next`, or the calendar.
  */
 export const handler = define.handlers({
   async POST(ctx) {
@@ -39,7 +41,8 @@ export const handler = define.handlers({
         }
         throw error;
       }
-      const response = json({ redirect: "/calendar/" });
+      const next = returnPath(payload.next, publicOrigin(ctx.url));
+      const response = json({ redirect: next ?? HOME });
       response.headers.append("set-cookie", cookie);
       return response;
     }

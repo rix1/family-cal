@@ -5,16 +5,16 @@ import { printableYears, yearCalendar, type YearEntry } from "@/lib/calendar/yea
 import { localizedMonthNames } from "@/lib/dates.ts";
 import { getStore } from "@/lib/db.ts";
 import { dateLocale, t } from "@/lib/i18n.ts";
-import { sessionViewer } from "@/lib/viewer_auth.ts";
+import { sessionViewer, signInFirst } from "@/lib/viewer_auth.ts";
 import { calendarViewData } from "@/lib/view_data.ts";
 import { define } from "@/utils.ts";
-import { HttpError, page } from "fresh";
+import { page } from "fresh";
 
 export const handlers = define.handlers({
   async GET(ctx) {
     const store = await getStore();
     const viewer = await sessionViewer(ctx.req, store);
-    if (!viewer) throw new HttpError(404, t("error.requiresLink"));
+    if (!viewer) return signInFirst(ctx);
     const { people, events } = await calendarViewData(store, viewer);
     const { years, suggested } = printableYears();
     const asked = Number(ctx.url.searchParams.get("year"));

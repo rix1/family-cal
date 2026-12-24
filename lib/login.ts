@@ -50,7 +50,7 @@ async function createLink(
   store: Store,
   viewer: Viewer,
   kind: SignInLink["kind"],
-  ttlMs?: number,
+  { ttlMs, next }: { ttlMs?: number; next?: string } = {},
 ): Promise<string> {
   const token = randomToken();
   const now = Date.now();
@@ -62,6 +62,7 @@ async function createLink(
     epoch: signInEpoch(viewer),
     createdAt: new Date(now).toISOString(),
     expiresAt: ttlMs === undefined ? undefined : new Date(now + ttlMs).toISOString(),
+    next,
   });
   return token;
 }
@@ -91,7 +92,8 @@ function firstName(viewer: Viewer): string {
 
 /**
  * Mail a sign-in link to `rawEmail`, with one button per member when several
- * share the address. Returns whether a mail went out, for tests and logs ONLY:
+ * share the address. `next` is where the link leads once used, on whichever
+ * device it is opened. Returns whether a mail went out, for tests and logs ONLY:
  * show the same message either way. Don't await it in a request handler, or
  * the response time tells what the message doesn't.
  */
@@ -99,6 +101,7 @@ export async function requestLogin(
   store: Store,
   rawEmail: unknown,
   mail: MailOptions,
+  next?: string | null,
 ): Promise<boolean> {
   let email: string;
   try {
@@ -112,7 +115,10 @@ export async function requestLogin(
   const locale = mail.locale ?? DEFAULT_LOCALE;
   const actions = [];
   for (const viewer of members) {
-    const token = await createLink(store, viewer, "email", MAILED_LINK_TTL_MS);
+    const token = await createLink(store, viewer, "email", {
+      ttlMs: MAILED_LINK_TTL_MS,
+      next: next ?? undefined,
+    });
     actions.push({
       label: members.length === 1
         ? translate(locale, "email.login.cta")
@@ -158,7 +164,7 @@ export async function requestEmailVerification(
   if (!(mail.limiter ?? addressLimiter).check(email).allowed) return false;
 
   const locale = mail.locale ?? DEFAULT_LOCALE;
-  const token = await createLink(store, viewer, "verify", VERIFY_LINK_TTL_MS);
+  const token = await createLink(store, viewer, "verify", { ttlMs: VERIFY_LINK_TTL_MS });
   const sent = await sendMail(email, {
     subject: translate(locale, "email.verify.subject"),
     greeting: translate(locale, "email.greeting", { name: firstName(viewer) }),
@@ -224,6 +230,14 @@ export async function findSignInLink(
   const link = await store.getSignInLink(await hashToken(token));
   const viewer = link && await store.getViewer(link.viewerId);
   return viewer && linkIsUsable(link, viewer, now) ? { link, viewer } : null;
+}
+
+/**
+ * The record behind a link that may no longer work, for whoever holds it: where
+ * it led, and whether its job is already done. Grants nothing.
+ */
+export async function signInLinkRecord(store: Store, token: string): Promise<SignInLink | null> {
+  return await store.getSignInLink(await hashToken(token));
 }
 
 /** Use up a mailed link, which also shows that its address reaches the member. */

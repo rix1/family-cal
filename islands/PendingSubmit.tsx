@@ -1,4 +1,4 @@
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 
 interface Props {
   /** Button label at rest. */
@@ -22,6 +22,13 @@ export function PendingSubmit(
   { label, pendingLabel, class: cls = "btn btn-primary", pendingHint }: Props,
 ) {
   const [pending, setPending] = useState(false);
+
+  // Going back can bring the page up as it was left, busy with nothing.
+  useEffect(() => {
+    const restored = (event: PageTransitionEvent) => event.persisted && setPending(false);
+    addEventListener("pageshow", restored);
+    return () => removeEventListener("pageshow", restored);
+  }, []);
 
   return (
     <div class="grid gap-1.5">

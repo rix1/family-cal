@@ -16,7 +16,7 @@ import { clearNewsletterPreference, setNewsletterPreference } from "@/lib/newsle
 import { MAX_PASSKEYS, passkeysFor, removePasskey } from "@/lib/passkeys.ts";
 import { memberNamesByGroup, ValidationError, validationMessage } from "@/lib/people.ts";
 import { publicOrigin } from "@/lib/env.ts";
-import { sessionsOf, sessionViewer, signedOutCookies } from "@/lib/viewer_auth.ts";
+import { sessionsOf, sessionViewer, signedOutCookies, signInFirst } from "@/lib/viewer_auth.ts";
 import { define } from "@/utils.ts";
 import { HttpError, page } from "fresh";
 
@@ -24,7 +24,7 @@ export const handlers = define.handlers({
   async GET(ctx) {
     const store = await getStore();
     const viewer = await sessionViewer(ctx.req, store);
-    if (!viewer) throw new HttpError(404, t("error.requiresLink"));
+    if (!viewer) return signInFirst(ctx);
     const groups = await store.listGroups();
     const [people, feedActivity, currentEtag, passkeys, sessions] = await Promise.all([
       store.listPeople(),
@@ -68,7 +68,7 @@ export const handlers = define.handlers({
   async POST(ctx) {
     const store = await getStore();
     const viewer = await sessionViewer(ctx.req, store);
-    if (!viewer) throw new HttpError(404, t("error.requiresLink"));
+    if (!viewer) return signInFirst(ctx);
     const form = await ctx.req.formData();
     const action = form.get("action");
     try {
@@ -88,8 +88,9 @@ export const handlers = define.handlers({
         return redirect("subscribed");
       }
       if (action === "verify-email") {
-        await requestEmailVerification(store, viewer, mailOptions(ctx));
-        return redirect("verify-sent");
+        if (viewer.emailVerifiedAt) return redirect("verify-done");
+        const sent = await requestEmailVerification(store, viewer, mailOptions(ctx));
+        return redirect(sent ? "verify-sent" : "verify-failed");
       }
       if (action === "replace-calendar-link") {
         await replaceFeedToken(store, viewer);
@@ -148,6 +149,8 @@ const FLASH: Record<string, string> = {
   shared: "profile.flash.shared",
   unshared: "profile.flash.unshared",
   "verify-sent": "profile.flash.verifySent",
+  "verify-done": "profile.flash.verifyDone",
+  "verify-failed": "profile.flash.verifyFailed",
   "calendar-link": "profile.flash.feedReplaced",
   "passkey-added": "profile.flash.passkeyAdded",
   "passkey-removed": "profile.flash.passkeyRemoved",
@@ -243,13 +246,16 @@ export default define.page<typeof handlers>(({ data }) => {
                   <dt class="text-sm font-medium text-ink-3">
                     {t("profile.email")}
                   </dt>
-                  <dd class="mt-0.5">{data.email}</dd>
+                  <dd class="mt-0.5">{data.email || t("profile.email.none")}</dd>
                   {data.email && !data.emailVerified && (
-                    <dd class="mt-1 text-ink-2">
+                    <dd class="text-sm text-ink-3">
                       {t("profile.emailVerify.notYet")}
-                      <form method="post" class="mt-2">
+                      <form method="post">
                         <input type="hidden" name="action" value="verify-email" />
-                        <button type="submit" class="btn btn-ghost btn-sm">
+                        <button
+                          type="submit"
+                          class="min-h-11 text-left font-medium text-accent-2 underline underline-offset-2"
+                        >
                           {t("profile.emailVerify.send")}
                         </button>
                       </form>

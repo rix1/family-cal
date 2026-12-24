@@ -174,9 +174,10 @@ Editors can create reusable, expiring signup links at `/admin/invites/`. Choose 
 generated URL privately. The invite stops working once it expires or its signup
 limit is reached. Until then, each person who opens it:
 
-1. Enters their name.
-2. Selects the family groups that apply to them.
-3. Is signed in on that device.
+1. Enters their name, and an email address if they have one.
+2. Follows the whole family, or picks branches.
+3. Is signed in on that device. Without an email, they are first shown how to get
+   back in on another one.
 
 Everyone who joins through an invite can add and edit people and events. Invites
 only grant administrator access when an admin explicitly checks that option while

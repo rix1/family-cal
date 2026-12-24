@@ -285,6 +285,14 @@ html[data-theme="dark"] {
     background: var(--danger-soft);
   }
 
+  /* The one thing to do on a page. */
+  .btn-lg {
+    min-height: 3.5rem;
+    font-size: 1.125rem;
+    font-weight: 600;
+    line-height: 1.5rem;
+  }
+
   /* Narrower, for rows of actions in tables; still a full-height target. */
   .btn-sm {
     padding-inline: 0.75rem;

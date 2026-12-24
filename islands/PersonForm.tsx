@@ -5,6 +5,7 @@ import { RelativesField } from "@/components/RelativesField.tsx";
 import { toViewPerson } from "@/lib/calendar/people.ts";
 import type { RelativeInput } from "@/lib/people.ts";
 import { MAX_PARENTS, MAX_PARTNERS } from "@/lib/relations.ts";
+import { SignedOutNotice } from "@/components/SignedOutNotice.tsx";
 import {
   type DateEntry,
   diedBeforeBorn,
@@ -14,6 +15,7 @@ import {
 } from "@/lib/dates.ts";
 import { t } from "@/lib/i18n.ts";
 import type { ViewGroup, ViewPerson } from "@/lib/view_data.ts";
+import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 
 interface PersonDraft {
@@ -87,7 +89,7 @@ export function PersonForm(
   const [partnerQuery, setPartnerQuery] = useState("");
   const [menu, setMenu] = useState<MentionMenu | null>(null);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ComponentChildren>("");
   const [triedSaving, setTriedSaving] = useState(false);
   const [changedParents, setChangedParents] = useState(false);
   const [changedPartners, setChangedPartners] = useState(false);
@@ -239,6 +241,7 @@ export function PersonForm(
           editing ? { id: person!.id, person: personInput } : { person: personInput },
         ),
       });
+      if (response.status === 401) return setError(<SignedOutNotice />);
       const body = await response.json();
       if (!response.ok) {
         // A 400 says in words what to correct; other statuses carry technical text.
@@ -457,7 +460,7 @@ export function PersonForm(
         )}
       </div>
       {error && (
-        <p class="rounded-lg bg-danger-soft px-3 py-2 font-medium text-danger">
+        <p role="alert" class="rounded-lg bg-danger-soft px-3 py-2 font-medium text-danger">
           {error}
         </p>
       )}

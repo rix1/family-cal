@@ -1,9 +1,11 @@
+import { SignedOutNotice } from "@/components/SignedOutNotice.tsx";
 import { t } from "@/lib/i18n.ts";
 import {
   browserSupportsWebAuthn,
   startAuthentication,
   startRegistration,
 } from "@simplewebauthn/browser";
+import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 
 interface Props {
@@ -11,16 +13,18 @@ interface Props {
   mode: "login" | "register";
   /** Button classes (match the surrounding btn styles). */
   class?: string;
-  /** Register mode: where to go once the passkey is saved. Defaults to the profile. */
+  /** Where to go afterwards. Defaults to the calendar for login, the profile for register. */
   next?: string;
   /** Register mode: called once the passkey is saved, instead of going to `next`. */
   onDone?: () => void;
-  /** Leave for `next` at once in a browser without passkeys, rather than offer a dead end. */
-  skipUnsupported?: boolean;
+  /** In a browser that can't: leave for `next` at once, or hide. Default: explain on click. */
+  whenUnsupported?: "leave" | "hide";
 }
 
 /** A failure the server explained; its message is already localized. */
 class ServerError extends Error {}
+/** The device was signed out while the page was open. */
+class SignedOutError extends Error {}
 
 async function post(url: string, body: unknown) {
   const res = await fetch(url, {
@@ -29,15 +33,16 @@ async function post(url: string, body: unknown) {
     body: JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401) throw new SignedOutError();
   if (!res.ok) throw new ServerError(data.error || t("passkey.error.generic"));
   return data;
 }
 
-/** Ask the browser for a passkey and trade the signed result for a session. */
-async function signIn(): Promise<string> {
+/** Ask the browser for a passkey and trade the signed result for a session. The server checks `next`. */
+async function signIn(next?: string): Promise<string> {
   const optionsJSON = await post("/auth/passkey", { action: "options" });
   const response = await startAuthentication({ optionsJSON });
-  const result = await post("/auth/passkey", { action: "verify", response });
+  const result = await post("/auth/passkey", { action: "verify", response, next });
   return result.redirect;
 }
 
@@ -56,15 +61,19 @@ async function register(next: string): Promise<string> {
 export function PasskeyButton({
   mode,
   class: cls = "btn btn-ghost",
-  next = "/profile/?saved=passkey-added",
+  next,
   onDone,
-  skipUnsupported = false,
+  whenUnsupported,
 }: Props) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ComponentChildren>("");
+  const [hidden, setHidden] = useState(false);
+  const afterRegister = next ?? "/profile/?saved=passkey-added";
 
   useEffect(() => {
-    if (skipUnsupported && !browserSupportsWebAuthn()) location.replace(next);
+    if (!whenUnsupported || browserSupportsWebAuthn()) return;
+    if (whenUnsupported === "leave") location.replace(afterRegister);
+    else setHidden(true);
   }, []);
 
   async function run() {
@@ -75,7 +84,7 @@ export function PasskeyButton({
     }
     setBusy(true);
     try {
-      const destination = await (mode === "login" ? signIn() : register(next));
+      const destination = await (mode === "login" ? signIn(next) : register(afterRegister));
       if (mode === "register" && onDone) {
         setBusy(false);
         onDone();
@@ -88,11 +97,13 @@ export function PasskeyButton({
       // SimpleWebAuthn's errors keep the name of the DOMException they wrap.
       const name = err instanceof Error ? err.name : "";
       if (name === "NotAllowedError" || name === "AbortError") return; // dismissed or timed out
-      if (name === "InvalidStateError") setError(t("passkey.error.exists"));
+      if (err instanceof SignedOutError) setError(<SignedOutNotice />);
+      else if (name === "InvalidStateError") setError(t("passkey.error.exists"));
       else setError(err instanceof ServerError ? err.message : t("passkey.error.generic"));
     }
   }
 
+  if (hidden) return null;
   return (
     <div class="grid gap-2">
       <button

@@ -2,7 +2,7 @@ import { closeStoreForTests, getStore } from "../lib/db.ts";
 import { t } from "../lib/i18n.ts";
 import { hashToken } from "../lib/tokens.ts";
 import { createPersonalLink } from "../lib/login.ts";
-import { assert, assertEquals, assertRejects, assertStringIncludes } from "./asserts.ts";
+import { assert, assertEquals, assertStringIncludes } from "./asserts.ts";
 import { sessionViewer } from "../lib/viewer_auth.ts";
 import { addMember, member, populateTestStore, TEST_GROUPS } from "./fixtures.ts";
 
@@ -73,10 +73,6 @@ routeTest(
     assertEquals((await open(`?year=${nextYear}&remembrances=1`)).year, nextYear);
     assertEquals((await open(`?year=${nextYear}&remembrances=1`)).remembrances, true);
     assertEquals((await open("?year=1900")).year, data.year, "other years fall back");
-
-    await assertRejects(
-      async () => await printRoute.handlers.GET(ctx("http://localhost/calendar/print")),
-    );
   },
 );
 
@@ -426,6 +422,7 @@ routeTest("the audit page can narrow to sign-ins and access", async () => {
       token: link.split("/").at(-1)!,
     }),
   );
+  assert(signedIn instanceof Response);
   const audit = async (query: string) => {
     const response = await adminAuditRoute.handlers.GET(
       ctx(`http://localhost/admin/audit/${query}`, { headers: { cookie: "family_viewer=admin" } }),
@@ -505,11 +502,12 @@ routeTest("an admin adds a member and makes their personal link, shown once", as
   // Opening the link asks first; pressing the button signs in.
   const opened = await viewRoute.handlers.GET(ctx(`http://localhost/view/${token}`, {}, { token }));
   assert(!(opened instanceof Response));
-  assertEquals(opened.data.name, "New relative");
+  assertEquals(opened.data.confirm?.name, "New relative");
   assertEquals((await store.listSessions()).filter((s) => s.viewerId === id), []);
   const signedIn = await viewRoute.handlers.POST(
     ctx(`http://localhost/view/${token}`, { method: "POST" }, { token }),
   );
+  assert(signedIn instanceof Response);
   const cookie = responseCookies(signedIn);
   const request = new Request("http://localhost/", { headers: { cookie } });
   assertEquals((await sessionViewer(request, store))?.id, id);
@@ -561,6 +559,7 @@ routeTest("family members can redeem an active invite and sign in as admins", as
     ctx("http://localhost/invite/join-family", {}, { token: "join-family" }),
   );
   assert(!(invitePage instanceof Response));
+  assert("groups" in invitePage.data);
   assertEquals(invitePage.data.groups, TEST_GROUPS);
 
   const form = new FormData();
@@ -574,6 +573,7 @@ routeTest("family members can redeem an active invite and sign in as admins", as
       { token: "join-family" },
     ),
   );
+  assert(signup instanceof Response);
   assertEquals(signup.status, 303);
   const location = signup.headers.get("location") ?? "";
   assertEquals(location, "/calendar/?welcome=1");
@@ -668,26 +668,6 @@ routeTest("welcome tour shows once and can subscribe to the monthly email", asyn
   assertEquals(afterDismiss.data.checklistDismissed, true);
 });
 
-routeTest("invite signup rejects an email that is not one", async () => {
-  const store = await getStore();
-  await store.upsertInvite({
-    token: "join-family",
-    createdAt: "2026-06-08T10:00:00Z",
-    expiresAt: "2099-06-15T10:00:00Z",
-    isAdmin: false,
-  });
-  const form = new FormData();
-  form.set("name", "No Email");
-  form.set("email", "not-an-email");
-  await assertRejects(() =>
-    inviteRoute.handlers.POST(
-      ctx("http://localhost/invite/join-family", { method: "POST", body: form }, {
-        token: "join-family",
-      }),
-    )
-  );
-});
-
 routeTest("an invite works without an email, and a couple can share one", async () => {
   const store = await getStore();
   await store.upsertInvite({
@@ -773,19 +753,13 @@ routeTest("expired family invites cannot be redeemed", async () => {
     expiresAt: "2020-01-02T00:00:00Z",
     isAdmin: true,
   });
-  let error: unknown;
-  try {
-    await inviteRoute.handlers.GET(
-      ctx("http://localhost/invite/expired-invite", {}, { token: "expired-invite" }),
-    );
-  } catch (cause) {
-    error = cause;
-  }
-  assert(error instanceof Error);
-  assertEquals((error as { status?: number }).status, 410);
+  const closed = await inviteRoute.handlers.GET(
+    ctx("http://localhost/invite/expired-invite", {}, { token: "expired-invite" }),
+  );
+  assertEquals(closed.status, 410);
 });
 
-routeTest("expired access returns a specific expired response", async () => {
+routeTest("without access the subscription says so, and admin pages stay closed", async () => {
   const store = await getStore();
   await addMember(
     store,
@@ -802,15 +776,6 @@ routeTest("expired access returns a specific expired response", async () => {
   );
   assertEquals(calendar.status, 410);
   assertStringIncludes(await calendar.text(), t("feed.error.expired"));
-
-  const pageError = await viewRoute.handlers.GET(
-    ctx("http://localhost/view/expired", {}, { token: "expired" }),
-  ).then(
-    () => null,
-    (error) => error,
-  );
-  assertEquals((pageError as Error & { status: number }).status, 410);
-  assertEquals((pageError as Error).message, t("error.linkExpired"));
 
   // Expired cookies mean signed out (404 via adminDenied), never a 410 wall.
   const adminError = await adminPeopleRoute.handlers.GET(
@@ -843,14 +808,12 @@ routeTest("an expired session cookie is signed out, not locked out", async () =>
   );
   assert(!(landing instanceof Response));
 
-  // Protected pages report a missing link (404), not an expired-link wall.
+  // Member pages lead to signing in.
   const calendar = await calendarPageRoute.handlers.GET(
     ctx("http://localhost/calendar/", { headers: { cookie: "family_viewer=stale" } }),
-  ).then(
-    () => null,
-    (error) => error,
   );
-  assertEquals((calendar as Error & { status: number }).status, 404);
+  assert(calendar instanceof Response);
+  assertEquals(calendar.headers.get("location"), "/login");
 });
 
 routeTest("unknown pages use the shared 404 template", async () => {

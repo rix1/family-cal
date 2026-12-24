@@ -13,7 +13,10 @@ import {
   SESSION_MAX_AGE_S,
   sessionCookie,
 } from "./auth_cookies.ts";
+import { publicOrigin } from "./env.ts";
+import { signedOutJson } from "./http.ts";
 import { type Session, type SignInMethod, type Viewer, viewerIsActive } from "./model.ts";
+import { returnPath, signInUrl } from "./return_path.ts";
 import type { Store } from "./store.ts";
 import { hashToken, randomToken } from "./tokens.ts";
 
@@ -50,6 +53,27 @@ async function requestSession(
  */
 export async function sessionViewer(request: Request, store: Store): Promise<Viewer | null> {
   return (await requestSession(request, store))?.viewer ?? null;
+}
+
+/** The checked `next` of a request's address: where to go once signed in, if anywhere special. */
+export function nextPath(ctx: { url: URL }): string | null {
+  return returnPath(ctx.url.searchParams.get("next"), publicOrigin(ctx.url));
+}
+
+/**
+ * The answer when a page needs a signed-in member and there is none: sign in,
+ * then come back. A script asking gets a plain 401 instead, since it would take
+ * the sign-in page for its answer.
+ */
+export function signInFirst(ctx: { req: Request; url: URL }): Response {
+  const { req, url } = ctx;
+  if (req.method !== "GET" && !req.headers.get("accept")?.includes("text/html")) {
+    return signedOutJson();
+  }
+  // A form can't be sent again from here, but its page can be opened again.
+  const wanted = req.method === "GET" ? url.pathname + url.search : url.pathname;
+  const location = signInUrl(returnPath(wanted, publicOrigin(url)));
+  return new Response(null, { status: 303, headers: { location } });
 }
 
 function expiry(now: Date): string {

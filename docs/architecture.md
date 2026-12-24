@@ -187,7 +187,22 @@ Admins have no separate sign-in: `viewer.isAdmin` decides.
 - A passkey, handled by SimpleWebAuthn and bound to the hostname of `BASE_URL`.
 
 Opening a link only shows a page with a button. The button uses the link up, so
-mail scanners and chat previews can't.
+mail scanners and chat previews can't. The page says who they will be signed in
+as, and whether that replaces someone else on the device. A link that no longer
+works shows the sign-in form in its place.
+
+**Signed out on the way to a page.** Member and admin pages answer with
+`signInFirst(ctx)`, which sends the visitor to `/login?next=…`. `next` follows
+them through every way of signing in, and is stored with a mailed link, which may
+be opened on another device. It comes from the visitor, so `returnPath` in
+`lib/return_path.ts` checks at every use that it is a path on this site. APIs
+answer 401. A form that gets one shows `SignedOutNotice`, which opens sign-in in
+a new tab so that nothing typed is lost.
+
+**Without an email.** An email is optional, so someone who joins without one is
+told right away how to get back in: with a passkey, or by asking for a new link.
+Member-facing text never says "passkey", but what people do: use their face,
+finger or screen lock.
 
 **Email addresses.** An address counts as confirmed once a link mailed to it has
 been used. Until then it gets only sign-in and confirmation mail: use
@@ -239,6 +254,8 @@ and "how are we related" are worked out from those (`lib/calendar/family.ts`).
 | Need                                   | Function                                                      | In                   |
 | -------------------------------------- | ------------------------------------------------------------- | -------------------- |
 | Who is asking                          | `sessionViewer(req, store)`, `adminViewer(req, store)`        | `lib/viewer_auth.ts`, `lib/admin_auth.ts` |
+| Send them to sign in, and back         | `signInFirst(ctx)`, `nextPath(ctx)`                           | `lib/viewer_auth.ts` |
+| Check a return address                 | `returnPath(value, publicOrigin(url))`                        | `lib/return_path.ts` |
 | What they have access to               | `accessibleGroups`, `accessibleKeys(viewer, groups)`          | `lib/access.ts`      |
 | What they can choose to follow         | `visibleGroups(groups, viewer?)`                              | `lib/access.ts`      |
 | People as a viewer may see them        | `visiblePeople(people, sees)`                                 | `lib/relations.ts`   |
@@ -251,7 +268,7 @@ and "how are we related" are worked out from those (`lib/calendar/family.ts`).
 | Calendar address                       | `feedUrl(viewer, baseUrl)`, `replaceFeedToken(store, viewer)` | `lib/members.ts`     |
 | Sign a device in or out                | `startSession(store, viewer, method, req)`, `signOut`         | `lib/viewer_auth.ts` |
 | List a member's devices                | `sessionsOf(store, viewer)`                                   | `lib/viewer_auth.ts` |
-| Mail a sign-in link                    | `requestLogin(store, email, mailOptions(ctx))`                | `lib/login.ts`       |
+| Mail a sign-in link                    | `requestLogin(store, email, mailOptions(ctx), next?)`         | `lib/login.ts`       |
 | Mail a confirmation link               | `requestEmailVerification(store, viewer, mailOptions(ctx))`   | `lib/login.ts`       |
 | Look at a link without using it        | `findSignInLink(store, token)`                                | `lib/login.ts`       |
 | Use a link                             | `redeemSignInLink(store, token, req)`, `verifyEmail`          | `lib/login.ts`       |

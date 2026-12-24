@@ -3,7 +3,7 @@ import { getStore } from "@/lib/db.ts";
 import { featureEnabled } from "@/lib/flags.ts";
 import { t } from "@/lib/i18n.ts";
 import { exampleMail } from "@/lib/newsletter_example.ts";
-import { sessionViewer } from "@/lib/viewer_auth.ts";
+import { sessionViewer, signInFirst } from "@/lib/viewer_auth.ts";
 import { define } from "@/utils.ts";
 import { HttpError, page } from "fresh";
 
@@ -17,10 +17,10 @@ export const handlers = define.handlers({
   async GET(ctx) {
     const store = await getStore();
     const viewer = await sessionViewer(ctx.req, store);
-    if (!viewer) throw new HttpError(404, t("error.requiresLink"));
     if (!await featureEnabled(store, "newsletter", viewer)) {
       throw new HttpError(404, t("error.notFound.message"));
     }
+    if (!viewer) return signInFirst(ctx);
     return page({
       viewerName: viewer.name,
       adminUrl: viewer.isAdmin ? "/admin/" : undefined,

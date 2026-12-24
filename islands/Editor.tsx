@@ -1,3 +1,4 @@
+import { SignedOutNotice } from "@/components/SignedOutNotice.tsx";
 import type { GroupInfo, Person } from "@/lib/model.ts";
 import { type DateKind, dateProblem, osloTodayKey } from "@/lib/dates.ts";
 import { activeMention, insertMention, type MentionMatch } from "@/lib/mentions.ts";
@@ -81,6 +82,7 @@ export function Editor({
   const fallbackGroup = groups[0]?.key || "";
   const [rows, setRows] = useState<Row[]>(() => people.map((p) => toRow(p, fallbackGroup)));
   const [toast, setToast] = useState("");
+  const [signedOut, setSignedOut] = useState(false);
   const [hasDraft, setHasDraft] = useState(false);
   const [focusedPersonId, setFocusedPersonId] = useState(focusPersonId);
   const [mentionMenu, setMentionMenu] = useState<MentionMenu | null>(null);
@@ -251,6 +253,8 @@ export function Editor({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ people: serverPeople() }),
       });
+      setSignedOut(res.status === 401);
+      if (res.status === 401) return;
       const body = await res.json();
       if (!res.ok) return setToast(`Couldn't save: ${body.error || res.status}`);
       const next = (body.people || []).map((p: Person) => toRow(p, fallbackGroup));
@@ -295,6 +299,11 @@ export function Editor({
 
   return (
     <main class={embedded ? "" : "mx-auto max-w-6xl px-4 py-8"}>
+      {signedOut && (
+        <p role="alert" class="mb-4 rounded-lg bg-danger-soft px-3 py-2 font-medium text-danger">
+          <SignedOutNotice />
+        </p>
+      )}
       <div class="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 class="text-2xl font-semibold tracking-tight">People</h1>

@@ -27,17 +27,22 @@ export interface NewMember {
   isAdmin?: boolean;
 }
 
-/** Trim, drop duplicates and sort a follow list, checking it against `groups`. */
+/**
+ * Trim, drop duplicates and sort a follow list, checking it against `groups`. A
+ * branch that is being merged counts as the one it is merged into, and one that
+ * is being deleted as none: whoever empties it may already have been past this member.
+ */
 function normalizeFollow(follow: Follow, groups: GroupInfo[], viewer?: Viewer): Follow {
   if (follow === "all") return "all";
-  const known = new Set(visibleGroups(groups, viewer).map((group) => group.key));
-  const keys = [...new Set(follow.map((key) => key.trim()).filter(Boolean))].sort();
-  for (const key of keys) {
-    if (!known.has(key)) {
+  const known = new Map(visibleGroups(groups, viewer).map((group) => [group.key, group]));
+  const keys = follow.map((key) => key.trim()).filter(Boolean).flatMap((key) => {
+    const group = known.get(key);
+    if (!group) {
       throw new ValidationError(`unknown group "${key}"`, { key: "validation.branchUnknown" });
     }
-  }
-  return keys;
+    return group.closing ? group.closing.into ?? [] : key;
+  });
+  return [...new Set(keys)].sort();
 }
 
 /** A valid, not yet stored member with a fresh id and calendar address. */
@@ -61,7 +66,7 @@ export async function createMember(
   input: NewMember,
   actor: string,
 ): Promise<Viewer> {
-  const viewer = await store.upsertViewer(newMember(input, await store.listGroups()));
+  const viewer = await store.createViewer((groups) => newMember(input, groups));
   await store.appendAudit({
     at: viewer.createdAt!,
     actor,
@@ -83,16 +88,13 @@ export async function joinThroughInvite(
   input: Omit<NewMember, "isAdmin">,
   now = new Date(),
 ): Promise<Viewer | null> {
-  const invite = await store.getInvite(inviteToken);
-  if (!invite) return null;
-  const viewer = newMember({ ...input, isAdmin: invite.isAdmin }, await store.listGroups());
-  const counted = await store.updateInvite(
+  const viewer = await store.createViewerThroughInvite(
     inviteToken,
     (current) =>
       inviteIsActive(current, now) ? { ...current, uses: (current.uses ?? 0) + 1 } : null,
-    viewer,
+    (invite, groups) => newMember({ ...input, isAdmin: invite.isAdmin }, groups),
   );
-  if (!counted) return null;
+  if (!viewer) return null;
   await store.appendAudit({
     at: now.toISOString(),
     actor: viewer.name,
@@ -302,10 +304,13 @@ export function followFromKeys(keys: string[], groups: GroupInfo[]): Follow {
  * and mail alike. Throws `ValidationError` for a group they can't follow.
  */
 export async function setFollow(store: Store, viewer: Viewer, follow: Follow): Promise<Viewer> {
-  const groups = await store.listGroups();
-  const next = normalizeFollow(follow, groups, viewer);
-  const updated = await store.updateViewer(viewer.id, (current) => ({ ...current, follow: next }));
+  let groups: GroupInfo[] = [];
+  const updated = await store.updateFollow(viewer.id, (current, now) => {
+    groups = now;
+    return { ...current, follow: normalizeFollow(follow, now, current) };
+  });
   if (!updated) throw new ValidationError("member not found");
+  const next = updated.follow;
   // Someone's own list may be private, now or later, so the log only counts those.
   const branches = groups.filter((group) => !isPersonalGroup(group) && next.includes(group.key));
   const lists = next === "all" ? 0 : next.length - branches.length;

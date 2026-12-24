@@ -77,6 +77,32 @@ export type Change<T> = (current: T) => T | null;
 /** Long after anything could send the same reminder again, and enough for the admin page. */
 const KEEP_REMINDERS_MS = 8 * 24 * 60 * 60_000;
 
+/** How long to wait for another process, such as a script, to finish what it is writing. */
+const MAX_LOCKED_MS = 3000;
+
+/**
+ * Do a write again for as long as another process is in the middle of one.
+ *
+ * Repeating it can't store anything twice. SQLite lets one process write at a
+ * time, and "database is locked" is its answer to asking for a turn, which Deno
+ * KV does before the first change of a write: nothing of it has been stored. A
+ * lock met later, while committing, never gets here, because Deno KV then starts
+ * the whole transaction over by itself. Any other error may mean that the write
+ * went through, so it is passed on.
+ */
+async function whenUnlocked<T>(write: () => Promise<T>): Promise<T> {
+  const giveUpAt = Date.now() + MAX_LOCKED_MS;
+  while (true) {
+    try {
+      return await write();
+    } catch (error) {
+      const locked = error instanceof TypeError && error.message === "database is locked";
+      if (!locked || Date.now() >= giveUpAt) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 5 + Math.random() * 20));
+    }
+  }
+}
+
 /** Far more than a family can collide; a bound so a bug can't spin forever. */
 const MAX_ATTEMPTS = 100;
 
@@ -129,6 +155,21 @@ export class Store {
     return out;
   }
 
+  // Every write goes through one of these three.
+
+  /** False when something `operation` checked has changed, and nothing is stored. */
+  async #commit(operation: Deno.AtomicOperation): Promise<boolean> {
+    return (await whenUnlocked(() => operation.commit())).ok;
+  }
+
+  async #set(key: Deno.KvKey, value: unknown, options?: { expireIn?: number }): Promise<void> {
+    await whenUnlocked(() => this.#kv.set(key, value, options));
+  }
+
+  async #delete(key: Deno.KvKey): Promise<void> {
+    await whenUnlocked(() => this.#kv.delete(key));
+  }
+
   /**
    * Apply `change` to the current value and commit only if nobody wrote in
    * between, retrying on the newer value otherwise. Returns what was written,
@@ -147,7 +188,7 @@ export class Store {
       if (next === null) return null;
       const operation = this.#kv.atomic().check(current).set(key, next, options?.(next));
       also?.(operation);
-      if ((await operation.commit()).ok) return next;
+      if (await this.#commit(operation)) return next;
       // Jitter, so writers that collided don't collide again in lockstep.
       await new Promise((resolve) => setTimeout(resolve, Math.random() * Math.min(attempt, 20)));
     }
@@ -156,14 +197,14 @@ export class Store {
 
   /** Writes a record that isn't there yet; false when it is. */
   async #create(key: Deno.KvKey, value: unknown): Promise<boolean> {
-    return (await this.#kv.atomic().check({ key, versionstamp: null }).set(key, value).commit()).ok;
+    return await this.#commit(this.#kv.atomic().check({ key, versionstamp: null }).set(key, value));
   }
 
   async #deleteIf<T>(key: Deno.KvKey, mayDelete: (value: T) => boolean): Promise<T | null> {
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       const current = await this.#kv.get<T>(key);
       if (current.value === null || !mayDelete(current.value)) return null;
-      if ((await this.#kv.atomic().check(current).delete(key).commit()).ok) return current.value;
+      if (await this.#commit(this.#kv.atomic().check(current).delete(key))) return current.value;
     }
     throw new Error(`Gave up deleting from ${String(key[0])}: too many concurrent writes`);
   }
@@ -192,7 +233,7 @@ export class Store {
   }
 
   async upsertPerson(person: Person): Promise<Person> {
-    await this.#kv.set([PEOPLE, person.id], person);
+    await this.#set([PEOPLE, person.id], person);
     return person;
   }
 
@@ -226,7 +267,7 @@ export class Store {
   /** For replacing the seed data: everyone goes, with their photos and history. */
   async deleteAllPeople(): Promise<void> {
     for (const prefix of [[PEOPLE], [PHOTOS], [CHANGES, "person"]]) {
-      for await (const { key } of this.#kv.list({ prefix })) await this.#kv.delete(key);
+      for await (const { key } of this.#kv.list({ prefix })) await this.#delete(key);
     }
   }
 
@@ -240,7 +281,7 @@ export class Store {
    */
   async deletePhotosOf(personId: string): Promise<void> {
     for await (const { key } of this.#kv.list({ prefix: [PHOTOS, personId] })) {
-      await this.#kv.delete(key);
+      await this.#delete(key);
     }
   }
 
@@ -249,7 +290,7 @@ export class Store {
   }
 
   async setGroups(groups: GroupInfo[]): Promise<void> {
-    await this.#kv.set([GROUPS], groups);
+    await this.#set([GROUPS], groups);
   }
 
   /** All groups live in one record, so any change to one of them goes through here. */
@@ -266,7 +307,7 @@ export class Store {
   }
 
   async upsertEvent(event: FamilyEvent): Promise<FamilyEvent> {
-    await this.#kv.set([EVENTS, event.id], event);
+    await this.#set([EVENTS, event.id], event);
     return event;
   }
 
@@ -290,7 +331,7 @@ export class Store {
       const save = (saves.value ?? 0) + 1;
       const operation = this.#kv.atomic().check(saves).set([SAVES], save);
       const result = await prepare(operation, save);
-      if ((await operation.commit()).ok) return result;
+      if (await this.#commit(operation)) return result;
       await new Promise((resolve) => setTimeout(resolve, Math.random() * Math.min(attempt, 20)));
     }
     throw new Error("Gave up saving: too many concurrent writes");
@@ -431,7 +472,7 @@ export class Store {
   }
 
   async upsertViewer(viewer: Viewer): Promise<Viewer> {
-    await this.#kv.set([MEMBERS, viewer.id], viewer);
+    await this.#set([MEMBERS, viewer.id], viewer);
     return viewer;
   }
 
@@ -440,32 +481,102 @@ export class Store {
   }
 
   /**
-   * Change who is an administrator or has access. `change` also gets every
-   * member, to see who is left. These changes are made one at a time, so what it
-   * saw still holds when it is stored.
+   * Store what `prepare` puts in the operation, starting over when something it
+   * checked has changed. Null, and nothing stored, when `prepare` returns null.
    */
-  async updateMembership(
-    id: string,
-    change: (current: Viewer, members: Viewer[]) => Viewer | null,
-  ): Promise<Viewer | null> {
+  async #whenSettled<T>(
+    prepare: (operation: Deno.AtomicOperation) => Promise<T | null>,
+  ): Promise<T | null> {
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-      const turn = await this.#kv.get<number>([MEMBERSHIP_TURN]);
-      const members = await this.listViewers();
-      const current = await this.#kv.get<Viewer>([MEMBERS, id]);
-      const next = current.value && change(current.value, members);
-      if (!next) return null;
-      const operation = this.#kv.atomic()
-        .check(turn, current)
-        .set([MEMBERSHIP_TURN], (turn.value ?? 0) + 1)
-        .set([MEMBERS, id], next);
-      if ((await operation.commit()).ok) return next;
+      const operation = this.#kv.atomic();
+      const result = await prepare(operation);
+      if (result === null || await this.#commit(operation)) return result;
       await new Promise((resolve) => setTimeout(resolve, Math.random() * Math.min(attempt, 20)));
     }
     throw new Error("Gave up updating members: too many concurrent writes");
   }
 
+  /** The groups as they still are when `operation` is stored. */
+  async #settledGroups(operation: Deno.AtomicOperation): Promise<GroupInfo[]> {
+    const groups = await this.#kv.get<GroupInfo[]>([GROUPS]);
+    operation.check(groups);
+    return groups.value ?? [];
+  }
+
+  /**
+   * `updateViewer` for what a member follows. `change` also gets the groups, and
+   * what it saw still holds when it is stored, so nobody ends up following a
+   * branch that has just been merged or deleted.
+   */
+  updateFollow(
+    id: string,
+    change: (current: Viewer, groups: GroupInfo[]) => Viewer | null,
+  ): Promise<Viewer | null> {
+    return this.#whenSettled(async (operation) => {
+      const groups = await this.#settledGroups(operation);
+      const current = await this.#kv.get<Viewer>([MEMBERS, id]);
+      const next = current.value && change(current.value, groups);
+      if (next) operation.check(current).set([MEMBERS, id], next);
+      return next;
+    });
+  }
+
+  /** Store a new member. `build` gets the groups, as in `updateFollow`. */
+  async createViewer(build: (groups: GroupInfo[]) => Viewer): Promise<Viewer> {
+    const created = await this.#whenSettled(async (operation) => {
+      const viewer = build(await this.#settledGroups(operation));
+      operation.set([MEMBERS, viewer.id], viewer);
+      return viewer;
+    });
+    return created!;
+  }
+
+  /**
+   * Change an invite and store the member who joins through it in one commit, so a
+   * counted signup always has its member. Null when the invite is gone or `change`
+   * declines.
+   */
+  createViewerThroughInvite(
+    token: string,
+    change: Change<Invite>,
+    build: (invite: Invite, groups: GroupInfo[]) => Viewer,
+  ): Promise<Viewer | null> {
+    return this.#whenSettled(async (operation) => {
+      const groups = await this.#settledGroups(operation);
+      const invite = await this.#kv.get<Invite>([INVITES, token]);
+      const next = invite.value && change(invite.value);
+      if (!next) return null;
+      const viewer = build(next, groups);
+      operation.check(invite).set([INVITES, token], next).set([MEMBERS, viewer.id], viewer);
+      return viewer;
+    });
+  }
+
+  /**
+   * Change who is an administrator or has access. `change` also gets every
+   * member, to see who is left. These changes are made one at a time, so what it
+   * saw still holds when it is stored.
+   */
+  updateMembership(
+    id: string,
+    change: (current: Viewer, members: Viewer[]) => Viewer | null,
+  ): Promise<Viewer | null> {
+    return this.#whenSettled(async (operation) => {
+      const turn = await this.#kv.get<number>([MEMBERSHIP_TURN]);
+      const members = await this.listViewers();
+      const current = await this.#kv.get<Viewer>([MEMBERS, id]);
+      const next = current.value && change(current.value, members);
+      if (next) {
+        operation.check(turn, current)
+          .set([MEMBERSHIP_TURN], (turn.value ?? 0) + 1)
+          .set([MEMBERS, id], next);
+      }
+      return next;
+    });
+  }
+
   async deleteViewer(id: string): Promise<void> {
-    await this.#kv.delete([MEMBERS, id]);
+    await this.#delete([MEMBERS, id]);
   }
 
   getInvite(token: string): Promise<Invite | null> {
@@ -477,23 +588,16 @@ export class Store {
   }
 
   async upsertInvite(invite: Invite): Promise<Invite> {
-    await this.#kv.set([INVITES, invite.token], invite);
+    await this.#set([INVITES, invite.token], invite);
     return invite;
   }
 
-  /** `joining` is stored in the same commit, so a counted signup always has its viewer. */
-  updateInvite(
-    token: string,
-    change: Change<Invite>,
-    joining?: Viewer,
-  ): Promise<Invite | null> {
-    return this.#updateExisting([INVITES, token], change, (operation) => {
-      if (joining) operation.set([MEMBERS, joining.id], joining);
-    });
+  updateInvite(token: string, change: Change<Invite>): Promise<Invite | null> {
+    return this.#updateExisting([INVITES, token], change);
   }
 
   async deleteInvite(token: string): Promise<void> {
-    await this.#kv.delete([INVITES, token]);
+    await this.#delete([INVITES, token]);
   }
 
   getSession(id: string): Promise<Session | null> {
@@ -505,7 +609,7 @@ export class Store {
   }
 
   async upsertSession(session: Session): Promise<Session> {
-    await this.#kv.set([SESSIONS, session.id], session, forgetAfter(session));
+    await this.#set([SESSIONS, session.id], session, forgetAfter(session));
     return session;
   }
 
@@ -514,7 +618,7 @@ export class Store {
   }
 
   async deleteSession(id: string): Promise<void> {
-    await this.#kv.delete([SESSIONS, id]);
+    await this.#delete([SESSIONS, id]);
   }
 
   getSignInLink(id: string): Promise<SignInLink | null> {
@@ -526,7 +630,7 @@ export class Store {
   }
 
   async upsertSignInLink(link: SignInLink): Promise<SignInLink> {
-    await this.#kv.set([SIGN_IN_LINKS, link.id], link, forgetAfter(link));
+    await this.#set([SIGN_IN_LINKS, link.id], link, forgetAfter(link));
     return link;
   }
 
@@ -535,7 +639,7 @@ export class Store {
   }
 
   async deleteSignInLink(id: string): Promise<void> {
-    await this.#kv.delete([SIGN_IN_LINKS, id]);
+    await this.#delete([SIGN_IN_LINKS, id]);
   }
 
   getPasskey(id: string): Promise<Passkey | null> {
@@ -547,7 +651,7 @@ export class Store {
   }
 
   async upsertPasskey(passkey: Passkey): Promise<Passkey> {
-    await this.#kv.set([PASSKEYS, passkey.id], passkey);
+    await this.#set([PASSKEYS, passkey.id], passkey);
     return passkey;
   }
 
@@ -560,12 +664,12 @@ export class Store {
     const own = (await this.listPasskeys()).filter((passkey) => passkey.viewerId === viewerId);
     const operation = this.#kv.atomic();
     for (const passkey of own) operation.delete([PASSKEYS, passkey.id]);
-    await operation.commit();
+    await this.#commit(operation);
     return own.length;
   }
 
   async deletePasskey(id: string): Promise<void> {
-    await this.#kv.delete([PASSKEYS, id]);
+    await this.#delete([PASSKEYS, id]);
   }
 
   getNewsletterIssue(id: string): Promise<NewsletterIssue | null> {
@@ -614,12 +718,12 @@ export class Store {
     viewerId: string,
     mail: NewsletterMail,
   ): Promise<void> {
-    await this.#kv.set([NEWSLETTER_MAILS, issueId, viewerId], mail);
+    await this.#set([NEWSLETTER_MAILS, issueId, viewerId], mail);
   }
 
   async deleteNewsletterMails(issueId: string): Promise<void> {
     for await (const { key } of this.#kv.list({ prefix: [NEWSLETTER_MAILS, issueId] })) {
-      await this.#kv.delete(key);
+      await this.#delete(key);
     }
   }
 
@@ -663,7 +767,7 @@ export class Store {
   }
 
   async setReminderCheck(check: ReminderCheck): Promise<void> {
-    await this.#kv.set([REMINDER_CHECK], check);
+    await this.#set([REMINDER_CHECK], check);
   }
 
   /** Launch stages of the features in `flags.ts`, which holds the defaults. */
@@ -678,13 +782,13 @@ export class Store {
   async appendAudit(entry: AuditEntry): Promise<void> {
     // Time-ordered key so list({ reverse }) yields most-recent-first. The
     // counter keeps entries from the same millisecond in the order they came.
-    await this.#kv.set([AUDIT, entry.at, this.#auditCount++, crypto.randomUUID()], entry);
+    await this.#set([AUDIT, entry.at, this.#auditCount++, crypto.randomUUID()], entry);
   }
 
   /** Remove the entries about one person, when that person is erased. */
   async deleteAuditAbout(targetId: string): Promise<void> {
     for await (const { key, value } of this.#kv.list<AuditEntry>({ prefix: [AUDIT] })) {
-      if (value.targetId === targetId) await this.#kv.delete(key);
+      if (value.targetId === targetId) await this.#delete(key);
     }
   }
 
@@ -706,7 +810,7 @@ export class Store {
   }
 
   async deleteFeedActivity(feedToken: string): Promise<void> {
-    await this.#kv.delete([FEED_ACTIVITY, feedToken]);
+    await this.#delete([FEED_ACTIVITY, feedToken]);
   }
 
   listFeedActivities(): Promise<FeedActivity[]> {

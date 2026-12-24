@@ -173,6 +173,10 @@ Notes:
   start (`lib/upgrade.ts`). Each step is one atomic commit together with the new
   format number, so an interrupted upgrade is simply run again. Scripts never
   upgrade: they stop with a message when the format is not the current one.
+- Scripts may write while the server runs. SQLite lets one process write at a time
+  and Deno KV answers the other with an error, so every write in `lib/store.ts`
+  goes through `#commit`, `#set` or `#delete`, which wait for their turn for up to
+  three seconds.
   `deno task rehearse-upgrade` tries it on a copy first
   (`scripts/rehearse_upgrade.ts`). A new step needs a reader there, so that the
   rehearsal can compare what every member reaches before and after.
@@ -246,7 +250,7 @@ role, but no earlier device or link. What an admin does is logged in their name.
 ### Branches
 
 Admins change one branch at a time (`lib/branches.ts`). The key is made by the
-server, never changes and is never shown.
+server, never changes, is never used again and is never shown.
 
 - **Nothing is filed where nobody can see it.** Every save of a person or an
   event checks, in the same commit, that a group it is moved to is there and
@@ -254,7 +258,10 @@ server, never changes and is never shown.
 - **Merging** marks the branch as `closing`, then moves its people and events with
   their whole history, then its followers, and removes the branch last. If it
   stops halfway, the branch is still in the list and its page offers to finish.
-  A save into the branch meanwhile is either moved along or refused.
+  A save into the branch meanwhile is either moved along or refused, and whoever
+  chooses to follow it follows the other one.
+- **What members follow** is stored with `store.updateFollow` or `createViewer`,
+  which check in the same commit that the groups are still as they were.
 - **Deleting** is only for a branch that nothing is in, and that no history names.
   Otherwise something deleted from it could not be brought back. Merge it instead.
 - The last branch can't be merged or deleted.

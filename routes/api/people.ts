@@ -1,7 +1,8 @@
-import { groupBrief, resolveAffiliation } from "@/lib/groups.ts";
+import { groupBrief, saveUnder, type Target } from "@/lib/groups.ts";
 import { memberApi } from "@/lib/member_api.ts";
 import type { Person } from "@/lib/model.ts";
 import { addPerson, deletePerson, type PersonInput, updatePerson } from "@/lib/people.ts";
+import type { Saved } from "@/lib/records.ts";
 import type { Store } from "@/lib/store.ts";
 import { viewPeople } from "@/lib/view_data.ts";
 import { define } from "@/utils.ts";
@@ -13,11 +14,11 @@ interface Body {
 
 async function answer(
   store: Store,
-  target: Awaited<ReturnType<typeof resolveAffiliation>>,
-  saved: { person: Person; change: number | null },
+  { target, saved: { record, change } }: { target: Target; saved: Saved<Person> },
 ) {
   return {
-    ...saved,
+    person: record,
+    change,
     people: await viewPeople(store, target.viewer),
     group: await groupBrief(store, target),
   };
@@ -32,18 +33,23 @@ async function answer(
 export const handler = define.handlers({
   PUT: (ctx) =>
     memberApi<Body>(ctx, async ({ store, viewer, body: { person = {} }, scope }) => {
-      const target = await resolveAffiliation(store, viewer, person.affiliation, scope);
-      const input = { ...person, affiliation: target.key };
-      const { record, change } = await addPerson(store, input, target.viewer, scope);
-      return answer(store, target, { person: record, change });
+      const saved = await saveUnder(store, viewer, person.affiliation, scope, (target) => {
+        const input = { ...person, affiliation: target.key };
+        return addPerson(store, input, target.viewer, { ...scope, newGroup: target.newGroup });
+      });
+      return answer(store, saved);
     }),
   /** Fields left out stay as they are, so two people can change different things at once. */
   PATCH: (ctx) =>
     memberApi<Body>(ctx, async ({ store, viewer, body: { id = "", person = {} }, scope }) => {
-      const target = await resolveAffiliation(store, viewer, person.affiliation, scope);
-      const input = { ...person, affiliation: target.key };
-      const { record, change } = await updatePerson(store, id, input, target.viewer, scope);
-      return answer(store, target, { person: record, change });
+      const saved = await saveUnder(store, viewer, person.affiliation, scope, (target) => {
+        const input = { ...person, affiliation: target.key };
+        return updatePerson(store, id, input, target.viewer, {
+          ...scope,
+          newGroup: target.newGroup,
+        });
+      });
+      return answer(store, saved);
     }),
   DELETE: (ctx) =>
     memberApi<Body>(ctx, async ({ store, viewer, body: { id = "" }, scope }) => {

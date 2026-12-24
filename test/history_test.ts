@@ -5,6 +5,7 @@ import { deletedPeople, erasePerson, recentChanges, undoChange } from "../lib/hi
 import { translate } from "../lib/i18n.ts";
 import type { GroupInfo, Person, Viewer } from "../lib/model.ts";
 import { addPerson, deletePerson, updatePerson, ValidationError } from "../lib/people.ts";
+import { savePeople } from "../lib/records.ts";
 import type { Store } from "../lib/store.ts";
 import { assert, assertEquals, assertRejects } from "./asserts.ts";
 import { addMember, member, memoryStore } from "./fixtures.ts";
@@ -171,6 +172,16 @@ Deno.test("two people editing different things both keep their work", async () =
   );
 });
 
+/** Kari puts someone in her list as if she had added them, which these tests leave out. */
+async function moveToList(store: Store, id: string): Promise<number> {
+  const [{ number }] = await savePeople(
+    store,
+    KARI,
+    (people) => new Map([[id, { ...people.get(id)!, affiliation: "list-kari" }]]),
+  );
+  return number;
+}
+
 Deno.test("moving someone out of a private list takes nothing from the list along", async () => {
   const store = await setup();
   await updatePerson(store, "halvor", { notes: "skylder meg to middager" }, KARI);
@@ -187,10 +198,10 @@ Deno.test("moving someone out of a private list takes nothing from the list alon
   await undoChange(store, person("halvor", 3), ODD);
   await undoChange(store, person("halvor", 4), KARI);
   await undoChange(store, person("halvor", 5), KARI);
-  const { change } = await updatePerson(store, "halvor", { affiliation: "list-kari" }, KARI);
+  const change = await moveToList(store, "halvor");
   assertEquals(await story(store, ODD), [], "gone from the branch, so its history is too");
   assertEquals(
-    await refusal(() => undoChange(store, person("halvor", change!), ODD)),
+    await refusal(() => undoChange(store, person("halvor", change), ODD)),
     "changes.error.notFound",
   );
   assertEquals((await store.getPerson("halvor"))?.affiliation, "list-kari");
@@ -637,7 +648,7 @@ Deno.test("a relation from before someone left a private list stays out of the h
   await updatePerson(store, "liv", { partners: ["halvor"] }, KARI);
   assertEquals(await story(store, ODD), ["Kari updated Liv: partners"]);
   // Moving and unlinking in one save tells nothing either.
-  await updatePerson(store, "halvor", { affiliation: "list-kari" }, KARI);
+  await moveToList(store, "halvor");
   assertEquals(await story(store, ODD), []);
   await updatePerson(store, "halvor", { affiliation: "no", partners: [] }, KARI);
   assertEquals(await story(store, ODD), ["Kari updated Liv: partners"], "only the one from before");
@@ -834,4 +845,23 @@ Deno.test("an undo doesn't mention someone from the same save who is gone since"
   const undone = await undoChange(store, person(added.record.id, added.change!), ODD);
   assertEquals([undone.record, undone.missed], [null, []]);
   assertEquals((await store.listPeople()).map(({ id }) => id).sort(), ["emil", "halvor"]);
+});
+
+Deno.test("an undo is only offered when it would change something", async () => {
+  const store = await relatives(
+    relative("astrid", { partners: ["odd"] }),
+    relative("odd", { partners: ["astrid"] }),
+    relative("emil"),
+  );
+  await updatePerson(store, "astrid", { partners: [] }, KARI);
+  const offered = async () =>
+    (await recentChanges(store, KARI, { of: { kind: "person", id: "astrid" } }))[0].canUndo;
+  assert(await offered());
+  // Odd has found another, so there is no longer anything to bring back.
+  await updatePerson(store, "emil", { partners: ["odd"] }, KARI);
+  assertEquals(await offered(), false);
+  assertEquals(
+    await refusal(() => undoChange(store, person("astrid", 1), KARI)),
+    "changes.error.newer",
+  );
 });

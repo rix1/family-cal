@@ -6,7 +6,7 @@ import {
   updateBranch,
 } from "../lib/branches.ts";
 import { addEvent, deleteEvent } from "../lib/family_events.ts";
-import { ensureBranch, resolveAffiliation } from "../lib/groups.ts";
+import { NEW_BRANCH_PREFIX, saveUnder } from "../lib/groups.ts";
 import { deletedPeople, erasePerson, recentChanges, undoChange } from "../lib/history.ts";
 import { createMember, joinThroughInvite, setFollow } from "../lib/members.ts";
 import type { FamilyEvent, GroupInfo, Person } from "../lib/model.ts";
@@ -122,7 +122,14 @@ Deno.test("admins working on different branches keep each other's changes", asyn
     updateBranch(store, "berg", input("Berg og Bakke", { color: "green" }), ASE),
     updateBranch(store, "Dahl", input("Dahl", { description: "Fra Bergen" }), ODD),
     createBranch(store, input("Ny gren"), ASE),
-    ensureBranch(store, KARI, "Enda en"),
+    saveUnder(
+      store,
+      KARI,
+      `${NEW_BRANCH_PREFIX}Enda en`,
+      {},
+      ({ key, viewer, newGroup }) =>
+        addPerson(store, { name: "Ny", affiliation: key }, viewer, { newGroup }),
+    ),
   ]);
   const groups = new Map((await store.listGroups()).map((group) => [group.key, group]));
   assertEquals(
@@ -334,7 +341,7 @@ Deno.test("nobody is left following a branch that is gone", async () => {
     joined.push((await createMember(late, { name: "Solveig", follow: ["berg"] }, "Åse")).id);
     joined.push((await joinThroughInvite(late, "invite", { name: "Tor", follow: ["berg"] }))!.id);
     // Refused to file anyone there, and doesn't leave them following it either.
-    await resolveAffiliation(late, EMIL, "berg");
+    await saveUnder(late, EMIL, "berg", {}, () => Promise.resolve());
   });
   await mergeBranch(late, "berg", "Dahl", ASE);
   assertEquals(joined.length, 2);
@@ -353,7 +360,7 @@ Deno.test("nobody is left following a branch that is gone", async () => {
       () => setFollow(store, KARI, ["berg"]),
       () => createMember(store, { name: "Tor", follow: ["berg"] }, "Åse"),
       () => joinThroughInvite(store, "invite", { name: "Tor", follow: ["berg"] }),
-      () => resolveAffiliation(store, EMIL, "berg"),
+      () => saveUnder(store, EMIL, "berg", {}, () => Promise.resolve()),
     ];
     const saving = saves.map((save) => moment().then(save).catch(() => {}));
     await Promise.all([mergeBranch(store, "berg", "Dahl", ASE), ...saving]);

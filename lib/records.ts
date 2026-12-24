@@ -6,6 +6,7 @@
  */
 
 import type { Person, Photo, RecordChange, RecordKind, Records, Viewer } from "./model.ts";
+import type { NewGroup } from "./groups.ts";
 import { withRelations } from "./relations.ts";
 import type { Store } from "./store.ts";
 
@@ -88,7 +89,7 @@ export async function savePeople(
   store: Store,
   viewer: Viewer,
   change: Parameters<Store["updatePeople"]>[0],
-  also: { undoes?: ReadonlyMap<string, number>; photo?: Photo } = {},
+  also: { undoes?: ReadonlyMap<string, number>; photo?: Photo; newGroup?: NewGroup } = {},
 ): Promise<RecordChange<"person">[]> {
   let people = new Map<string, Person>();
   const changes = await store.updatePeople((current) => {

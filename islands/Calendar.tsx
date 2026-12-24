@@ -197,6 +197,13 @@ export function Calendar({
   const openEvent = (event: ViewEvent) => sheet.show({ kind: "event", event });
   const openAdd = saveUrl || eventsSaveUrl ? () => sheet.show({ kind: "choose" }) : undefined;
 
+  // Someone being read about is shown as they are now, also after an undo that
+  // was about a relative. A form keeps what it started from, to tell what is changed.
+  const { view } = sheet;
+  const shownInSheet = view?.kind === "person"
+    ? { ...view, person: people.find(({ id }) => id === view.person.id) ?? view.person }
+    : view;
+
   /** Put a saved record into a list, or take a deleted one out of it. */
   function replaced<T extends { id: string }>(list: T[], id: string, record: T | null): T[] {
     if (!record) return list.filter((other) => other.id !== id);
@@ -233,10 +240,12 @@ export function Calendar({
       const event = record ? eventToView(record as FamilyEvent) : null;
       setOccasions((current) => replaced(current, id, event));
     }
-    // If the sheet still shows it, that is how it was before the undo.
-    const { view } = sheet;
-    const shown = view && ("person" in view ? view.person : "event" in view ? view.event : null);
-    if (shown?.id === id) sheet.close();
+    // What the sheet shows of it is how it was before the undo, or is gone.
+    sheet.closeIf((view) =>
+      "person" in view
+        ? view.person.id === id || now?.every((person) => person.id !== view.person.id) === true
+        : "event" in view && view.event.id === id
+    );
     setNotice({
       message: missed.length
         ? t("changes.undonePartly", { names: namesOf(missed, now ?? []) })
@@ -521,13 +530,13 @@ export function Calendar({
         </aside>
       </main>
 
-      {sheet.view && (
+      {shownInSheet && (
         <PersonSheet
-          view={sheet.view}
+          view={shownInSheet}
           open={sheet.open}
           closing={sheet.closing}
-          detail={"person" in sheet.view
-            ? personDetail(sheet.view.person, people, currentYear, todayKey)
+          detail={"person" in shownInSheet
+            ? personDetail(shownInSheet.person, people, currentYear, todayKey)
             : null}
           groups={groups}
           followed={followedGroups}
@@ -554,6 +563,7 @@ export function Calendar({
           onEventDeleted={onEventDeleted}
           onShowInTimeline={showPersonInTimeline}
           closeButtonRef={sheet.closeButton}
+          undoButton={undoButton}
         />
       )}
 

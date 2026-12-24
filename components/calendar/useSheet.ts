@@ -44,6 +44,10 @@ export function useSheet({ undoButton }: { undoButton: RefObject<HTMLButtonEleme
   // Set by a form with something in it: asks first, and keeps the sheet open.
   const askFirst = useRef<(() => void) | null>(null);
   const timer = useRef<number | null>(null);
+  // For what happens later than the render it was started from, like an answer
+  // from the server.
+  const latest = useRef(view);
+  latest.current = view;
 
   function show(next: SheetView) {
     if (timer.current !== null) {
@@ -79,6 +83,14 @@ export function useSheet({ undoButton }: { undoButton: RefObject<HTMLButtonEleme
       .find((element) => element?.isConnected);
     if (target && target !== opener) target.tabIndex = -1; // headings take no focus otherwise
     target?.focus({ preventScroll: true });
+  }
+
+  /**
+   * Close the sheet if what it shows is no longer so. A form with something in
+   * it stays: what is typed there is not to be lost.
+   */
+  function closeIf(outdated: (view: SheetView) => boolean) {
+    if (latest.current && outdated(latest.current) && !askFirst.current) close();
   }
 
   /** The reader's way out, by any road. Returns false when the sheet stays, to ask. */
@@ -120,5 +132,16 @@ export function useSheet({ undoButton }: { undoButton: RefObject<HTMLButtonEleme
     if (timer.current !== null) clearTimeout(timer.current);
   }, []);
 
-  return { view, open, closing, show, close, leave, askFirst, closeButton, returnFocus };
+  return {
+    view,
+    open,
+    closing,
+    show,
+    close,
+    closeIf,
+    leave,
+    askFirst,
+    closeButton,
+    returnFocus,
+  };
 }

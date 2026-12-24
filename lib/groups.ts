@@ -2,8 +2,8 @@
  * Personal groups and member-created branches (docs/personal-groups.md).
  *
  * The add-person form submits `affiliation` either as a real group key or as
- * one of two sentinels resolved here, server-side, before the person is
- * validated: `__personal__` files the person under the viewer's own list
+ * one of two sentinels resolved here, server-side, as the person is saved:
+ * `__personal__` files the person under the viewer's own list
  * ("Mine folk", created unlisted on first use), and `__new__:<label>` creates
  * a new branch anyone can follow.
  */
@@ -29,53 +29,70 @@ function personalLabel(viewerName: string): string {
   return /s$/i.test(first) ? `${first}' folk` : `${first}s folk`;
 }
 
-/**
- * Follow a branch as well, if the viewer doesn't already and it isn't on its way
- * out. Returns them as they are now.
- */
-async function followBranch(store: Store, viewer: Viewer, key: string): Promise<Viewer> {
-  const updated = await store.updateFollow(
-    viewer.id,
-    (current, groups) =>
-      current.follow === "all" || current.follow.includes(key) ||
-        !groups.some((group) => group.key === key && !group.closing)
-        ? null
-        : { ...current, follow: [...current.follow, key].sort() },
-  );
-  return updated ?? viewer;
+/** `viewer` as they are after following the branches among `keys` as well. */
+function following(viewer: Viewer, keys: string[], groups: GroupInfo[]): Viewer {
+  const { follow } = viewer;
+  if (follow === "all") return viewer;
+  const added = groups
+    .filter((group) => keys.includes(group.key) && !isPersonalGroup(group) && !group.closing)
+    .map(({ key }) => key)
+    .filter((key) => !follow.includes(key));
+  return added.length ? { ...viewer, follow: [...follow, ...added].sort() } : viewer;
 }
 
 /**
- * Find the wanted group or add it, as one atomic step: of two requests creating
- * the same group at once, the second gets the first one's.
+ * Save something in the groups `keys`. Filing it under a branch makes the viewer
+ * follow it: you should always see what you just added. `save` gets them as they
+ * will be then, and nothing changes for them unless it goes through.
  */
-async function findOrAddGroup(
+export async function saveAndFollow<T>(
   store: Store,
-  find: (groups: GroupInfo[]) => GroupInfo | undefined,
-  build: (groups: GroupInfo[]) => GroupInfo,
-): Promise<{ group: GroupInfo; created: boolean }> {
-  let group!: GroupInfo;
-  const written = await store.updateGroups((groups) => {
-    const existing = find(groups);
-    if (existing) {
-      group = existing;
-      return null;
-    }
-    group = build(groups);
-    // The wanted group isn't there, yet its key is: another kind of group holds
-    // it. Refuse rather than silently merging worlds.
-    if (groups.some(({ key }) => key === group.key)) {
-      throw new ValidationError(`group key "${group.key}" already exists`);
-    }
-    return [...groups, group];
-  });
-  return { group, created: written !== null };
+  viewer: Viewer,
+  keys: string[],
+  save: (viewer: Viewer) => Promise<T>,
+  groups?: GroupInfo[],
+): Promise<T> {
+  const follower = following(viewer, keys, groups ?? await store.listGroups());
+  const saved = await save(follower);
+  if (follower !== viewer) {
+    await store.updateFollow(viewer.id, (current, groups) => {
+      const next = following(current, keys, groups);
+      return next === current ? null : next;
+    });
+  }
+  return saved;
 }
 
-/** The viewer's own list, created (unlisted) on first use. */
-export async function ensurePersonalGroup(store: Store, viewer: Viewer): Promise<GroupInfo> {
-  const { group, created } = await findOrAddGroup(
-    store,
+/** Someone else made the same group just now, so theirs is the one to use. */
+class GroupTaken extends Error {}
+
+/** A group to store in the same commit as the first person in it. */
+export interface NewGroup {
+  group: GroupInfo;
+  /** The groups with it among them. */
+  addTo: (groups: GroupInfo[]) => GroupInfo[];
+}
+
+/** The group `find` finds or, when there is none, how to make it. */
+function findOrPlan(
+  groups: GroupInfo[],
+  find: (groups: GroupInfo[]) => GroupInfo | undefined,
+  build: () => GroupInfo,
+): { group: GroupInfo; newGroup?: NewGroup } {
+  const existing = find(groups);
+  if (existing) return { group: existing };
+  const group = build();
+  const addTo = (current: GroupInfo[]) => {
+    if (find(current)) throw new GroupTaken();
+    return [...current, group];
+  };
+  return { group, newGroup: { group, addTo } };
+}
+
+/** The viewer's own list, unlisted when it has to be made. */
+function personalGroup(viewer: Viewer, groups: GroupInfo[]) {
+  return findOrPlan(
+    groups,
     (groups) => ownPersonalGroup(groups, viewer),
     () => ({
       key: `list-${crypto.randomUUID().slice(0, 8)}`,
@@ -86,15 +103,6 @@ export async function ensurePersonalGroup(store: Store, viewer: Viewer): Promise
       listed: false,
     }),
   );
-  if (!created) return group;
-  await store.appendAudit({
-    at: new Date().toISOString(),
-    actor: viewer.name,
-    action: "create_list",
-    detail: `Created personal list "${group.label}"`,
-    groups: [group.key],
-  });
-  return group;
 }
 
 /**
@@ -111,73 +119,100 @@ export function newBranchKey(label: string): string {
  * slug-insensitively) resolves to that branch instead of erroring — the
  * server-side twin of the typeahead's near-match suggestion.
  */
-export async function ensureBranch(
-  store: Store,
-  viewer: Viewer,
-  label: string,
-): Promise<GroupInfo> {
+function branchCalled(label: string, groups: GroupInfo[]) {
   const trimmed = label.trim();
   if (!trimmed) {
     throw new ValidationError("new branch needs a name", { key: "validation.branchNameRequired" });
   }
   const wanted = slug(trimmed);
-  const { group, created } = await findOrAddGroup(
-    store,
+  return findOrPlan(
+    groups,
     // Compare labels, never stored keys: a key keeps the spelling it was made
     // with, so it may stand for a different name than the same slug would today.
     (groups) => groups.find((group) => !isPersonalGroup(group) && slug(group.label) === wanted),
-    (groups) => ({
+    () => ({
       key: newBranchKey(trimmed),
       label: trimmed,
       color: nextFreeColor(groups.filter((g) => !isPersonalGroup(g)).map((g) => g.color)),
     }),
   );
-  if (!created) return group;
-  await store.appendAudit({
-    at: new Date().toISOString(),
-    actor: viewer.name,
-    action: "create_group",
-    detail: `Created branch "${group.label}"`,
-    groups: [group.key],
-  });
-  return group;
 }
 
-/** Where a person or event is about to be filed. */
+/** Where a person is about to be filed. */
 export interface Target {
-  /** A real group key, or undefined when the form didn't say. */
+  /** A group key, or undefined when the form didn't say. */
   key: string | undefined;
-  /** The viewer as they are now; they may have started following the group. */
+  /** The viewer as they are once it is saved, following the group. */
   viewer: Viewer;
   /** The viewer didn't have the group before, so their page doesn't know it either. */
   isNew: boolean;
+  /** The group, when saving has to make it. */
+  newGroup?: NewGroup;
 }
 
+/** How often to look again when others make the same group at the same moment. */
+const MAX_ATTEMPTS = 20;
+
 /**
- * Turn a form's affiliation into a real group key, creating the personal list
- * or a new branch when a sentinel asks for it. Filing someone under a branch
- * makes the viewer follow it: you should always see what you just added.
- * Whether they may write to the group is for `accessibleGroups` to say.
+ * Save a person under a form's affiliation: a group key, or a sentinel that asks
+ * for the viewer's own list or a new branch. `save` gets the real key, and has to
+ * pass `newGroup` on to the store, so that a group is only made along with the
+ * person in it. Whether they may write to the group is for `editableKeys` to say.
  */
-export async function resolveAffiliation(
+export async function saveUnder<T>(
   store: Store,
   viewer: Viewer,
   affiliation: string | undefined,
-  { anyBranch }: EditScope = {},
-): Promise<Target> {
+  { anyBranch }: EditScope,
+  save: (target: Target) => Promise<T>,
+): Promise<{ saved: T; target: Target }> {
   // An admin tidying up branches is not choosing to follow them.
-  if (anyBranch) return { key: affiliation, viewer, isNew: false };
-  if (affiliation === PERSONAL_AFFILIATION) {
-    return { key: (await ensurePersonalGroup(store, viewer)).key, viewer, isNew: true };
+  if (anyBranch) {
+    const target = { key: affiliation, viewer, isNew: false };
+    return { saved: await save(target), target };
   }
-  let key = affiliation;
-  if (affiliation?.startsWith(NEW_BRANCH_PREFIX)) {
-    key = (await ensureBranch(store, viewer, affiliation.slice(NEW_BRANCH_PREFIX.length))).key;
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    const groups = await store.listGroups();
+    const found = affiliation === PERSONAL_AFFILIATION
+      ? personalGroup(viewer, groups)
+      : affiliation?.startsWith(NEW_BRANCH_PREFIX)
+      ? branchCalled(affiliation.slice(NEW_BRANCH_PREFIX.length), groups)
+      : undefined;
+    const key = found?.group.key ?? affiliation;
+    const newGroup = found?.newGroup;
+    let target!: Target;
+    let saved: T;
+    try {
+      saved = await saveAndFollow(
+        store,
+        viewer,
+        key === undefined ? [] : [key],
+        (follower) => {
+          const isNew = key !== affiliation || follower !== viewer;
+          target = { key, viewer: follower, isNew, newGroup };
+          return save(target);
+        },
+        newGroup ? [...groups, newGroup.group] : groups,
+      );
+    } catch (error) {
+      if (error instanceof GroupTaken) continue;
+      throw error;
+    }
+    if (newGroup) await recordNewGroup(store, viewer, newGroup.group);
+    return { saved, target };
   }
-  const group = (await store.listGroups()).find((candidate) => candidate.key === key);
-  if (!group || isPersonalGroup(group)) return { key, viewer, isNew: false };
-  const follower = await followBranch(store, viewer, group.key);
-  return { key, viewer: follower, isNew: key !== affiliation || follower !== viewer };
+  throw new Error("Gave up making a group: too many made at once");
+}
+
+async function recordNewGroup(store: Store, viewer: Viewer, group: GroupInfo): Promise<void> {
+  const personal = isPersonalGroup(group);
+  await store.appendAudit({
+    at: new Date().toISOString(),
+    actor: viewer.name,
+    action: personal ? "create_list" : "create_group",
+    detail: `Created ${personal ? "personal list" : "branch"} "${group.label}"`,
+    groups: [group.key],
+  });
 }
 
 /** The group a target is about, for a page that doesn't know it yet; otherwise undefined. */

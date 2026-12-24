@@ -134,6 +134,9 @@ export function PersonForm(
     ? groups[personalKey]?.label ?? t("personForm.affiliation.myPeople")
     : t("personForm.affiliation.myPeople");
 
+  // Moving someone out of the family's sight is for whoever added them; the
+  // server says so too.
+  const mayBePrivate = !person || person.affiliation === personalKey || before?.addedByMe === true;
   const affOptions = useMemo<AffiliationOption[]>(() => {
     const all: AffiliationOption[] = [
       ...branchKeys.map((key) => ({
@@ -141,7 +144,9 @@ export function PersonForm(
         label: groups[key].label,
         kind: "branch" as const,
       })),
-      { value: personalValue, label: personalLabel, kind: "personal" as const },
+      ...(mayBePrivate
+        ? [{ value: personalValue, label: personalLabel, kind: "personal" as const }]
+        : []),
     ];
     // Editing someone filed under a shared list keeps that choice available.
     if (
@@ -164,7 +169,7 @@ export function PersonForm(
       shown.push({ value: `${NEW_BRANCH_PREFIX}${query}`, label: query, kind: "new" });
     }
     return shown;
-  }, [affQuery, groups, personalKey, person?.affiliation]);
+  }, [affQuery, groups, personalKey, person?.affiliation, mayBePrivate]);
 
   const selectedOption = ((): AffiliationOption => {
     if (draft.affiliation.startsWith(NEW_BRANCH_PREFIX)) {
@@ -449,7 +454,16 @@ export function PersonForm(
         )}
         <p class="text-sm font-normal leading-relaxed text-ink-3">
           {selectedOption.kind === "personal"
-            ? t("personForm.affiliation.hintPersonal")
+            ? person && draft.affiliation !== person.affiliation
+              ? t(
+                groups[draft.affiliation]?.shared
+                  ? "personForm.affiliation.hintLeavesShared"
+                  : "personForm.affiliation.hintLeaves",
+                { name: person.name },
+              )
+              : groups[draft.affiliation]?.shared
+              ? t("personForm.affiliation.hintShared")
+              : t("personForm.affiliation.hintPersonal")
             : selectedOption.kind === "new"
             ? t("personForm.affiliation.hintNew")
             : t("personForm.affiliation.hintBranch")}

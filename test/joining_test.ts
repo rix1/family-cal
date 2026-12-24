@@ -201,8 +201,10 @@ pageTest("pressing the join button twice makes one member, who gets in", async (
   });
   const open = async () => hiddenForm(await (await visit(routes.invite, "/invite/for-one")).text());
   const id = await open();
-  const press = (name: string, form = id) =>
-    visit(routes.invite, "/invite/for-one", { form: [form, ["name", name], ["groups", "no"]] });
+  const press = (name: string, form = id, family = "some") =>
+    visit(routes.invite, "/invite/for-one", {
+      form: [form, ["name", name], ["family", family], ["groups", "no"]],
+    });
 
   // At the same time, and once more after going back.
   const answers = [...await Promise.all([press("Odd Berg"), press("Odd Berg")])];
@@ -215,6 +217,8 @@ pageTest("pressing the join button twice makes one member, who gets in", async (
   // Someone else with the same name or on the same page is not let in as Odd.
   assertEquals((await press("Åse Berg")).status, 410);
   assertEquals((await press("Odd Berg", ["form", crypto.randomUUID()])).status, 410);
+  // Going back to choose the whole family instead is not the same form again.
+  assertEquals((await press("Odd Berg", id, "all")).status, 410);
 });
 
 pageTest("someone who has joined already is shown the way to the calendar", async () => {

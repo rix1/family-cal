@@ -8,7 +8,7 @@ import { groupBadgeClass } from "@/lib/group_colors.ts";
 import { t } from "@/lib/i18n.ts";
 import type { ViewGroup, ViewPerson } from "@/lib/view_data.ts";
 import type { MutableRef } from "preact/hooks";
-import type { Ref } from "preact";
+import type { Ref, RefObject } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { relativeLabel } from "@/lib/calendar/dates.ts";
 import { occasionLabel } from "@/lib/calendar/labels.ts";
@@ -57,6 +57,7 @@ export function PersonSheet({
   onEventDeleted,
   onShowInTimeline,
   closeButtonRef,
+  undoButton,
 }: {
   view: SheetView;
   open: boolean;
@@ -89,6 +90,8 @@ export function PersonSheet({
   onEventDeleted: (deleted: EventSaved) => void;
   onShowInTimeline: (person: ViewPerson) => void;
   closeButtonRef: Ref<HTMLButtonElement>;
+  /** Takes back the last thing done; outside the sheet, but still within reach. */
+  undoButton: RefObject<HTMLButtonElement>;
 }) {
   const person = "person" in view ? view.person : null;
   const event = "event" in view ? view.event : null;
@@ -98,7 +101,7 @@ export function PersonSheet({
   const sheetRef = useRef<HTMLElement | null>(null);
   const titleRef = useRef<HTMLHeadingElement | null>(null);
   useSwipeDismiss(sheetRef, backdropRef, onClose);
-  useFocusTrap(sheetRef);
+  useFocusTrap(sheetRef, undoButton);
 
   // A tap beside the sheet or a swipe is easily made by accident, so it can't
   // take what was typed along without asking.

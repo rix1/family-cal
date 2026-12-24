@@ -1,4 +1,11 @@
-import { EVENT_KINDS, type EventKind, type FamilyEvent, isPersonalGroup } from "./model.ts";
+import {
+  EVENT_KINDS,
+  type EventKind,
+  type FamilyEvent,
+  isPersonalGroup,
+  type Viewer,
+} from "./model.ts";
+import { accessibleGroups } from "./access.ts";
 import { slug } from "./dates.ts";
 import { ValidationError, validDate } from "./people.ts";
 import type { Store } from "./store.ts";
@@ -52,22 +59,29 @@ export function normalizeEvent(input: FamilyEventInput, knownGroups: Set<string>
   return { id, kind, title, date, groups, notes: (input.notes ?? "").trim() };
 }
 
-/** Validate and create one event, assigning an id and auditing the editor. */
+/**
+ * Validate and create one event, assigning an id and auditing the editor.
+ * Every group must be one `viewer` has access to; the admin area passes
+ * `anyBranch`, since admins manage branches they don't follow themselves.
+ */
 export async function addEvent(
   store: Store,
   input: FamilyEventInput,
-  actor: string,
+  viewer: Viewer,
+  options: { anyBranch?: boolean } = {},
 ): Promise<FamilyEvent> {
   // Events are shared family milestones, so they tag branches only — personal
   // lists are people-only by design (docs/personal-groups.md, question 2).
+  const groups = await store.listGroups();
+  const allowed = options.anyBranch ? groups : accessibleGroups(viewer, groups);
   const knownGroups = new Set(
-    (await store.listGroups()).filter((group) => !isPersonalGroup(group)).map((group) => group.key),
+    allowed.filter((group) => !isPersonalGroup(group)).map((group) => group.key),
   );
   const event = normalizeEvent(input, knownGroups);
   await store.upsertEvent(event);
   await store.appendAudit({
     at: new Date().toISOString(),
-    actor,
+    actor: viewer.name,
     action: "create_event",
     targetId: event.id,
     detail: `Added ${event.kind} "${event.title}" on ${event.date}`,

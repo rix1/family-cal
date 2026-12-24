@@ -1,6 +1,7 @@
 import { AdminShell } from "@/components/AdminShell.tsx";
 import { ConfirmPopover } from "@/components/ConfirmPopover.tsx";
 import { adminDenied, adminViewer } from "@/lib/admin_auth.ts";
+import { othersPrivateKeys } from "@/lib/access.ts";
 import { getStore } from "@/lib/db.ts";
 import { addEvent, eventKindLabels } from "@/lib/family_events.ts";
 import { EVENT_KINDS } from "@/lib/model.ts";
@@ -20,10 +21,12 @@ export const handlers = define.handlers({
       store.listPeople(),
       store.listGroups(),
     ]);
+    const hidden = othersPrivateKeys(viewer, groups);
     return page({
       viewer,
       groups,
       mentionPeople: people
+        .filter((person) => !hidden.has(person.affiliation))
         .map((person) => ({ id: person.id, name: person.name }))
         .sort((a, b) => a.name.localeCompare(b.name)),
       events: events.sort((a, b) => a.date.slice(-5).localeCompare(b.date.slice(-5))),
@@ -57,13 +60,18 @@ export const handlers = define.handlers({
     }
 
     try {
-      await addEvent(store, {
-        kind: String(form.get("kind") ?? ""),
-        title: String(form.get("title") ?? ""),
-        date: String(form.get("date") ?? "").trim(),
-        groups: form.getAll("groups").map(String),
-        notes: String(form.get("notes") ?? ""),
-      }, viewer.name);
+      await addEvent(
+        store,
+        {
+          kind: String(form.get("kind") ?? ""),
+          title: String(form.get("title") ?? ""),
+          date: String(form.get("date") ?? "").trim(),
+          groups: form.getAll("groups").map(String),
+          notes: String(form.get("notes") ?? ""),
+        },
+        viewer,
+        { anyBranch: true },
+      );
     } catch (error) {
       if (error instanceof ValidationError) throw new HttpError(400, error.message);
       throw error;

@@ -55,13 +55,18 @@ export class RateLimiter {
   }
 }
 
-/** Best-effort client key: first X-Forwarded-For hop, else the socket address. */
+/**
+ * The client's address, for limiting by. Behind a proxy every connection comes
+ * from the proxy, so TRUSTED_IP_HEADER names the header in which it reports the
+ * real address (`cf-connecting-ip` behind Cloudflare). Name only a header the
+ * proxy always sets itself: clients can send any other header with any content.
+ * Unset, or missing from a request, the connection's own address counts, which
+ * at worst makes everyone behind the proxy share one limit.
+ */
 export function clientKey(req: Request, info?: { remoteAddr?: Deno.Addr }): string {
-  const forwarded = req.headers.get("x-forwarded-for");
-  if (forwarded) {
-    const first = forwarded.split(",")[0].trim();
-    if (first) return first;
-  }
+  const header = Deno.env.get("TRUSTED_IP_HEADER");
+  const reported = header && req.headers.get(header)?.trim();
+  if (reported) return reported;
   const addr = info?.remoteAddr;
   if (addr && (addr.transport === "tcp" || addr.transport === "udp")) {
     return addr.hostname;

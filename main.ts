@@ -1,8 +1,10 @@
 import "@/lib/otel.ts";
 import { ErrorPage } from "@/components/ErrorPage.tsx";
-import { cookieValue, slideSessionCookies } from "@/lib/auth_cookies.ts";
+import { cookieValue } from "@/lib/auth_cookies.ts";
+import { getStore, openServerStore } from "@/lib/db.ts";
 import { isDev } from "@/lib/env.ts";
 import { LANG_COOKIE, parseLocale, setLocale, t } from "@/lib/i18n.ts";
+import { keepSession } from "@/lib/viewer_auth.ts";
 import type { State } from "@/utils.ts";
 import { App, HttpError, page, staticFiles } from "fresh";
 import { h } from "preact";
@@ -43,6 +45,10 @@ function secured(res: Response): Response {
   return res;
 }
 
+// Before the first request: brings an older database up to date (lib/upgrade.ts).
+// If that fails the server must not start.
+await openServerStore();
+
 export const app = new App<State>()
   .use(async (ctx) => secured(await ctx.next()))
   .use(staticFiles())
@@ -54,7 +60,7 @@ export const app = new App<State>()
   // After staticFiles, so only pages count as a visit, never an asset request.
   .use(async (ctx) => {
     const res = await ctx.next();
-    slideSessionCookies(ctx.req, res);
+    await keepSession(ctx.req, res, await getStore());
     return res;
   })
   // Fresh skips the middleware above for unknown addresses, so this does its work.

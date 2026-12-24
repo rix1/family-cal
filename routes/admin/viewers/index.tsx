@@ -2,127 +2,119 @@ import { AdminShell } from "@/components/AdminShell.tsx";
 import { ConfirmPopover } from "@/components/ConfirmPopover.tsx";
 import { CopyButton } from "@/islands/CopyButton.tsx";
 import { Toast } from "@/islands/Toast.tsx";
-import { accessUrls, createViewer, expirePreviousViewerLinks } from "@/lib/access_links.ts";
+import { accessibleGroups, visibleGroups } from "@/lib/access.ts";
 import { adminDenied, adminViewer } from "@/lib/admin_auth.ts";
 import { relativeTime } from "@/lib/dates.ts";
 import { getStore } from "@/lib/db.ts";
 import { lastSubscriptionFetch } from "@/lib/feed_activity.ts";
-import { emailInUse } from "@/lib/login.ts";
-import { viewerIsActive } from "@/lib/model.ts";
-import { normalizeEmail } from "@/lib/newsletter.ts";
+import { publicOrigin } from "@/lib/env.ts";
+import { createPersonalLink } from "@/lib/login.ts";
+import { createMember, followFromKeys, removeAccess } from "@/lib/members.ts";
+import { isPersonalGroup, type Viewer, viewerIsActive } from "@/lib/model.ts";
+import type { Store } from "@/lib/store.ts";
 import { ValidationError } from "@/lib/people.ts";
 import { define } from "@/utils.ts";
-import { HttpError } from "fresh";
-import { page } from "fresh";
+import { HttpError, page } from "fresh";
+
+/** Everything the page shows; `link` is there only in the answer to the request that made it. */
+async function viewersPage(
+  store: Store,
+  viewer: Viewer,
+  params: URLSearchParams,
+  link: { name: string; url: string } | null = null,
+) {
+  const [viewers, groups, feedActivities] = await Promise.all([
+    store.listViewers(),
+    store.listGroups(),
+    store.listFeedActivities(),
+  ]);
+  const activityByFeedToken = new Map(feedActivities.map((item) => [item.feedToken, item]));
+  const query = params.get("q")?.trim().toLocaleLowerCase() ?? "";
+  const status = params.get("status") ?? "all";
+  const permission = params.get("permission") ?? "all";
+  const group = params.get("group") ?? "all";
+  const rows = viewers.map((item) => {
+    const activity = activityByFeedToken.get(item.feedToken);
+    return {
+      id: item.id,
+      name: item.name,
+      email: item.email ?? "",
+      createdAt: item.createdAt,
+      isAdmin: item.isAdmin,
+      isActive: viewerIsActive(item),
+      followsAll: item.follow === "all",
+      groups: accessibleGroups(item, groups),
+      lastSync: activity ? lastSubscriptionFetch(activity) : null,
+    };
+  }).filter((item) => {
+    const matchesQuery = !query ||
+      `${item.name} ${item.email}`.toLocaleLowerCase().includes(query);
+    const matchesStatus = status === "all" || item.isActive === (status === "active");
+    const matchesPermission = permission === "all" || item.isAdmin === (permission === "admin");
+    const matchesGroup = group === "all" ||
+      (group === "none" ? item.groups.length === 0 : item.groups.some(({ key }) => key === group));
+    return matchesQuery && matchesStatus && matchesPermission && matchesGroup;
+  }).sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+  const created = viewers.find((item) => item.id === params.get("created"));
+  return page({
+    viewer,
+    viewers: rows,
+    groups: visibleGroups(groups),
+    filters: { query: params.get("q") ?? "", status, permission, group },
+    expired: params.get("expired") === "1",
+    created: created && !link ? { id: created.id, name: created.name } : null,
+    link,
+  });
+}
 
 export const handlers = define.handlers({
   async GET(ctx) {
     const store = await getStore();
     const viewer = await adminViewer(ctx.req, store);
     if (!viewer) return adminDenied();
-    const [viewers, groups, feedActivities] = await Promise.all([
-      store.listViewers(),
-      store.listGroups(),
-      store.listFeedActivities(),
-    ]);
-    const activityByFeedToken = new Map(feedActivities.map((item) => [item.feedToken, item]));
-    const query = ctx.url.searchParams.get("q")?.trim().toLocaleLowerCase() ?? "";
-    const status = ctx.url.searchParams.get("status") ?? "all";
-    const permission = ctx.url.searchParams.get("permission") ?? "all";
-    const group = ctx.url.searchParams.get("group") ?? "all";
-    const filteredViewers = viewers.filter((item) => {
-      const matchesQuery = !query ||
-        `${item.name} ${item.email} ${item.token}`.toLocaleLowerCase().includes(query);
-      const matchesStatus = status === "all" ||
-        (status === "active" ? viewerIsActive(item) : !viewerIsActive(item));
-      const matchesPermission = permission === "all" ||
-        (permission === "admin" ? item.isAdmin : !item.isAdmin);
-      const matchesGroup = group === "all" ||
-        (group === "none" ? item.groups.length === 0 : item.groups.includes(group));
-      return matchesQuery && matchesStatus && matchesPermission && matchesGroup;
-    }).sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
-    const createdToken = ctx.url.searchParams.get("created");
-    const created = createdToken ? await store.getViewer(createdToken) : null;
-    const baseUrl = Deno.env.get("BASE_URL") ?? ctx.url.origin;
-    return page({
-      viewer,
-      viewers: filteredViewers.map((item) => {
-        const activity = item.feedToken ? activityByFeedToken.get(item.feedToken) : undefined;
-        return { ...item, lastSync: activity ? lastSubscriptionFetch(activity) : null };
-      }),
-      groups,
-      filters: { query: ctx.url.searchParams.get("q") ?? "", status, permission, group },
-      expired: ctx.url.searchParams.get("expired") === "1",
-      created: created && viewerIsActive(created)
-        ? { viewer: created, urls: accessUrls(created, baseUrl) }
-        : null,
-    });
+    return await viewersPage(store, viewer, ctx.url.searchParams);
   },
   async POST(ctx) {
     const store = await getStore();
     const actor = await adminViewer(ctx.req, store);
     if (!actor) return adminDenied();
     const form = await ctx.req.formData();
+    const id = String(form.get("viewer") ?? "");
+
     if (form.get("action") === "expire") {
-      const token = String(form.get("token") ?? "");
-      if (!token) throw new HttpError(400, "Viewer token is required.");
-      if (token === actor.token) {
-        throw new HttpError(400, "You cannot expire the link you are currently using.");
-      }
-      const viewer = await store.getViewer(token);
-      if (!viewer) throw new HttpError(404, "Viewer link was not found.");
-      const expired = await store.updateViewer(
-        token,
-        (current) =>
-          viewerIsActive(current) ? { ...current, expiredAt: new Date().toISOString() } : null,
-      );
-      if (expired) {
-        await store.appendAudit({
-          at: new Date().toISOString(),
-          actor: actor.name,
-          action: "expire_viewer",
-          detail: `Expired access for ${viewer.name}`,
-        });
-      }
+      if (id === actor.id) throw new HttpError(400, "You cannot expire your own access.");
+      if (!await store.getViewer(id)) throw new HttpError(404, "Viewer was not found.");
+      await removeAccess(store, id, actor.name);
       return new Response(null, {
         status: 303,
         headers: { location: "/admin/viewers/?expired=1" },
       });
     }
 
-    const name = String(form.get("name") ?? "").trim();
-    if (!name) throw new HttpError(400, "Viewer name is required.");
+    if (form.get("action") === "link") {
+      const viewer = await store.getViewer(id);
+      if (!viewer || !viewerIsActive(viewer)) throw new HttpError(404, "Viewer was not found.");
+      // Answer with the page itself: the link is shown once and never in an address.
+      const url = await createPersonalLink(store, viewer, publicOrigin(ctx.url), actor.name);
+      return await viewersPage(store, actor, new URLSearchParams(), { name: viewer.name, url });
+    }
 
-    let email: string;
     try {
-      email = normalizeEmail(form.get("email"));
+      const groups = visibleGroups(await store.listGroups());
+      const viewer = await createMember(store, {
+        name: String(form.get("name") ?? ""),
+        email: String(form.get("email") ?? ""),
+        follow: followFromKeys(form.getAll("groups").map(String), groups),
+        isAdmin: form.get("isAdmin") === "on",
+      }, actor.name);
+      return new Response(null, {
+        status: 303,
+        headers: { location: `/admin/viewers/?created=${encodeURIComponent(viewer.id)}` },
+      });
     } catch (error) {
-      if (error instanceof ValidationError) throw new HttpError(400, "A valid email is required.");
+      if (error instanceof ValidationError) throw new HttpError(400, error.message);
       throw error;
     }
-    // Email identifies the viewer for magic-link sign-in, so it must be unique.
-    if (await emailInUse(store, email)) {
-      throw new HttpError(400, "That email already belongs to an active viewer.");
-    }
-
-    const knownGroups = new Set((await store.listGroups()).map((group) => group.key));
-    const groups = form.getAll("groups").map(String);
-    if (groups.some((group) => !knownGroups.has(group))) {
-      throw new HttpError(400, "One or more selected groups are invalid.");
-    }
-
-    const viewer = createViewer({
-      name,
-      email,
-      groups,
-      isAdmin: form.get("isAdmin") === "on",
-    });
-    await expirePreviousViewerLinks(store, viewer);
-    await store.upsertViewer(viewer);
-    return new Response(null, {
-      status: 303,
-      headers: { location: `/admin/viewers/?created=${encodeURIComponent(viewer.token)}` },
-    });
   },
 });
 
@@ -143,7 +135,7 @@ export default define.page<typeof handlers>(({ data }) => (
       <div class="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 class="text-2xl font-semibold tracking-tight">Viewers</h1>
-          <p class="mt-1 text-ink-2">Capability links and their permissions.</p>
+          <p class="mt-1 text-ink-2">Family members with access, and their permissions.</p>
         </div>
         <details data-popover class="relative">
           <summary class="btn btn-primary cursor-pointer list-none [&::-webkit-details-marker]:hidden">
@@ -163,11 +155,10 @@ export default define.page<typeof handlers>(({ data }) => (
               />
             </label>
             <label class="grid gap-1.5 font-medium">
-              Email
+              Email (optional)
               <input
                 type="email"
                 name="email"
-                required
                 class="input"
                 placeholder="who@example.com"
               />
@@ -175,7 +166,8 @@ export default define.page<typeof handlers>(({ data }) => (
             <fieldset>
               <legend class="font-medium">Calendar groups</legend>
               <p class="mt-1 text-sm text-ink-3">
-                Followed groups; they can change these on their profile.
+                With every branch ticked they follow the whole family, new branches included. They
+                can change this on their profile.
               </p>
               <div class="mt-2 grid gap-2 sm:grid-cols-2">
                 {data.groups.map((group) => (
@@ -184,6 +176,7 @@ export default define.page<typeof handlers>(({ data }) => (
                       type="checkbox"
                       name="groups"
                       value={group.key}
+                      checked={!isPersonalGroup(group)}
                       class="size-5 shrink-0 accent-accent"
                     />
                     <span>{group.label}</span>
@@ -196,7 +189,7 @@ export default define.page<typeof handlers>(({ data }) => (
               Administrator — manage members, invites and the newsletter
             </label>
             <button type="submit" class="btn btn-primary">
-              Create private link
+              Add viewer
             </button>
           </form>
         </details>
@@ -204,29 +197,33 @@ export default define.page<typeof handlers>(({ data }) => (
 
       {data.created && (
         <section class="mt-8 rounded-xl border border-accent/40 bg-accent-soft p-5">
-          <h2 class="text-lg font-semibold">Link created for {data.created.viewer.name}</h2>
+          <h2 class="text-lg font-semibold">Added {data.created.name}</h2>
           <p class="mt-1 text-ink-2">
-            Share the calendar link privately. This is also their login link.
+            Make them a personal link to sign in with, and send it to them privately.
           </p>
-          <div class="mt-4 grid gap-3">
-            {[
-              ["Calendar", data.created.urls.calendar],
-              ...(data.created.urls.admin ? [["Admin", data.created.urls.admin]] : []),
-              ["iCal subscription", data.created.urls.ical],
-            ].map(([label, url]) => (
-              <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
-                <div class="min-w-0 flex-1">
-                  <p class="kicker">{label}</p>
-                  <code class="block truncate font-mono">{url}</code>
-                </div>
-                <CopyButton value={url} label={`Copy ${label.toLowerCase()}`} />
-              </div>
-            ))}
+          <form method="post" action="/admin/viewers/" class="mt-4">
+            <input type="hidden" name="action" value="link" />
+            <input type="hidden" name="viewer" value={data.created.id} />
+            <button type="submit" class="btn btn-primary">Make personal link</button>
+          </form>
+        </section>
+      )}
+
+      {data.link && (
+        <section class="mt-8 rounded-xl border border-accent/40 bg-accent-soft p-5">
+          <h2 class="text-lg font-semibold">Personal link for {data.link.name}</h2>
+          <p class="mt-1 text-ink-2">
+            Copy it now: it is only shown here once. It works on all their devices until you make a
+            new one or they sign out everywhere. Whoever has it can sign in as them.
+          </p>
+          <div class="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
+            <code class="min-w-0 flex-1 truncate font-mono">{data.link.url}</code>
+            <CopyButton value={data.link.url} label="Copy personal link" />
           </div>
         </section>
       )}
 
-      {data.expired && <Toast message="Viewer link expired." />}
+      {data.expired && <Toast message="Access expired." />}
 
       <form
         method="get"
@@ -237,7 +234,7 @@ export default define.page<typeof handlers>(({ data }) => (
           <input
             name="q"
             value={data.filters.query}
-            placeholder="Name, email or token"
+            placeholder="Name or email"
             class="input"
           />
         </label>
@@ -286,7 +283,6 @@ export default define.page<typeof handlers>(({ data }) => (
           <thead>
             <tr>
               <th>Viewer</th>
-              <th>Token</th>
               <th>Groups</th>
               <th>Permission</th>
               <th>Created</th>
@@ -302,8 +298,14 @@ export default define.page<typeof handlers>(({ data }) => (
                   <span class="block font-medium">{item.name}</span>
                   <span class="block text-sm text-ink-3">{item.email || "—"}</span>
                 </td>
-                <td class="font-mono text-sm text-ink-2">{item.token}</td>
-                <td class="text-ink-2">{item.groups.join(", ") || "—"}</td>
+                <td class="text-ink-2">
+                  {[
+                    ...(item.followsAll ? ["The whole family"] : []),
+                    ...item.groups
+                      .filter((group) => !item.followsAll || isPersonalGroup(group))
+                      .map((group) => group.label),
+                  ].join(", ") || "—"}
+                </td>
                 <td>
                   {item.isAdmin
                     ? <span class="badge bg-gold-soft text-gold">Admin</span>
@@ -320,23 +322,37 @@ export default define.page<typeof handlers>(({ data }) => (
                     : "—"}
                 </td>
                 <td>
-                  {item.expiredAt
-                    ? <span class="badge bg-inset text-ink-3">Expired</span>
-                    : <span class="badge bg-accent-soft text-accent-2">Active</span>}
+                  {item.isActive
+                    ? <span class="badge bg-accent-soft text-accent-2">Active</span>
+                    : <span class="badge bg-inset text-ink-3">Expired</span>}
                 </td>
-                <td class="text-right">
-                  {viewerIsActive(item) && item.token !== data.viewer.token && (
-                    <ConfirmPopover
-                      id={`confirm-expire-${item.token}`}
-                      triggerClass="btn btn-danger btn-sm"
-                      trigger="Expire"
-                      message={`Expire ${item.name}'s access link? Their current link stops working until you issue a new one.`}
-                      confirmLabel="Expire access"
-                    >
-                      <input type="hidden" name="action" value="expire" />
-                      <input type="hidden" name="token" value={item.token} />
-                    </ConfirmPopover>
-                  )}
+                <td>
+                  <div class="flex items-center justify-end gap-2">
+                    {item.isActive && (
+                      <ConfirmPopover
+                        id={`confirm-link-${item.id}`}
+                        triggerClass="btn btn-ghost btn-sm"
+                        trigger="New link"
+                        message={`Make a new personal link for ${item.name}? An earlier one stops working. Devices already signed in stay signed in.`}
+                        confirmLabel="Make link"
+                      >
+                        <input type="hidden" name="action" value="link" />
+                        <input type="hidden" name="viewer" value={item.id} />
+                      </ConfirmPopover>
+                    )}
+                    {item.isActive && item.id !== data.viewer.id && (
+                      <ConfirmPopover
+                        id={`confirm-expire-${item.id}`}
+                        triggerClass="btn btn-danger btn-sm"
+                        trigger="Expire"
+                        message={`Expire ${item.name}'s access? They are signed out everywhere, and their links and calendar subscription stop working.`}
+                        confirmLabel="Expire access"
+                      >
+                        <input type="hidden" name="action" value="expire" />
+                        <input type="hidden" name="viewer" value={item.id} />
+                      </ConfirmPopover>
+                    )}
+                  </div>
                 </td>
               </tr>
             ))}

@@ -1,4 +1,5 @@
-import type { Person } from "./model.ts";
+import { accessibleKeys, othersPrivateKeys } from "./access.ts";
+import type { Person, Viewer } from "./model.ts";
 import { type DateKind, dateProblem, diedBeforeBorn, osloTodayKey, slug } from "./dates.ts";
 import { type Locale, translate } from "./i18n.ts";
 import type { Store } from "./store.ts";
@@ -92,18 +93,23 @@ export function normalizePerson(
 }
 
 /**
- * Apply a full replacement of the people list: deletes removed, upserts changed
- * or new, and records each change in the audit log. Returns the resulting list.
+ * Apply a full replacement of the people an admin manages: deletes removed, upserts changed
+ * or new, and records each change in the audit log. People in other members'
+ * own lists are not the admin's to see, so they are left alone. Returns the
+ * resulting list.
  */
 export async function applyPeople(
   store: Store,
   inputs: PersonInput[],
-  actor: string,
+  admin: Viewer,
 ): Promise<Person[]> {
   if (!Array.isArray(inputs)) throw new ValidationError("expected an array of people");
 
-  const knownGroups = new Set((await store.listGroups()).map((g) => g.key));
-  const current = await store.listPeople();
+  const groups = await store.listGroups();
+  const hidden = othersPrivateKeys(admin, groups);
+  const actor = admin.name;
+  const knownGroups = new Set(groups.map((g) => g.key).filter((key) => !hidden.has(key)));
+  const current = (await store.listPeople()).filter((p) => !hidden.has(p.affiliation));
   const currentById = new Map(current.map((p) => [p.id, p]));
   const next = inputs.map((input) =>
     normalizePerson(
@@ -160,21 +166,20 @@ export async function applyPeople(
     }
   }
 
-  return await store.listPeople();
+  return (await store.listPeople()).filter((p) => !hidden.has(p.affiliation));
 }
 
-/** Validate and create one new person without replacing the full collection. */
+/** Validate and create one new person, in a group `viewer` has access to. */
 export async function addPerson(
   store: Store,
   input: PersonInput,
-  actor: string,
+  viewer: Viewer,
 ): Promise<Person> {
-  const knownGroups = new Set((await store.listGroups()).map((group) => group.key));
-  const next = normalizePerson(input, knownGroups);
+  const next = normalizePerson(input, accessibleKeys(viewer, await store.listGroups()));
   await store.upsertPerson(next);
   await store.appendAudit({
     at: new Date().toISOString(),
-    actor,
+    actor: viewer.name,
     action: "create",
     targetId: next.id,
     detail: next.name,
@@ -183,29 +188,40 @@ export async function addPerson(
   return next;
 }
 
-/** Validate and update one existing person without replacing the full collection. */
+/**
+ * Change the given fields of one person, leaving the rest as they are. The
+ * person has to be in a group `viewer` has access to, before and after.
+ */
 export async function updatePerson(
   store: Store,
   id: string,
   input: PersonInput,
-  actor: string,
+  viewer: Viewer,
 ): Promise<Person> {
-  const current = await store.getPerson(id);
-  if (!current) {
+  const accessible = accessibleKeys(viewer, await store.listGroups());
+  const given = Object.fromEntries(
+    Object.entries(input).filter(([, value]) => value !== undefined),
+  );
+  let before: Person | undefined;
+  const next = await store.updatePerson(id, (current) => {
+    before = undefined;
+    if (!accessible.has(current.affiliation)) return null;
+    before = current;
+    return normalizePerson({ ...current, ...given }, accessible, id);
+  });
+  // Someone out of reach looks the same as someone who doesn't exist.
+  if (!before || !next) {
     throw new ValidationError("person not found", { key: "validation.personNotFound" });
   }
 
-  const knownGroups = new Set((await store.listGroups()).map((group) => group.key));
-  const next = normalizePerson(input, knownGroups, id);
-  await store.upsertPerson(next);
-  if (JSON.stringify(current) !== JSON.stringify(next)) {
+  if (JSON.stringify(before) !== JSON.stringify(next)) {
     await store.appendAudit({
       at: new Date().toISOString(),
-      actor,
+      actor: viewer.name,
       action: "update",
       targetId: id,
       detail: next.name,
-      groups: [...new Set([current.affiliation, next.affiliation])],
+      groups: [...new Set([before.affiliation, next.affiliation])],
     });
   }
   return next;

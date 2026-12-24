@@ -93,13 +93,12 @@ is one column, in this order:
 
 - Runtime source of truth is Deno KV, accessed through Fresh routes/API.
 - New KV stores are empty. `deno task seed` explicitly loads optional CSV files from `seed/`.
-- Private `/view/<token>` links establish an HttpOnly session and redirect to the
-  canonical `/calendar/` page.
-- Editors enter through `/admin/?token=<editor-token>` and then use the canonical `/admin/*`
-  pages. The people admin saves through `POST /api/people/<editor-token>` and can export
-  `people.csv` as a backup/seed artifact.
+- Everyone signs in the same way and gets one session per device; admins use the
+  same session for `/admin/*`. See "Members, sign-in and access" in
+  `docs/architecture.md`.
+- The people admin can export `people.csv` as a backup/seed artifact.
 - Reusable `/invite/<token>` links expire at a configured time. Each signup creates
-  a separate editor viewer using the person's submitted name and selected groups,
-  then redirects through the normal viewer login route.
-- Per-viewer iCal feeds are served from `/cal/<token>.ics` and subset by the viewer's groups.
+  a separate member with the person's name and selected groups.
+- Each member's iCal feed is served from `/cal/<feed token>.ics` and holds the
+  groups they have access to.
 - Current person schema: `{ id, name, born, died, groups, notes }`, where `born` is `YYYY-MM-DD`, `MM-DD`, or `null`, and `died` is a full `YYYY-MM-DD` or `null`.

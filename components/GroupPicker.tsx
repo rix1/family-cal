@@ -7,8 +7,6 @@ interface Props {
   members: Record<string, string[]>;
   /** Group keys rendered pre-checked. */
   selected?: string[];
-  /** Keys of the viewer's own personal lists, shown under their own heading. */
-  ownKeys?: string[];
 }
 
 /**
@@ -16,25 +14,16 @@ interface Props {
  * member preview so newcomers can see who a "branch" actually is. Submits as
  * repeated `groups` form fields; used by the profile editor and the invite page.
  *
- * Family branches render first, unlabeled (they are the normal case). The
- * viewer's own lists and lists others have shared get their own small
- * headings, so the branch taxonomy stays visually clean.
+ * Family branches render first, unlabeled (they are the normal case). Lists
+ * others have shared get their own small heading, so the branch taxonomy stays
+ * visually clean.
  */
-export function GroupPicker({ groups, members, selected = [], ownKeys = [] }: Props) {
+export function GroupPicker({ groups, members, selected = [] }: Props) {
   const branches = groups.filter((group) => !isPersonalGroup(group));
-  const own = groups.filter((group) => ownKeys.includes(group.key));
-  const shared = groups.filter(
-    (group) => isPersonalGroup(group) && !ownKeys.includes(group.key),
-  );
+  const shared = groups.filter(isPersonalGroup);
   return (
     <div class="grid gap-2">
       <GroupCards groups={branches} members={members} selected={selected} />
-      {own.length > 0 && (
-        <>
-          <h4 class="kicker mt-2">{t("groupPicker.ownLists")}</h4>
-          <GroupCards groups={own} members={members} selected={selected} />
-        </>
-      )}
       {shared.length > 0 && (
         <>
           <h4 class="kicker mt-2">{t("groupPicker.sharedLists")}</h4>

@@ -36,7 +36,7 @@ interface CalendarProps extends CalendarViewData {
   viewerName: string;
   editUrl?: string;
   saveUrl?: string;
-  /** Editor endpoint for adding a single event (`/api/events/<token>`). */
+  /** Editor endpoint for adding a single event (`/api/events`). */
   eventsSaveUrl?: string;
   logoutUrl?: string;
   /** Whether this viewer has opted into the monthly email. Undefined hides every mention of it. */

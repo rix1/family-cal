@@ -32,7 +32,7 @@ const welcomeApi = await import("../routes/api/welcome.ts");
 
 const TRACE = /nyhetsbrev|månedsbrev|månedlig|newsletter|monthly/i;
 const MEMBER = "family_viewer=view-all";
-const ADMIN = "family_admin=admin; family_viewer=admin";
+const ADMIN = "family_viewer=admin";
 const LOCALES: Locale[] = ["nb", "en"];
 
 function gateTest(name: string, fn: () => Promise<void>) {
@@ -295,7 +295,7 @@ gateTest("the admin page says who sees what, and switches the stage", async () =
     });
     return routes.features.handlers.POST({ req } as never);
   };
-  await assertRejects(() => post("family_admin=view-all", "everyone"), "members cannot switch");
+  await assertRejects(() => post("family_viewer=view-all", "everyone"), "members cannot switch");
   await assertRejects(() => post(ADMIN, "sometimes"), "unknown stages are refused");
   assertEquals(await store.getStages(), {});
   const saved = await post(ADMIN, "everyone");

@@ -15,7 +15,7 @@ export const handlers = define.handlers({
     const store = await getStore();
     const viewer = await sessionViewer(ctx.req, store);
     if (!viewer) throw new HttpError(404, t("error.requiresLink"));
-    const { people, events } = await calendarViewData(store, viewer.groups);
+    const { people, events } = await calendarViewData(store, viewer);
     const { years, suggested } = printableYears();
     const asked = Number(ctx.url.searchParams.get("year"));
     return page({

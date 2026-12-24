@@ -1,223 +1,328 @@
 /**
- * Magic-link cross-device sign-in. A viewer's session is the capability token in
- * their cookie; to bring in another device they request a link by email, and
- * clicking it hands that device the same token. All of a person's devices share
- * one viewer record, so they stay signed in side by side and see the same
- * preferences. Passkey sign-in (lib/passkeys.ts) proves identity differently
- * but ends the same way. `signOutEverywhere` is the way to cut them all off.
+ * Links that prove who you are: the ones mailed on request, the ones that
+ * confirm an address, and the personal ones an admin hands out. Opening a link
+ * only looks it up (`findSignInLink`), because mail scanners and chat previews
+ * open links too; pressing the button on the page redeems it.
  *
- * Requesting a link never reveals whether an email is registered (no token, no
- * send, same caller-facing message) to block enumeration.
+ * Requesting a link never reveals whether an address is registered: the caller
+ * shows the same message whatever happens, and failures are only logged.
  */
 
-import { randomToken } from "./access_links.ts";
-import { onDevice } from "./audit.ts";
-import type { EmailSender } from "./email.ts";
-import { renderTransactionalEmail } from "./email_template.ts";
+import { type EmailSender, getEmailSender, normalizeEmail } from "./email.ts";
+import { renderTransactionalEmail, type TransactionalEmail } from "./email_template.ts";
+import { publicOrigin } from "./env.ts";
 import { DEFAULT_LOCALE, type Locale, translate } from "./i18n.ts";
-import { type LoginToken, loginTokenIsActive, type Viewer, viewerIsActive } from "./model.ts";
-import { normalizeEmail } from "./newsletter.ts";
+import { onDevice } from "./audit.ts";
+import { membersByEmail } from "./members.ts";
+import { type SignInLink, type Viewer, viewerIsActive } from "./model.ts";
 import { ValidationError } from "./people.ts";
+import { RateLimiter } from "./rate_limit.ts";
 import type { Store } from "./store.ts";
+import { hashToken, randomToken } from "./tokens.ts";
+import { type SignedIn, signInEpoch, startSession } from "./viewer_auth.ts";
 
-const LOGIN_TOKEN_TTL_MS = 30 * 60_000;
+const MAILED_LINK_TTL_MS = 30 * 60_000;
+/** Confirming an address is no way in, and new members may not read mail right away. */
+const VERIFY_LINK_TTL_MS = 7 * 24 * 60 * 60_000;
 
-/** Lowercased, trimmed profile email, or "" when none. */
-export function viewerEmail(viewer: Viewer): string {
-  return (viewer.email ?? "").trim().toLowerCase();
+/** Mails to one address, whoever asks and from wherever: enough to retry, not to pester. */
+const addressLimiter = new RateLimiter({ windowMs: 15 * 60_000, max: 5 });
+
+/** How to send a sign-in or confirmation mail. */
+export interface MailOptions {
+  baseUrl: string;
+  sender: EmailSender;
+  /** The language of whoever asked, since they are also the one who reads it. */
+  locale?: Locale;
+  limiter?: RateLimiter;
 }
 
-/** Normalize, returning null on an invalid email rather than throwing. */
-function tryNormalize(rawEmail: unknown): string | null {
+/** The options for a mail that answers a request: this site, its sender, the reader's language. */
+export function mailOptions(ctx: { req: Request; state?: { locale: Locale } }): MailOptions {
+  return {
+    baseUrl: publicOrigin(new URL(ctx.req.url)),
+    sender: getEmailSender(),
+    locale: ctx.state?.locale,
+  };
+}
+
+async function createLink(
+  store: Store,
+  viewer: Viewer,
+  kind: SignInLink["kind"],
+  ttlMs?: number,
+): Promise<string> {
+  const token = randomToken();
+  const now = Date.now();
+  await store.upsertSignInLink({
+    id: await hashToken(token),
+    viewerId: viewer.id,
+    kind,
+    email: kind === "personal" ? undefined : viewer.email,
+    epoch: signInEpoch(viewer),
+    createdAt: new Date(now).toISOString(),
+    expiresAt: ttlMs === undefined ? undefined : new Date(now + ttlMs).toISOString(),
+  });
+  return token;
+}
+
+function siteUrl(baseUrl: string, path: string): string {
+  return `${baseUrl.replace(/\/+$/, "")}${path}`;
+}
+
+/** Send, or log why not. True when it went out. */
+async function sendMail(
+  to: string,
+  email: TransactionalEmail,
+  { sender, locale }: MailOptions,
+): Promise<boolean> {
   try {
-    return normalizeEmail(rawEmail);
-  } catch {
-    return null;
+    await sender.send({ to, ...renderTransactionalEmail(email, locale) });
+    return true;
+  } catch (error) {
+    console.error("Could not send a sign-in or confirmation mail:", error);
+    return false;
   }
 }
 
-/** The active viewer registered with `rawEmail`, or null. */
-export async function findViewerByEmail(store: Store, rawEmail: unknown): Promise<Viewer | null> {
-  const email = tryNormalize(rawEmail);
-  if (!email) return null;
-  const match = (await store.listViewers()).find(
-    (viewer) => viewerIsActive(viewer) && viewerEmail(viewer) === email,
-  );
-  return match ?? null;
-}
-
-/** Whether an active viewer (other than `exceptToken`) already uses `rawEmail`. */
-export async function emailInUse(
-  store: Store,
-  rawEmail: unknown,
-  exceptToken?: string,
-): Promise<boolean> {
-  const email = tryNormalize(rawEmail);
-  if (!email) return false;
-  return (await store.listViewers()).some(
-    (viewer) =>
-      viewer.token !== exceptToken && viewerIsActive(viewer) && viewerEmail(viewer) === email,
-  );
-}
-
-export interface LoginRequestResult {
-  /**
-   * Whether a link was actually sent. For tests and audit only — callers MUST
-   * show the same neutral message regardless, to avoid leaking who is registered.
-   */
-  sent: boolean;
+function firstName(viewer: Viewer): string {
+  return viewer.name.split(" ")[0];
 }
 
 /**
- * Mint and email a single-use sign-in link for `rawEmail`, if it belongs to an
- * active viewer. Always resolves; `sent` is false for unknown or malformed
- * emails (no token created, no email sent). The email renders in `locale` —
- * the requester's language, since requester and recipient are the same person.
+ * Mail a sign-in link to `rawEmail`, with one button per member when several
+ * share the address. Returns whether a mail went out, for tests and logs ONLY:
+ * show the same message either way. Don't await it in a request handler, or
+ * the response time tells what the message doesn't.
  */
 export async function requestLogin(
   store: Store,
   rawEmail: unknown,
-  baseUrl: string,
-  sender: EmailSender,
-  locale: Locale = DEFAULT_LOCALE,
-  now = new Date(),
-): Promise<LoginRequestResult> {
-  const email = tryNormalize(rawEmail);
-  if (!email) return { sent: false };
-  const viewer = await findViewerByEmail(store, email);
-  if (!viewer) return { sent: false };
+  mail: MailOptions,
+): Promise<boolean> {
+  let email: string;
+  try {
+    email = normalizeEmail(rawEmail);
+  } catch {
+    return false;
+  }
+  const members = await membersByEmail(store, email);
+  if (!members.length || !(mail.limiter ?? addressLimiter).check(email).allowed) return false;
 
-  const loginToken: LoginToken = {
-    token: randomToken(),
-    email,
-    viewerToken: viewer.token,
-    createdAt: now.toISOString(),
-    expiresAt: new Date(now.getTime() + LOGIN_TOKEN_TTL_MS).toISOString(),
-  };
-  await store.upsertLoginToken(loginToken);
-
-  const link = `${baseUrl.replace(/\/+$/, "")}/auth/login/${loginToken.token}`;
-  const rendered = renderTransactionalEmail({
+  const locale = mail.locale ?? DEFAULT_LOCALE;
+  const actions = [];
+  for (const viewer of members) {
+    const token = await createLink(store, viewer, "email", MAILED_LINK_TTL_MS);
+    actions.push({
+      label: members.length === 1
+        ? translate(locale, "email.login.cta")
+        : translate(locale, "email.login.ctaAs", { name: viewer.name }),
+      url: siteUrl(mail.baseUrl, `/auth/login/${token}`),
+    });
+  }
+  const names = new Intl.ListFormat(locale).format(members.map(firstName));
+  const sent = await sendMail(email, {
     subject: translate(locale, "email.login.subject"),
-    greeting: translate(locale, "email.greeting", {
-      name: viewer.name.split(" ")[0] || viewer.name,
-    }),
-    paragraphs: [translate(locale, "email.login.intro")],
-    cta: { label: translate(locale, "email.login.cta"), url: link },
+    greeting: translate(locale, "email.greeting", { name: names }),
+    paragraphs: [
+      translate(locale, members.length === 1 ? "email.login.intro" : "email.login.introShared"),
+    ],
+    actions,
     outro: [translate(locale, "email.login.outro")],
     footnote: translate(locale, "email.login.ignore"),
-  }, locale);
-  await sender.send({ to: email, ...rendered });
+  }, mail);
+  if (!sent) return false;
+  for (const viewer of members) {
+    await store.appendAudit({
+      at: new Date().toISOString(),
+      actor: viewer.name,
+      action: "login_request",
+      targetId: viewer.id,
+      detail: `Sign-in link requested for ${email}`,
+    });
+  }
+  return true;
+}
+
+/**
+ * Mail `viewer` a link that confirms their address. It signs nobody in, so a
+ * mistyped address gives a stranger nothing. Returns whether a mail went out.
+ */
+export async function requestEmailVerification(
+  store: Store,
+  viewer: Viewer,
+  mail: MailOptions,
+): Promise<boolean> {
+  const { email } = viewer;
+  if (!email || viewer.emailVerifiedAt) return false;
+  if (!(mail.limiter ?? addressLimiter).check(email).allowed) return false;
+
+  const locale = mail.locale ?? DEFAULT_LOCALE;
+  const token = await createLink(store, viewer, "verify", VERIFY_LINK_TTL_MS);
+  const sent = await sendMail(email, {
+    subject: translate(locale, "email.verify.subject"),
+    greeting: translate(locale, "email.greeting", { name: firstName(viewer) }),
+    paragraphs: [translate(locale, "email.verify.intro")],
+    actions: [{
+      label: translate(locale, "email.verify.cta"),
+      url: siteUrl(mail.baseUrl, `/auth/verify/${token}`),
+    }],
+    footnote: translate(locale, "email.verify.ignore"),
+  }, mail);
+  if (!sent) return false;
+  await store.appendAudit({
+    at: new Date().toISOString(),
+    actor: viewer.name,
+    action: "verify_request",
+    targetId: viewer.id,
+    detail: `Confirmation link sent to ${email}`,
+  });
+  return true;
+}
+
+/**
+ * Make a personal sign-in link for a member, replacing any earlier one. The
+ * address is only known now: the database keeps a hash. Devices already signed
+ * in stay so.
+ */
+export async function createPersonalLink(
+  store: Store,
+  viewer: Viewer,
+  baseUrl: string,
+  actor: string,
+): Promise<string> {
+  const earlier = (await store.listSignInLinks())
+    .filter((link) => link.viewerId === viewer.id && link.kind === "personal");
+  const token = await createLink(store, viewer, "personal");
+  for (const link of earlier) await store.deleteSignInLink(link.id);
+  await store.appendAudit({
+    at: new Date().toISOString(),
+    actor,
+    action: "personal_link",
+    targetId: viewer.id,
+    detail: `Made a new personal link for ${viewer.name}`,
+  });
+  return siteUrl(baseUrl, `/view/${token}`);
+}
+
+function linkIsUsable(link: SignInLink, viewer: Viewer, now = new Date()): boolean {
+  return link.viewerId === viewer.id && viewerIsActive(viewer) &&
+    link.epoch === signInEpoch(viewer) && !link.usedAt &&
+    (link.kind === "personal" || link.email === viewer.email) &&
+    (!link.expiresAt || new Date(link.expiresAt) > now);
+}
+
+/**
+ * What a link is for and whose it is, without using it up. Null when it is
+ * unknown, used, expired, replaced or cut off.
+ */
+export async function findSignInLink(
+  store: Store,
+  token: string,
+  now = new Date(),
+): Promise<{ link: SignInLink; viewer: Viewer } | null> {
+  const link = await store.getSignInLink(await hashToken(token));
+  const viewer = link && await store.getViewer(link.viewerId);
+  return viewer && linkIsUsable(link, viewer, now) ? { link, viewer } : null;
+}
+
+/** Use up a mailed link, which also shows that its address reaches the member. */
+async function claimMailedLink(
+  store: Store,
+  token: string,
+  kind: "email" | "verify",
+  now: Date,
+): Promise<Viewer> {
+  const dead = () => new ValidationError("this link has expired or was already used");
+  const found = await findSignInLink(store, token, now);
+  if (found?.link.kind !== kind) throw dead();
+  const at = now.toISOString();
+  // One step, so of two devices pressing the button at once, one gets in.
+  const claimed = await store.updateSignInLink(
+    found.link.id,
+    (current) => current.usedAt ? null : { ...current, usedAt: at },
+  );
+  if (!claimed) throw dead();
+  const verified = await store.updateViewer(
+    found.viewer.id,
+    (current) =>
+      current.email === claimed.email && !current.emailVerifiedAt
+        ? { ...current, emailVerifiedAt: at }
+        : null,
+  );
+  return verified ?? found.viewer;
+}
+
+/**
+ * Sign the requesting device in with a personal or mailed link. Throws
+ * `ValidationError` when the link no longer works.
+ */
+export async function redeemSignInLink(
+  store: Store,
+  token: string,
+  request: Request,
+  now = new Date(),
+): Promise<SignedIn> {
+  const found = await findSignInLink(store, token, now);
+  if (found?.link.kind === "personal") {
+    return await startSession(store, found.viewer, "link", request);
+  }
+  const viewer = await claimMailedLink(store, token, "email", now);
+  return await startSession(store, viewer, "email", request);
+}
+
+/** Confirm the address a confirmation link was mailed to. Throws like `redeemSignInLink`. */
+export async function verifyEmail(
+  store: Store,
+  token: string,
+  now = new Date(),
+): Promise<Viewer> {
+  const viewer = await claimMailedLink(store, token, "verify", now);
   await store.appendAudit({
     at: now.toISOString(),
     actor: viewer.name,
-    action: "login_request",
-    targetId: viewer.token,
-    detail: `Sign-in link requested for ${email}`,
+    action: "verify_email",
+    targetId: viewer.id,
+    detail: `Confirmed ${viewer.email}`,
   });
-  return { sent: true };
+  return viewer;
 }
 
 /**
- * Note in the audit log that a device signed in by opening a capability link
- * (`/view/<token>` or the admin link), the way in that involves no email.
- */
-export async function recordLinkSignIn(
-  store: Store,
-  viewer: Viewer,
-  userAgent: string | null,
-): Promise<void> {
-  await store.appendAudit({
-    at: new Date().toISOString(),
-    actor: viewer.name,
-    action: "login_link",
-    targetId: viewer.token,
-    ...onDevice("Signed in with their access link", userAgent),
-  });
-}
-
-/** Note in the audit log that one device signed out. */
-export async function recordSignOut(
-  store: Store,
-  viewer: Viewer,
-  userAgent: string | null,
-): Promise<void> {
-  await store.appendAudit({
-    at: new Date().toISOString(),
-    actor: viewer.name,
-    action: "logout",
-    targetId: viewer.token,
-    ...onDevice("Signed out", userAgent),
-  });
-}
-
-/**
- * Sign `viewer` out on every device: replace their token with a fresh one that
- * no device holds, and expire the old one along with any other active link for
- * the same email. Identity and preferences carry over, so signing in again by
- * email or passkey picks up where they left off. Throws `ValidationError` for a
- * viewer without an email, who would have no way back in.
+ * Sign a member out on every device and cut off every link made for them, in
+ * one write. Their calendar subscription keeps working.
+ *
+ * Passkeys stay unless `removePasskeys` is set: they open only with the
+ * owner's face, finger or screen lock, and are the easiest way back in. Someone
+ * who has lost a device others can unlock should remove them too. Throws
+ * `ValidationError` when it would leave them with no way back in.
  */
 export async function signOutEverywhere(
   store: Store,
   viewer: Viewer,
-  userAgent: string | null = null,
-  now = new Date(),
-): Promise<Viewer> {
-  const email = viewerEmail(viewer);
-  if (!email) throw new ValidationError("a profile email is required to sign out everywhere");
-  const replacement: Viewer = { ...viewer, token: randomToken() };
-  await store.upsertViewer(replacement);
-
-  const nowIso = now.toISOString();
-  for (const other of await store.listViewers()) {
-    if (other.token === replacement.token || !viewerIsActive(other)) continue;
-    if (viewerEmail(other) === email) {
-      await store.updateViewer(
-        other.token,
-        (current) => viewerIsActive(current) ? { ...current, expiredAt: nowIso } : null,
-      );
-    }
+  options: { removePasskeys?: boolean; userAgent?: string | null } = {},
+): Promise<void> {
+  const keepsPasskey = !options.removePasskeys &&
+    (await store.listPasskeys()).some((passkey) => passkey.viewerId === viewer.id);
+  if (!viewer.email && !keepsPasskey) {
+    throw new ValidationError("an email address or a passkey is required to sign back in");
   }
+  // Passkeys first: should this stop halfway, trying again finishes the job.
+  if (options.removePasskeys) await store.deletePasskeysOf(viewer.id);
+  await store.updateViewer(viewer.id, (current) => ({
+    ...current,
+    signInEpoch: signInEpoch(current) + 1,
+  }));
   await store.appendAudit({
-    at: nowIso,
+    at: new Date().toISOString(),
     actor: viewer.name,
     action: "logout_everywhere",
-    targetId: replacement.token,
-    ...onDevice("Signed out everywhere", userAgent),
+    targetId: viewer.id,
+    ...onDevice(
+      options.removePasskeys
+        ? "Signed out everywhere and removed all passkeys"
+        : "Signed out everywhere",
+      options.userAgent ?? null,
+    ),
   });
-  return replacement;
-}
-
-/**
- * Redeem a sign-in link: burn the login token and return the viewer it names,
- * so the route can set that viewer's session cookie on this device. Throws
- * `ValidationError` if the link is expired, already used, or the viewer is gone.
- */
-export async function completeLogin(
-  store: Store,
-  loginToken: LoginToken,
-  userAgent: string | null = null,
-  now = new Date(),
-): Promise<Viewer> {
-  const target = await store.getViewer(loginToken.viewerToken);
-  if (!target || !viewerIsActive(target)) {
-    throw new ValidationError("this sign-in link is no longer valid");
-  }
-
-  const nowIso = now.toISOString();
-  // Claim it in one step: of two devices opening the link at once, one gets in.
-  const claimed = await store.updateLoginToken(
-    loginToken.token,
-    (current) => loginTokenIsActive(current, now) ? { ...current, usedAt: nowIso } : null,
-  );
-  if (!claimed) throw new ValidationError("this sign-in link is invalid or has expired");
-  await store.appendAudit({
-    at: nowIso,
-    actor: target.name,
-    action: "login_complete",
-    targetId: target.token,
-    ...onDevice("Signed in via link", userAgent),
-  });
-  return target;
 }

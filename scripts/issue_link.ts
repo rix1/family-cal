@@ -1,4 +1,6 @@
-import { accessUrls, createViewer, expirePreviousViewerLinks } from "@/lib/access_links.ts";
+import { createPersonalLink } from "@/lib/login.ts";
+import { createMember, feedUrl } from "@/lib/members.ts";
+import { viewerIsActive } from "@/lib/model.ts";
 import { Store } from "@/lib/store.ts";
 import { runScript, writableDatabase } from "./target.ts";
 
@@ -9,55 +11,57 @@ function option(name: string): string | undefined {
 
 function usage(): never {
   console.error(
-    'Usage: deno task issue-link --name "Person" --email who@example.com [--groups no,dk] [--admin] [--prod] [--base-url URL]',
+    [
+      "Add a member and make their personal link:",
+      '  deno task issue-link --name "Person" [--email who@example.com] [--groups no,dk] [--admin]',
+      "Make a new personal link for someone who is already a member:",
+      "  deno task issue-link --member ID",
+      "See everyone's ID:",
+      "  deno task issue-link --list",
+      "Add --prod for the production database, and --base-url URL to change the address.",
+    ].join("\n"),
   );
   Deno.exit(1);
 }
 
-if (Deno.args.includes("--help")) usage();
+const name = option("--name");
+const memberId = option("--member");
+const listing = Deno.args.includes("--list");
+if (Deno.args.includes("--help") || (!name && !memberId && !listing)) usage();
 
 const prod = Deno.args.includes("--prod");
-const name = option("--name");
-const email = option("--email");
-if (!name || !email) usage();
-
-const groups = (option("--groups") ?? "")
-  .split(",")
-  .map((group) => group.trim())
-  .filter(Boolean);
 // In dev, .env's BASE_URL is the production origin — print links that actually
 // hit the dev server instead.
 const baseUrl = option("--base-url") ??
   (prod ? Deno.env.get("BASE_URL") ?? "http://localhost:8000" : "http://localhost:3000");
-const viewer = createViewer({
-  name,
-  email,
-  groups,
-  isAdmin: Deno.args.includes("--admin"),
-});
+
+async function list(store: Store): Promise<void> {
+  for (const viewer of await store.listViewers()) {
+    const notes = [viewer.isAdmin && "admin", !viewerIsActive(viewer) && "expired"];
+    console.log([viewer.id, viewer.name, viewer.email, ...notes].filter(Boolean).join("  "));
+  }
+}
+
+async function issue(store: Store): Promise<void> {
+  const viewer = memberId ? await store.getViewer(memberId) : await createMember(store, {
+    name: name!,
+    email: option("--email"),
+    follow: option("--groups")?.split(",") ?? "all",
+    isAdmin: Deno.args.includes("--admin"),
+  }, "issue-link");
+  if (!viewer || !viewerIsActive(viewer)) {
+    throw new Error("No active member has that ID. See --list.");
+  }
+  console.log(`Personal link for ${viewer.name} (${prod ? "PROD" : "dev"}, ID ${viewer.id}):`);
+  console.log(await createPersonalLink(store, viewer, baseUrl, "issue-link"));
+  console.log(`Calendar subscription: ${feedUrl(viewer, baseUrl)}`);
+}
 
 await runScript(async () => {
-  const store = await Store.open(
-    await writableDatabase({ action: `issue a link for ${name}` }),
-  );
+  const action = listing ? "list the members" : `make a personal link for ${name ?? memberId}`;
+  const store = await Store.open(await writableDatabase({ action }));
   try {
-    const knownGroups = new Set((await store.listGroups()).map((group) => group.key));
-    const invalidGroups = groups.filter((group) => !knownGroups.has(group));
-    if (invalidGroups.length) {
-      console.error(`Unknown groups: ${invalidGroups.join(", ")}`);
-      Deno.exit(1);
-    }
-
-    const matchingViewers = await expirePreviousViewerLinks(store, viewer);
-    await store.upsertViewer(viewer);
-    const urls = accessUrls(viewer, baseUrl);
-    console.log(`Issued ${prod ? "PROD" : "dev"} access for ${viewer.name}`);
-    if (matchingViewers.length) {
-      console.log(`Expired ${matchingViewers.length} previous link(s) for ${viewer.name}`);
-    }
-    console.log(`Calendar: ${urls.calendar}`);
-    console.log(`iCal: ${urls.ical}`);
-    if (urls.admin) console.log(`Admin: ${urls.admin}`);
+    await (listing ? list(store) : issue(store));
   } finally {
     store.close();
   }

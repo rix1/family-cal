@@ -1,6 +1,7 @@
 import { getStore } from "@/lib/db.ts";
 import { featureEnabled } from "@/lib/flags.ts";
-import { json } from "@/lib/http.ts";
+import { json, signedOutJson } from "@/lib/http.ts";
+import { mailOptions, requestEmailVerification } from "@/lib/login.ts";
 import { setNewsletterPreference } from "@/lib/newsletter.ts";
 import { ValidationError, validationMessage } from "@/lib/people.ts";
 import { sessionViewer } from "@/lib/viewer_auth.ts";
@@ -16,7 +17,7 @@ export const handler = define.handlers({
   async POST(ctx) {
     const store = await getStore();
     const viewer = await sessionViewer(ctx.req, store);
-    if (!viewer) return json({ error: "sign in with a family access link" }, 404);
+    if (!viewer) return signedOutJson();
 
     let payload: { action?: string };
     try {
@@ -28,6 +29,7 @@ export const handler = define.handlers({
     if (payload.action === "subscribe" && await featureEnabled(store, "newsletter", viewer)) {
       try {
         await setNewsletterPreference(store, viewer);
+        await requestEmailVerification(store, viewer, mailOptions(ctx));
       } catch (err) {
         if (err instanceof ValidationError) {
           return json({ error: validationMessage(err, ctx.state.locale) }, 400);
@@ -38,7 +40,7 @@ export const handler = define.handlers({
     }
     if (payload.action === "done") {
       await store.updateViewer(
-        viewer.token,
+        viewer.id,
         (current) =>
           current.welcomedAt ? null : { ...current, welcomedAt: new Date().toISOString() },
       );
@@ -46,7 +48,7 @@ export const handler = define.handlers({
     }
     if (payload.action === "dismiss-checklist") {
       await store.updateViewer(
-        viewer.token,
+        viewer.id,
         (current) =>
           current.checklistDismissedAt
             ? null

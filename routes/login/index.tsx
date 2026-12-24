@@ -2,9 +2,8 @@ import { BrandMark } from "@/components/AppHeader.tsx";
 import { LanguageToggle } from "@/islands/LanguageToggle.tsx";
 import { PasskeyButton } from "@/islands/PasskeyButton.tsx";
 import { getStore } from "@/lib/db.ts";
-import { getEmailSender } from "@/lib/email.ts";
 import { t } from "@/lib/i18n.ts";
-import { requestLogin } from "@/lib/login.ts";
+import { mailOptions, requestLogin } from "@/lib/login.ts";
 import { clientKey, RateLimiter } from "@/lib/rate_limit.ts";
 import { sessionViewer } from "@/lib/viewer_auth.ts";
 import { define } from "@/utils.ts";
@@ -13,11 +12,6 @@ import { HttpError, page } from "fresh";
 // Bound abuse of this unauthenticated endpoint without blocking a real household
 // asking for a couple of links.
 const loginLimiter = new RateLimiter({ windowMs: 10 * 60_000, max: 20 });
-
-/** Canonical public origin for emailed links: BASE_URL wins behind a proxy. */
-function baseUrl(req: Request): string {
-  return Deno.env.get("BASE_URL") ?? new URL(req.url).origin;
-}
 
 export const handlers = define.handlers({
   async GET(ctx) {
@@ -32,14 +26,10 @@ export const handlers = define.handlers({
       throw new HttpError(429, t("login.rateLimited"));
     }
     const form = await ctx.req.formData();
-    // Always neutral: never reveal whether the email is registered.
-    await requestLogin(
-      await getStore(),
-      form.get("email"),
-      baseUrl(ctx.req),
-      getEmailSender(),
-      ctx.state.locale,
-    );
+    // Never reveal whether the address is registered: the same page either way,
+    // and without waiting for the mail, since the time it takes would tell.
+    requestLogin(await getStore(), form.get("email"), mailOptions(ctx))
+      .catch((error) => console.error("Sign-in request failed:", error));
     return page({ submitted: true });
   },
 });

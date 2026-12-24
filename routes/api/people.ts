@@ -1,7 +1,7 @@
 import { getStore } from "@/lib/db.ts";
-import { NEW_BRANCH_PREFIX, PERSONAL_AFFILIATION, resolveAffiliation } from "@/lib/groups.ts";
-import { json } from "@/lib/http.ts";
-import { isPersonalGroup, viewerIsActive } from "@/lib/model.ts";
+import { resolveAffiliation } from "@/lib/groups.ts";
+import { json, signedOutJson } from "@/lib/http.ts";
+import { isPersonalGroup } from "@/lib/model.ts";
 import {
   addPerson,
   applyPeople,
@@ -11,12 +11,13 @@ import {
   validationMessage,
 } from "@/lib/people.ts";
 import type { Store } from "@/lib/store.ts";
+import { sessionViewer } from "@/lib/viewer_auth.ts";
 import { define } from "@/utils.ts";
 
 /**
- * When the form's affiliation sentinel created (or resolved to) a group the
- * client has never seen, describe it in the response so the calendar island
- * can extend its group map, follow-list and filter without a reload.
+ * When the form filed someone under a group the client doesn't follow or has
+ * never seen, describe it in the response so the calendar island can extend
+ * its group map, follow-list and filter without a reload.
  */
 async function groupForResponse(store: Store, key: string | undefined) {
   if (!key) return undefined;
@@ -30,20 +31,14 @@ async function groupForResponse(store: Store, key: string | undefined) {
   };
 }
 
-function isAffiliationSentinel(affiliation: string | undefined): boolean {
-  return affiliation === PERSONAL_AFFILIATION ||
-    Boolean(affiliation?.startsWith(NEW_BRANCH_PREFIX));
-}
-
 export const handler = define.handlers({
   // Bulk replacement (the admin editor): it deletes removed people, so unlike
   // PUT/PATCH below it stays admin-only.
   async POST(ctx) {
     const store = await getStore();
-    const viewer = await store.getViewer(ctx.params.token);
-    if (!viewer) return json({ error: "unknown link" }, 404);
-    if (!viewerIsActive(viewer)) return json({ error: "link expired" }, 410);
-    if (!viewer.isAdmin) return json({ error: "unknown link" }, 404);
+    const viewer = await sessionViewer(ctx.req, store);
+    if (!viewer) return signedOutJson();
+    if (!viewer.isAdmin) return json({ error: "administrators only" }, 403);
 
     let payload: { people?: PersonInput[] };
     try {
@@ -53,7 +48,7 @@ export const handler = define.handlers({
     }
 
     try {
-      const people = await applyPeople(store, payload.people ?? [], viewer.name);
+      const people = await applyPeople(store, payload.people ?? [], viewer);
       return json({ people });
     } catch (err) {
       if (err instanceof ValidationError) {
@@ -64,9 +59,8 @@ export const handler = define.handlers({
   },
   async PUT(ctx) {
     const store = await getStore();
-    const viewer = await store.getViewer(ctx.params.token);
-    if (!viewer) return json({ error: "unknown link" }, 404);
-    if (!viewerIsActive(viewer)) return json({ error: "link expired" }, 410);
+    const viewer = await sessionViewer(ctx.req, store);
+    if (!viewer) return signedOutJson();
 
     let payload: { person?: PersonInput };
     try {
@@ -77,13 +71,11 @@ export const handler = define.handlers({
 
     try {
       const person = payload.person ?? {};
-      // "__personal__" / "__new__:<label>" create the target group first.
-      const sentinel = isAffiliationSentinel(person.affiliation);
-      person.affiliation = await resolveAffiliation(store, viewer, person.affiliation);
-      const saved = await addPerson(store, person, viewer.name);
+      const target = await resolveAffiliation(store, viewer, person.affiliation);
+      const saved = await addPerson(store, { ...person, affiliation: target.key }, target.viewer);
       return json({
         person: saved,
-        group: sentinel ? await groupForResponse(store, person.affiliation) : undefined,
+        group: target.isNew ? await groupForResponse(store, target.key) : undefined,
       });
     } catch (err) {
       if (err instanceof ValidationError) {
@@ -94,9 +86,8 @@ export const handler = define.handlers({
   },
   async PATCH(ctx) {
     const store = await getStore();
-    const viewer = await store.getViewer(ctx.params.token);
-    if (!viewer) return json({ error: "unknown link" }, 404);
-    if (!viewerIsActive(viewer)) return json({ error: "link expired" }, 410);
+    const viewer = await sessionViewer(ctx.req, store);
+    if (!viewer) return signedOutJson();
 
     let payload: { id?: string; person?: PersonInput };
     try {
@@ -108,12 +99,16 @@ export const handler = define.handlers({
     if (!payload.id) return json({ error: "person id is required" }, 400);
     try {
       const person = payload.person ?? {};
-      const sentinel = isAffiliationSentinel(person.affiliation);
-      person.affiliation = await resolveAffiliation(store, viewer, person.affiliation);
-      const saved = await updatePerson(store, payload.id, person, viewer.name);
+      const target = await resolveAffiliation(store, viewer, person.affiliation);
+      const saved = await updatePerson(
+        store,
+        payload.id,
+        { ...person, affiliation: target.key },
+        target.viewer,
+      );
       return json({
         person: saved,
-        group: sentinel ? await groupForResponse(store, person.affiliation) : undefined,
+        group: target.isNew ? await groupForResponse(store, target.key) : undefined,
       });
     } catch (err) {
       if (err instanceof ValidationError) {

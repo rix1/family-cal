@@ -20,3 +20,11 @@ export function environment(): Environment {
 export function isDev(): boolean {
   return Deno.env.get("ENVIRONMENT") === "DEV";
 }
+
+/**
+ * Where the outside world reaches the app, for links that leave it. BASE_URL
+ * wins: behind a proxy the request itself says http and an internal host.
+ */
+export function publicOrigin(requestUrl: URL): string {
+  return Deno.env.get("BASE_URL") ?? requestUrl.origin;
+}

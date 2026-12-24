@@ -1,15 +1,16 @@
 import { BrandMark } from "@/components/AppHeader.tsx";
 import { GroupPicker } from "@/components/GroupPicker.tsx";
-import { createViewer } from "@/lib/access_links.ts";
+import { visibleGroups } from "@/lib/access.ts";
 import { getStore } from "@/lib/db.ts";
+import { normalizeEmail } from "@/lib/email.ts";
 import { t } from "@/lib/i18n.ts";
-import { emailInUse } from "@/lib/login.ts";
-import { redeemInvite } from "@/lib/invites.ts";
+import { mailOptions, requestEmailVerification } from "@/lib/login.ts";
+import { followFromKeys, joinThroughInvite } from "@/lib/members.ts";
 import { inviteIsActive, isPersonalGroup } from "@/lib/model.ts";
 import { featureEnabled } from "@/lib/flags.ts";
-import { normalizeEmail } from "@/lib/newsletter.ts";
 import { memberNamesByGroup, ValidationError } from "@/lib/people.ts";
 import { clientKey, RateLimiter } from "@/lib/rate_limit.ts";
+import { startSession } from "@/lib/viewer_auth.ts";
 import { define } from "@/utils.ts";
 import { HttpError, page } from "fresh";
 
@@ -30,14 +31,14 @@ async function inviteData(token: string) {
 
 export const handlers = define.handlers({
   async GET(ctx) {
-    const { store, invite } = await inviteData(ctx.params.token);
+    const { store } = await inviteData(ctx.params.token);
     const [groups, people] = await Promise.all([store.listGroups(), store.listPeople()]);
     // Newcomers can follow branches and shared lists; unlisted lists stay private.
-    const offered = groups.filter((group) => !isPersonalGroup(group) || group.listed);
+    const offered = visibleGroups(groups);
+    const keys = new Set(offered.map((group) => group.key));
     return page({
-      invite,
       groups: offered,
-      members: memberNamesByGroup(people),
+      members: memberNamesByGroup(people.filter((person) => keys.has(person.affiliation))),
       newsletter: await featureEnabled(store, "newsletter", null),
     });
   },
@@ -45,55 +46,45 @@ export const handlers = define.handlers({
     if (!signupLimiter.check(clientKey(ctx.req, ctx.info)).allowed) {
       throw new HttpError(429, t("invite.error.rateLimited"));
     }
-    const { store, invite } = await inviteData(ctx.params.token);
+    const { store } = await inviteData(ctx.params.token);
     const form = await ctx.req.formData();
     const name = String(form.get("name") ?? "").trim();
     if (!name) throw new HttpError(400, t("invite.error.nameRequired"));
 
-    let email: string;
+    // Optional, and a couple may share one.
+    const email = String(form.get("email") ?? "").trim();
     try {
-      email = normalizeEmail(form.get("email"));
+      if (email) normalizeEmail(email);
     } catch (error) {
       if (error instanceof ValidationError) {
         throw new HttpError(400, t("invite.error.invalidEmail"));
       }
       throw error;
     }
-    // Email identifies you for magic-link sign-in, so it must be unique.
-    if (await emailInUse(store, email)) {
-      throw new HttpError(400, t("invite.error.emailInUse"));
-    }
 
     // Same set the GET offered — an unlisted personal key is invalid here.
-    const knownGroups = new Set(
-      (await store.listGroups())
-        .filter((group) => !isPersonalGroup(group) || group.listed)
-        .map((group) => group.key),
-    );
+    const offered = visibleGroups(await store.listGroups());
+    const knownGroups = new Set(offered.map((group) => group.key));
     const groups = form.getAll("groups").map(String);
     if (groups.some((group) => !knownGroups.has(group))) {
       throw new HttpError(400, t("invite.error.invalidGroups"));
     }
 
-    // Self-chosen names are untrusted, so we do NOT expire existing same-named
-    // viewers here (that would let a redeemer lock out an admin). Each signup is
-    // an independent capability; the viewer token makes the audit entry unambiguous.
-    const viewer = createViewer({ name, email, groups, isAdmin: invite.isAdmin });
-    if (!await redeemInvite(store, invite.token, viewer)) {
-      throw new HttpError(410, t("invite.error.expired"));
-    }
-    await store.appendAudit({
-      at: new Date().toISOString(),
-      actor: name,
-      action: "accept_invite",
-      targetId: viewer.token,
-      detail: `Joined through invite ${invite.token} as viewer ${viewer.token}`,
-      groups,
+    const viewer = await joinThroughInvite(store, ctx.params.token, {
+      name,
+      email,
+      follow: followFromKeys(groups, offered),
     });
-    // welcome=1 rides along to /calendar/ and triggers the one-time welcome tour.
+    if (!viewer) throw new HttpError(410, t("invite.error.expired"));
+    // They shouldn't have to wait for the mail server to get in.
+    requestEmailVerification(store, viewer, mailOptions(ctx))
+      .catch((error) => console.error("Confirmation mail failed:", error));
+
+    // welcome=1 triggers the one-time welcome tour.
+    const { cookie } = await startSession(store, viewer, "invite", ctx.req);
     return new Response(null, {
       status: 303,
-      headers: { location: `/view/${encodeURIComponent(viewer.token)}?welcome=1` },
+      headers: { location: "/calendar/?welcome=1", "set-cookie": cookie },
     });
   },
 });
@@ -147,7 +138,14 @@ export default define.page<typeof handlers>(({ data }) => (
               {t("invite.groupsHint")}
             </p>
             <div class="mt-3">
-              <GroupPicker groups={data.groups} members={data.members} />
+              <GroupPicker
+                groups={data.groups}
+                members={data.members}
+                // The whole family, unless they choose otherwise.
+                selected={data.groups
+                  .filter((group) => !isPersonalGroup(group))
+                  .map((group) => group.key)}
+              />
             </div>
           </fieldset>
 

@@ -6,14 +6,18 @@
  */
 
 import { render } from "@deno/gfm";
+import { accessibleKeys } from "./access.ts";
 import { observedDay, pad2, splitDate } from "./dates.ts";
 import { flagStage, type Stage, stageCovers } from "./flags.ts";
+import { normalizeEmail } from "./email.ts";
+import { mailAddress } from "./members.ts";
 import { fillNewsletterEmail } from "./newsletter_email.ts";
 import type { IntroWriter, WriteEvent } from "./intro_writer.ts";
 import { stripReasoning } from "./intro_writer.ts";
 import {
   type EventKind,
   type FamilyEvent,
+  type GroupInfo,
   type NewsletterDraft,
   type Person,
   type Viewer,
@@ -23,18 +27,6 @@ import { ValidationError } from "./people.ts";
 import type { Store } from "./store.ts";
 
 export { osloToday } from "./dates.ts";
-
-// --- Email ---
-
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-export function normalizeEmail(value: unknown): string {
-  const email = typeof value === "string" ? value.trim().toLowerCase() : "";
-  if (!EMAIL.test(email)) {
-    throw new ValidationError(`invalid email "${String(value)}"`, { key: "validation.email" });
-  }
-  return email;
-}
 
 // --- Months ---
 
@@ -74,13 +66,14 @@ export function segmentKey(groups: string[]): string {
 }
 
 /**
- * Active members who signed up and whom the newsletter's launch stage covers.
+ * Active members who signed up, have confirmed the address it goes to, and
+ * whom the newsletter's launch stage covers.
  * Every list of recipients starts here, so nobody outside the stage is drafted
  * for or mailed, even if they signed up while it was open to everyone.
  */
 export function activeSubscribers(viewers: Viewer[], stage: Stage): Viewer[] {
   return viewers.filter((viewer) =>
-    viewerIsActive(viewer) && viewer.newsletter && stageCovers(stage, viewer)
+    viewerIsActive(viewer) && viewer.newsletter && mailAddress(viewer) && stageCovers(stage, viewer)
   );
 }
 
@@ -90,11 +83,20 @@ export interface Segment {
   subscribers: Viewer[];
 }
 
-/** Distinct normalized group combinations among active subscribers. */
-export function subscriberSegments(viewers: Viewer[], stage: Stage): Segment[] {
+/** A member's segment: the groups they have access to. */
+export function viewerSegment(viewer: Viewer, allGroups: GroupInfo[]): string {
+  return segmentKey([...accessibleKeys(viewer, allGroups)]);
+}
+
+/** Distinct combinations of accessible groups among active subscribers. */
+export function subscriberSegments(
+  viewers: Viewer[],
+  stage: Stage,
+  allGroups: GroupInfo[],
+): Segment[] {
   const segments = new Map<string, Segment>();
   for (const viewer of activeSubscribers(viewers, stage)) {
-    const groups = canonicalGroups(viewer.groups);
+    const groups = canonicalGroups([...accessibleKeys(viewer, allGroups)]);
     const key = segmentKey(groups);
     const segment = segments.get(key) ?? { key, groups, subscribers: [] };
     segment.subscribers.push(viewer);
@@ -108,9 +110,10 @@ export function draftRecipients(
   viewers: Viewer[],
   draft: NewsletterDraft,
   stage: Stage,
+  allGroups: GroupInfo[],
 ): Viewer[] {
   return activeSubscribers(viewers, stage).filter(
-    (viewer) => segmentKey(viewer.groups) === draft.segment,
+    (viewer) => viewerSegment(viewer, allGroups) === draft.segment,
   );
 }
 
@@ -598,14 +601,15 @@ export async function generateDraftsForMonth(
   actor: string,
   introWriter?: IntroWriter | null,
 ): Promise<NewsletterDraft[]> {
-  const [viewers, people, events, stage] = await Promise.all([
+  const [viewers, groups, people, events, stage] = await Promise.all([
     store.listViewers(),
+    store.listGroups(),
     store.listPeople(),
     store.listEvents(),
     flagStage(store, "newsletter"),
   ]);
   const created: NewsletterDraft[] = [];
-  for (const segment of subscriberSegments(viewers, stage)) {
+  for (const segment of subscriberSegments(viewers, stage, groups)) {
     const draft = await createSegmentDraft(
       store,
       month,
@@ -655,8 +659,9 @@ export async function generateMissingDrafts(
  * auto-generated.
  */
 export async function missingSegments(store: Store, month: MonthRef): Promise<Segment[]> {
-  const [viewers, people, events, drafts, stage] = await Promise.all([
+  const [viewers, groups, people, events, drafts, stage] = await Promise.all([
     store.listViewers(),
+    store.listGroups(),
     store.listPeople(),
     store.listEvents(),
     store.listNewsletterDrafts(),
@@ -666,7 +671,7 @@ export async function missingSegments(store: Store, month: MonthRef): Promise<Se
   const existing = new Set(
     drafts.filter((draft) => draft.month === key).map((draft) => draft.segment),
   );
-  return subscriberSegments(viewers, stage).filter((segment) =>
+  return subscriberSegments(viewers, stage, groups).filter((segment) =>
     !existing.has(segment.key) && (
       birthdaysForMonth(people, month, segment.groups).length ||
       monthRemembrances(people, month, segment.groups).length ||
@@ -826,18 +831,16 @@ export function newsletterProfileUrl(): string {
 // --- Subscription preferences ---
 
 /**
- * Subscribe the viewer to the monthly email at their profile address. The digest
- * audience follows the viewer's groups, so there is nothing to choose here — it's
- * a plain opt-in. No-op-friendly: re-subscribing just refreshes `updatedAt`.
+ * Subscribe the viewer to the monthly email. It goes to their own address, once
+ * confirmed, and covers the groups they have access to, so there is nothing to
+ * choose here. Subscribing again just refreshes `updatedAt`.
  */
 export async function setNewsletterPreference(store: Store, viewer: Viewer): Promise<Viewer> {
   const email = normalizeEmail(viewer.email);
-
   const now = new Date().toISOString();
-  const next = await store.updateViewer(viewer.token, (current) => ({
+  const next = await store.updateViewer(viewer.id, (current) => ({
     ...current,
     newsletter: {
-      email,
       subscribedAt: current.newsletter?.subscribedAt ?? now,
       updatedAt: now,
     },
@@ -863,7 +866,7 @@ export async function clearNewsletterPreference(
   actor = viewer.name,
 ): Promise<Viewer> {
   if (!viewer.newsletter) return viewer;
-  const next = await store.updateViewer(viewer.token, ({ newsletter: _, ...rest }) => rest);
+  const next = await store.updateViewer(viewer.id, ({ newsletter: _, ...rest }) => rest);
   if (!next) throw new ValidationError("viewer not found");
   await store.appendAudit({
     at: new Date().toISOString(),

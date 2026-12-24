@@ -1,8 +1,8 @@
+import { adminViewer } from "../lib/admin_auth.ts";
 import { deviceLabel } from "../lib/audit.ts";
 import { closeStoreForTests, getStore } from "../lib/db.ts";
 import { signOutEverywhere } from "../lib/login.ts";
 import type { Viewer } from "../lib/model.ts";
-import { viewerIsActive } from "../lib/model.ts";
 import {
   ChallengeStore,
   declinePasskeyOffer,
@@ -15,9 +15,11 @@ import {
   relyingParty,
   removePasskey,
 } from "../lib/passkeys.ts";
+import { hashToken } from "../lib/tokens.ts";
+import { sessionViewer } from "../lib/viewer_auth.ts";
 import { assert, assertEquals, assertRejects } from "./asserts.ts";
 import { FakeAuthenticator } from "./fake_authenticator.ts";
-import { memoryStore, populateTestStore } from "./fixtures.ts";
+import { member, memoryStore, populateTestStore, withCookie } from "./fixtures.ts";
 
 Deno.env.set("KV_PATH", ":memory:");
 
@@ -30,23 +32,20 @@ const offerRoute = await import("../routes/login/passkey.tsx");
 const RP = { id: "fam.example", origin: "https://fam.example" };
 const CONTEXT = { origin: RP.origin, rpId: RP.id };
 
-const KARI: Viewer = {
-  token: "kari-token",
-  name: "Kari Berg",
-  email: "kari@example.com",
-  groups: ["no"],
-  isAdmin: false,
-};
-const OLA: Viewer = {
-  token: "ola-token",
-  name: "Ola Berg",
-  email: "ola@example.com",
-  groups: ["no"],
-  isAdmin: false,
-};
+const KARI = member("kari", "Kari Berg", { email: "kari@example.com" });
+// No email: a passkey is about the person, not their address.
+const ODD = member("odd", "Odd Berg");
+
+/** A sign-in request from an iPhone that isn't signed in. */
+function phone(): Request {
+  return new Request("https://fam.example/auth/passkey", {
+    method: "POST",
+    headers: { "user-agent": "Mozilla/5.0 (iPhone)" },
+  });
+}
 
 async function setup() {
-  return { store: await memoryStore([], [], [KARI, OLA]), challenges: new ChallengeStore() };
+  return { store: await memoryStore([], [], [KARI, ODD]), challenges: new ChallengeStore() };
 }
 
 /** Register `authenticator` for `viewer` the way the profile page does. */
@@ -71,41 +70,53 @@ async function assertion(
 }
 
 for (const algorithm of ["ES256", "RS256"] as const) {
-  Deno.test(`a registered ${algorithm} passkey signs its owner in on their existing session`, async () => {
+  Deno.test(`a registered ${algorithm} passkey signs its owner in`, async () => {
     const env = await setup();
     const authenticator = await FakeAuthenticator.create(algorithm);
     const passkey = await enroll(env, KARI, authenticator);
     assertEquals(passkey.id, authenticator.id);
-    assertEquals(passkey.email, "kari@example.com");
+    assertEquals(passkey.viewerId, "kari");
     assertEquals(passkey.label, "iPhone");
     assertEquals(passkey.transports, ["internal", "hybrid"]);
 
-    const viewer = await loginWithPasskey(
+    const { viewer, cookie } = await loginWithPasskey(
       env.store,
       RP,
       await assertion(env, authenticator),
-      "Mozilla/5.0 (iPhone)",
+      phone(),
       env.challenges,
     );
-    // Same token as a magic link grants: other devices stay signed in.
-    assertEquals(viewer.token, "kari-token");
-    assert(viewerIsActive((await env.store.getViewer("kari-token"))!));
+    assertEquals(viewer.id, "kari");
+    assertEquals((await env.store.listSessions()).filter((s) => s.viewerId === "kari").length, 2);
+    assertEquals((await sessionViewer(withCookie(cookie), env.store))?.id, "kari");
     assert((await env.store.getPasskey(passkey.id))?.lastUsedAt);
     const entry = (await env.store.listAudit())[0];
     assertEquals(entry.action, "login_passkey");
     assertEquals(entry.detail, "Signed in with a passkey (iPhone)");
 
-    // The passkey follows the email, so it is the way back in after signing
-    // out everywhere, and it grants the replacement token.
-    const replacement = await signOutEverywhere(env.store, viewer);
+    // The passkey is the way back in after signing out everywhere.
+    await signOutEverywhere(env.store, viewer);
+    assertEquals(await sessionViewer(withCookie(cookie), env.store), null);
     const again = await loginWithPasskey(
       env.store,
       RP,
       await assertion(env, authenticator),
-      null,
+      phone(),
       env.challenges,
     );
-    assertEquals(again.token, replacement.token);
+    assertEquals((await sessionViewer(withCookie(again.cookie), env.store))?.id, "kari");
+
+    // Unless they asked for it to go too.
+    await signOutEverywhere(env.store, again.viewer, { removePasskeys: true });
+    await assertRejects(async () =>
+      loginWithPasskey(
+        env.store,
+        RP,
+        await assertion(env, authenticator),
+        phone(),
+        env.challenges,
+      )
+    );
   });
 }
 
@@ -114,8 +125,8 @@ Deno.test("a passkey assertion can't be replayed", async () => {
   const authenticator = await FakeAuthenticator.create();
   await enroll(env, KARI, authenticator);
   const response = await assertion(env, authenticator);
-  await loginWithPasskey(env.store, RP, response, null, env.challenges);
-  await assertRejects(() => loginWithPasskey(env.store, RP, response, null, env.challenges));
+  await loginWithPasskey(env.store, RP, response, phone(), env.challenges);
+  await assertRejects(() => loginWithPasskey(env.store, RP, response, phone(), env.challenges));
 });
 
 Deno.test("passkey sign-in rejects the wrong origin, site, signature or challenge", async () => {
@@ -123,7 +134,7 @@ Deno.test("passkey sign-in rejects the wrong origin, site, signature or challeng
   const authenticator = await FakeAuthenticator.create();
   await enroll(env, KARI, authenticator);
   const login = (response: unknown, now?: Date) =>
-    loginWithPasskey(env.store, RP, response, null, env.challenges, now);
+    loginWithPasskey(env.store, RP, response, phone(), env.challenges, now);
 
   // Signed on a look-alike site.
   await assertRejects(async () =>
@@ -149,18 +160,17 @@ Deno.test("passkey sign-in rejects the wrong origin, site, signature or challeng
     login(await assertion(env, authenticator), new Date(Date.now() + 6 * 60_000))
   );
 
-  // None of that signed anyone in or disturbed the real session.
-  assert(viewerIsActive((await env.store.getViewer("kari-token"))!));
-  assertEquals((await env.store.listViewers()).length, 2);
+  // None of that signed anyone in: only the sessions they came with are there.
+  assertEquals((await env.store.listSessions()).length, 2);
 });
 
-Deno.test("a passkey stops working once its owner has no active link", async () => {
+Deno.test("a passkey stops working once its owner has no access", async () => {
   const env = await setup();
   const authenticator = await FakeAuthenticator.create();
   await enroll(env, KARI, authenticator);
   await env.store.upsertViewer({ ...KARI, expiredAt: new Date().toISOString() });
   await assertRejects(async () =>
-    loginWithPasskey(env.store, RP, await assertion(env, authenticator), null, env.challenges)
+    loginWithPasskey(env.store, RP, await assertion(env, authenticator), phone(), env.challenges)
   );
 });
 
@@ -169,7 +179,7 @@ Deno.test("a registration challenge only works for the viewer it was issued to",
   const authenticator = await FakeAuthenticator.create();
   const options = await registrationOptions(env.store, KARI, RP, env.challenges);
   const response = await authenticator.register({ ...CONTEXT, challenge: options.challenge });
-  await assertRejects(() => registerPasskey(env.store, OLA, RP, response, null, env.challenges));
+  await assertRejects(() => registerPasskey(env.store, ODD, RP, response, null, env.challenges));
   // …and the attempt burned it, so Kari's own retry needs a new one.
   await assertRejects(() => registerPasskey(env.store, KARI, RP, response, null, env.challenges));
   assertEquals(await env.store.listPasskeys(), []);
@@ -179,8 +189,8 @@ Deno.test("a credential ID can't be registered twice", async () => {
   const env = await setup();
   const authenticator = await FakeAuthenticator.create();
   await enroll(env, KARI, authenticator);
-  await assertRejects(() => enroll(env, OLA, authenticator));
-  assertEquals((await env.store.getPasskey(authenticator.id))?.email, "kari@example.com");
+  await assertRejects(() => enroll(env, ODD, authenticator));
+  assertEquals((await env.store.getPasskey(authenticator.id))?.viewerId, "kari");
 });
 
 Deno.test("a second passkey shares the user handle and excludes the first", async () => {
@@ -193,13 +203,13 @@ Deno.test("a second passkey shares the user handle and excludes the first", asyn
   const second = await enroll(env, KARI, await FakeAuthenticator.create());
   assertEquals(second.userHandle, first.userHandle);
   assertEquals((await passkeysFor(env.store, KARI)).length, 2);
-  assertEquals(await passkeysFor(env.store, OLA), []);
+  assertEquals(await passkeysFor(env.store, ODD), []);
 });
 
 Deno.test("removePasskey only removes the viewer's own passkeys", async () => {
   const env = await setup();
   const passkey = await enroll(env, KARI, await FakeAuthenticator.create());
-  await assertRejects(() => removePasskey(env.store, OLA, passkey.id));
+  await assertRejects(() => removePasskey(env.store, ODD, passkey.id));
   assert(await env.store.getPasskey(passkey.id));
   await removePasskey(env.store, KARI, passkey.id);
   assertEquals(await env.store.getPasskey(passkey.id), null);
@@ -208,16 +218,15 @@ Deno.test("removePasskey only removes the viewer's own passkeys", async () => {
 Deno.test("the passkey offer is due until the viewer has one or declines", async () => {
   const state = await setup();
   assert(await passkeyOfferDue(state.store, KARI));
-  assert(!await passkeyOfferDue(state.store, { ...KARI, email: "" }));
 
   const passkey = await enroll(state, KARI, await FakeAuthenticator.create());
   assert(!await passkeyOfferDue(state.store, KARI));
-  assert(await passkeyOfferDue(state.store, OLA));
+  assert(await passkeyOfferDue(state.store, ODD));
   await removePasskey(state.store, KARI, passkey.id);
   assert(await passkeyOfferDue(state.store, KARI));
 
   await declinePasskeyOffer(state.store, KARI);
-  assert(!await passkeyOfferDue(state.store, (await state.store.getViewer(KARI.token))!));
+  assert(!await passkeyOfferDue(state.store, (await state.store.getViewer(KARI.id))!));
 });
 
 Deno.test("deviceLabel names common devices and stays empty otherwise", () => {
@@ -285,7 +294,7 @@ Deno.test("passkey routes: add on the profile, sign in from the login page, remo
     const anonymous = await registerRoute.handler.POST(
       post("/api/passkeys", { action: "options" }),
     );
-    assertEquals(anonymous.status, 404);
+    assertEquals(anonymous.status, 401);
 
     const cookie = "family_viewer=admin";
     const creation = await (await registerRoute.handler.POST(
@@ -313,7 +322,7 @@ Deno.test("passkey routes: add on the profile, sign in from the login page, remo
     assertEquals(garbage.status, 400);
     assert((await garbage.json()).error);
 
-    // Signing in sets both cookies for the admin's existing token.
+    // Signing in gives this device a session, with the admin's permissions.
     const request = await (await loginRoute.handler.POST(
       post("/auth/passkey", { action: "options" }),
     )).json();
@@ -328,9 +337,8 @@ Deno.test("passkey routes: add on the profile, sign in from the login page, remo
     assertEquals(signedIn.status, 200);
     assertEquals(await signedIn.json(), { redirect: "/calendar/" });
     const cookies = signedIn.headers.getSetCookie().map((value) => value.split(";")[0]);
-    assertEquals(cookies.length, 2);
-    assertEquals(cookies, ["family_viewer=admin", "family_admin=admin"]);
-    assert(viewerIsActive((await store.getViewer("admin"))!));
+    assertEquals(cookies.length, 1);
+    assertEquals((await adminViewer(withCookie(cookies[0]), store))?.id, "admin");
 
     // Removing it from the profile ends passkey sign-in.
     const form = new FormData();
@@ -347,7 +355,7 @@ Deno.test("passkey routes: add on the profile, sign in from the login page, remo
     assertEquals(removed.headers.get("location"), "/profile/?saved=passkey-removed");
     assertEquals(await store.listPasskeys(), []);
 
-    // «Logg ut overalt» clears this device's cookies and retires the token.
+    // «Logg ut overalt» clears this device's cookies and ends every session.
     const everywhere = new FormData();
     everywhere.set("action", "sign-out-everywhere");
     const signOutReq = new Request(`${ORIGIN}/profile/`, {
@@ -363,11 +371,8 @@ Deno.test("passkey routes: add on the profile, sign in from the login page, remo
       signedOut.headers.getSetCookie().map((value) => value.split(";")[0]),
       ["family_viewer=", "family_admin="],
     );
-    assert(!viewerIsActive((await store.getViewer("admin"))!));
-    const replacement = (await store.listViewers()).find(
-      (viewer) => viewer.email === "admin@example.com" && viewerIsActive(viewer),
-    );
-    assert(replacement && replacement.token !== "admin" && replacement.isAdmin);
+    assertEquals(await adminViewer(withCookie(cookies[0]), store), null);
+    assertEquals(await adminViewer(withCookie(cookie), store), null);
   } finally {
     await closeStoreForTests();
     if (saved !== undefined) Deno.env.set("BASE_URL", saved);
@@ -381,15 +386,17 @@ Deno.test("an emailed sign-in lands on the passkey offer until it is declined", 
 
     /** Redeem a fresh emailed link for the admin; returns where it lands and the session cookie. */
     const emailSignIn = async (token: string) => {
-      await store.upsertLoginToken({
-        token,
+      await store.upsertSignInLink({
+        id: await hashToken(token),
+        viewerId: "admin",
+        kind: "email",
         email: "admin@example.com",
-        viewerToken: "admin",
+        epoch: 0,
         createdAt: new Date().toISOString(),
         expiresAt: new Date(Date.now() + 60_000).toISOString(),
       });
-      const req = new Request(`${ORIGIN}/auth/login/${token}`);
-      const res = await emailLinkRoute.handlers.GET(
+      const req = new Request(`${ORIGIN}/auth/login/${token}`, { method: "POST" });
+      const res = await emailLinkRoute.handlers.POST(
         { req, url: new URL(req.url), params: { token } } as never,
       );
       const session = res.headers.getSetCookie()[0].split(";")[0];
@@ -404,7 +411,7 @@ Deno.test("an emailed sign-in lands on the passkey offer until it is declined", 
     };
 
     const first = await emailSignIn("first-link");
-    assertEquals(first.session, "family_viewer=admin");
+    assertEquals((await sessionViewer(withCookie(first.session), store))?.id, "admin");
     assertEquals(first.location, "/login/passkey");
 
     // The offer is for the signed-in only.

@@ -1,6 +1,7 @@
 import { AdminShell } from "@/components/AdminShell.tsx";
 import { Editor } from "@/islands/Editor.tsx";
 import { adminDenied, adminViewer } from "@/lib/admin_auth.ts";
+import { othersPrivateKeys } from "@/lib/access.ts";
 import { getStore } from "@/lib/db.ts";
 import { define } from "@/utils.ts";
 import { page } from "fresh";
@@ -11,9 +12,10 @@ export const handlers = define.handlers({
     const viewer = await adminViewer(ctx.req, store);
     if (!viewer) return adminDenied();
     const [groups, people] = await Promise.all([store.listGroups(), store.listPeople()]);
+    const hidden = othersPrivateKeys(viewer, groups);
     return page({
-      groups,
-      people,
+      groups: groups.filter((group) => !hidden.has(group.key)),
+      people: people.filter((person) => !hidden.has(person.affiliation)),
       viewer,
       focusPersonId: ctx.url.searchParams.get("person") ?? "",
     });
@@ -32,8 +34,8 @@ export default define.page<typeof handlers>(({ data }) => (
         groups={data.groups}
         people={data.people}
         viewerName={data.viewer.name}
-        calendarUrl={`/view/${data.viewer.token}`}
-        saveUrl={`/api/people/${data.viewer.token}`}
+        calendarUrl="/calendar/"
+        saveUrl="/api/people"
         focusPersonId={data.focusPersonId}
         embedded
       />

@@ -11,6 +11,7 @@ import { getStore } from "@/lib/db.ts";
 import { getEmailSender } from "@/lib/email.ts";
 import { flagStage } from "@/lib/flags.ts";
 import { getIntroWriter } from "@/lib/intro_writer.ts";
+import { mailAddress } from "@/lib/members.ts";
 import {
   draftRecipients,
   newsletterProfileUrl,
@@ -51,7 +52,12 @@ export const handlers = define.handlers({
     const draft = await store.getNewsletterDraft(draftIdParam(ctx.params.id));
     if (!draft) throw new HttpError(404, "Newsletter draft was not found.");
     const stage = await flagStage(store, "newsletter");
-    const recipients = draftRecipients(await store.listViewers(), draft, stage);
+    const recipients = draftRecipients(
+      await store.listViewers(),
+      draft,
+      stage,
+      await store.listGroups(),
+    );
     return page({
       viewer,
       stage,
@@ -59,7 +65,7 @@ export const handlers = define.handlers({
       draft,
       recipients: recipients.map((recipient) => ({
         name: recipient.name,
-        email: recipient.newsletter!.email,
+        email: mailAddress(recipient)!,
       })),
       emailHtml: renderNewsletterEmail(draft, newsletterProfileUrl()),
       saved: ctx.url.searchParams.get("saved") === "1",

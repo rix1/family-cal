@@ -3,8 +3,10 @@ import { ConfirmPopover } from "@/components/ConfirmPopover.tsx";
 import { FeatureStageNote } from "@/components/FeatureStageNote.tsx";
 import { Toast } from "@/islands/Toast.tsx";
 import { adminDenied, adminViewer } from "@/lib/admin_auth.ts";
+import { accessibleKeys } from "@/lib/access.ts";
 import { getStore } from "@/lib/db.ts";
 import { flagStage } from "@/lib/flags.ts";
+import { mailAddress } from "@/lib/members.ts";
 import {
   activeSubscribers,
   addMonths,
@@ -37,8 +39,9 @@ export const handlers = define.handlers({
     const store = await getStore();
     const viewer = await adminViewer(ctx.req, store);
     if (!viewer) return adminDenied();
-    const [viewers, drafts, stage] = await Promise.all([
+    const [viewers, groups, drafts, stage] = await Promise.all([
       store.listViewers(),
+      store.listGroups(),
       store.listNewsletterDrafts(),
       flagStage(store, "newsletter"),
     ]);
@@ -50,12 +53,12 @@ export const handlers = define.handlers({
       stage,
       waiting: activeSubscribers(viewers, "everyone").length - subscribers.length,
       subscribers: subscribers.map((subscriber) => ({
-        token: subscriber.token,
+        id: subscriber.id,
         name: subscriber.name,
-        email: subscriber.newsletter!.email,
-        segment: segmentKey(subscriber.groups),
+        email: mailAddress(subscriber)!,
+        segment: segmentKey([...accessibleKeys(subscriber, groups)]),
       })),
-      segments: subscriberSegments(viewers, stage).map((segment) => ({
+      segments: subscriberSegments(viewers, stage, groups).map((segment) => ({
         key: segment.key,
         subscriberCount: segment.subscribers.length,
       })),
@@ -108,8 +111,7 @@ export const handlers = define.handlers({
     }
 
     if (action === "unsubscribe") {
-      const token = String(form.get("token") ?? "");
-      const subscriber = await store.getViewer(token);
+      const subscriber = await store.getViewer(String(form.get("viewer") ?? ""));
       if (!subscriber) throw new HttpError(400, "Subscriber not found.");
       await clearNewsletterPreference(store, subscriber, viewer.name);
       return new Response(null, {
@@ -303,7 +305,7 @@ export default define.page<typeof handlers>(({ data }) => (
                   <td class="text-ink-2">{subscriber.segment}</td>
                   <td class="text-right">
                     <ConfirmPopover
-                      id={`confirm-unsub-${subscriber.token}`}
+                      id={`confirm-unsub-${subscriber.id}`}
                       triggerClass="inline-flex size-11 items-center justify-center rounded-md text-ink-3 transition hover:bg-danger-soft hover:text-danger"
                       triggerLabel={`Remove ${subscriber.name} from the newsletter`}
                       message={`Remove ${subscriber.name} from the newsletter? They stop receiving it until they subscribe again.`}
@@ -324,7 +326,7 @@ export default define.page<typeof handlers>(({ data }) => (
                       }
                     >
                       <input type="hidden" name="action" value="unsubscribe" />
-                      <input type="hidden" name="token" value={subscriber.token} />
+                      <input type="hidden" name="viewer" value={subscriber.id} />
                     </ConfirmPopover>
                   </td>
                 </tr>

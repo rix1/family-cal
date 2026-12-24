@@ -16,18 +16,21 @@ import type {
   FeedActivity,
   GroupInfo,
   Invite,
-  LoginToken,
   NewsletterDraft,
   Passkey,
   Person,
+  Session,
+  SignInLink,
   Viewer,
 } from "./model.ts";
+import { requireCurrentSchema, upgradeSchema } from "./upgrade.ts";
 
 const PEOPLE = "people";
 const GROUPS = "groups";
-const VIEWERS = "viewers";
+const MEMBERS = "members";
+const SESSIONS = "sessions";
+const SIGN_IN_LINKS = "sign_in_links";
 const INVITES = "invites";
-const LOGIN_TOKENS = "login_tokens";
 const PASSKEYS = "passkeys";
 const EVENTS = "events";
 const AUDIT = "audit";
@@ -41,6 +44,15 @@ export type Change<T> = (current: T) => T | null;
 /** Far more than a family can collide; a bound so a bug can't spin forever. */
 const MAX_ATTEMPTS = 100;
 
+/**
+ * Lets the database drop records that have run out (`expiresAt`) by itself, a
+ * day late. Whoever reads one still checks the time; this is only tidying.
+ */
+function forgetAfter({ expiresAt }: { expiresAt?: string }): { expireIn?: number } {
+  if (!expiresAt) return {};
+  return { expireIn: Math.max(1, new Date(expiresAt).getTime() - Date.now() + 24 * 60 * 60_000) };
+}
+
 export class Store {
   #kv: Deno.Kv;
   #auditCount = 0;
@@ -49,9 +61,20 @@ export class Store {
     this.#kv = kv;
   }
 
-  /** Open a database file, or ":memory:" for an isolated, empty one. */
-  static async open(path: string): Promise<Store> {
-    return new Store(await Deno.openKv(path));
+  /**
+   * Open a database file, or ":memory:" for an isolated, empty one. Only the
+   * server passes `upgrade`; everyone else is refused a database whose records
+   * are in an older format (see upgrade.ts).
+   */
+  static async open(path: string, options: { upgrade?: boolean } = {}): Promise<Store> {
+    const kv = await Deno.openKv(path);
+    try {
+      await (options.upgrade ? upgradeSchema(kv) : requireCurrentSchema(kv));
+    } catch (error) {
+      kv.close();
+      throw error;
+    }
+    return new Store(kv);
   }
 
   close(): void {
@@ -73,18 +96,20 @@ export class Store {
   /**
    * Apply `change` to the current value and commit only if nobody wrote in
    * between, retrying on the newer value otherwise. Returns what was written,
-   * or null when `change` declined. `also` adds writes to the same commit.
+   * or null when `change` declined. `also` adds writes to the same commit;
+   * `options` sets how long the record is kept.
    */
   async #update<T>(
     key: Deno.KvKey,
     change: (current: T | null) => T | null,
     also?: (operation: Deno.AtomicOperation) => void,
+    options?: (next: T) => { expireIn?: number },
   ): Promise<T | null> {
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       const current = await this.#kv.get<T>(key);
       const next = change(current.value);
       if (next === null) return null;
-      const operation = this.#kv.atomic().check(current).set(key, next);
+      const operation = this.#kv.atomic().check(current).set(key, next, options?.(next));
       also?.(operation);
       if ((await operation.commit()).ok) return next;
       // Jitter, so writers that collided don't collide again in lockstep.
@@ -98,8 +123,14 @@ export class Store {
     key: Deno.KvKey,
     change: Change<T>,
     also?: (operation: Deno.AtomicOperation) => void,
+    options?: (next: T) => { expireIn?: number },
   ): Promise<T | null> {
-    return this.#update<T>(key, (current) => current === null ? null : change(current), also);
+    return this.#update<T>(
+      key,
+      (current) => current === null ? null : change(current),
+      also,
+      options,
+    );
   }
 
   listPeople(): Promise<Person[]> {
@@ -157,25 +188,25 @@ export class Store {
     await this.#kv.delete([EVENTS, id]);
   }
 
-  getViewer(token: string): Promise<Viewer | null> {
-    return this.#get([VIEWERS, token]);
+  getViewer(id: string): Promise<Viewer | null> {
+    return this.#get([MEMBERS, id]);
   }
 
   listViewers(): Promise<Viewer[]> {
-    return this.#list(VIEWERS);
+    return this.#list(MEMBERS);
   }
 
   async upsertViewer(viewer: Viewer): Promise<Viewer> {
-    await this.#kv.set([VIEWERS, viewer.token], viewer);
+    await this.#kv.set([MEMBERS, viewer.id], viewer);
     return viewer;
   }
 
-  updateViewer(token: string, change: Change<Viewer>): Promise<Viewer | null> {
-    return this.#updateExisting([VIEWERS, token], change);
+  updateViewer(id: string, change: Change<Viewer>): Promise<Viewer | null> {
+    return this.#updateExisting([MEMBERS, id], change);
   }
 
-  async deleteViewer(token: string): Promise<void> {
-    await this.#kv.delete([VIEWERS, token]);
+  async deleteViewer(id: string): Promise<void> {
+    await this.#kv.delete([MEMBERS, id]);
   }
 
   getInvite(token: string): Promise<Invite | null> {
@@ -198,7 +229,7 @@ export class Store {
     joining?: Viewer,
   ): Promise<Invite | null> {
     return this.#updateExisting([INVITES, token], change, (operation) => {
-      if (joining) operation.set([VIEWERS, joining.token], joining);
+      if (joining) operation.set([MEMBERS, joining.id], joining);
     });
   }
 
@@ -206,17 +237,46 @@ export class Store {
     await this.#kv.delete([INVITES, token]);
   }
 
-  getLoginToken(token: string): Promise<LoginToken | null> {
-    return this.#get([LOGIN_TOKENS, token]);
+  getSession(id: string): Promise<Session | null> {
+    return this.#get([SESSIONS, id]);
   }
 
-  async upsertLoginToken(loginToken: LoginToken): Promise<LoginToken> {
-    await this.#kv.set([LOGIN_TOKENS, loginToken.token], loginToken);
-    return loginToken;
+  listSessions(): Promise<Session[]> {
+    return this.#list(SESSIONS);
   }
 
-  updateLoginToken(token: string, change: Change<LoginToken>): Promise<LoginToken | null> {
-    return this.#updateExisting([LOGIN_TOKENS, token], change);
+  async upsertSession(session: Session): Promise<Session> {
+    await this.#kv.set([SESSIONS, session.id], session, forgetAfter(session));
+    return session;
+  }
+
+  updateSession(id: string, change: Change<Session>): Promise<Session | null> {
+    return this.#updateExisting([SESSIONS, id], change, undefined, forgetAfter);
+  }
+
+  async deleteSession(id: string): Promise<void> {
+    await this.#kv.delete([SESSIONS, id]);
+  }
+
+  getSignInLink(id: string): Promise<SignInLink | null> {
+    return this.#get([SIGN_IN_LINKS, id]);
+  }
+
+  listSignInLinks(): Promise<SignInLink[]> {
+    return this.#list(SIGN_IN_LINKS);
+  }
+
+  async upsertSignInLink(link: SignInLink): Promise<SignInLink> {
+    await this.#kv.set([SIGN_IN_LINKS, link.id], link, forgetAfter(link));
+    return link;
+  }
+
+  updateSignInLink(id: string, change: Change<SignInLink>): Promise<SignInLink | null> {
+    return this.#updateExisting([SIGN_IN_LINKS, id], change, undefined, forgetAfter);
+  }
+
+  async deleteSignInLink(id: string): Promise<void> {
+    await this.#kv.delete([SIGN_IN_LINKS, id]);
   }
 
   getPasskey(id: string): Promise<Passkey | null> {
@@ -234,6 +294,15 @@ export class Store {
 
   updatePasskey(id: string, change: Change<Passkey>): Promise<Passkey | null> {
     return this.#updateExisting([PASSKEYS, id], change);
+  }
+
+  /** Delete a member's passkeys, all of them or none. */
+  async deletePasskeysOf(viewerId: string): Promise<number> {
+    const own = (await this.listPasskeys()).filter((passkey) => passkey.viewerId === viewerId);
+    const operation = this.#kv.atomic();
+    for (const passkey of own) operation.delete([PASSKEYS, passkey.id]);
+    await operation.commit();
+    return own.length;
   }
 
   async deletePasskey(id: string): Promise<void> {
@@ -304,6 +373,10 @@ export class Store {
     change: (current: FeedActivity | null) => FeedActivity | null,
   ): Promise<FeedActivity | null> {
     return this.#update([FEED_ACTIVITY, feedToken], change);
+  }
+
+  async deleteFeedActivity(feedToken: string): Promise<void> {
+    await this.#kv.delete([FEED_ACTIVITY, feedToken]);
   }
 
   listFeedActivities(): Promise<FeedActivity[]> {

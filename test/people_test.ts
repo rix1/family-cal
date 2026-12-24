@@ -108,6 +108,8 @@ Deno.test("normalizePerson rejects bad dates and empty names", () => {
   assert(threw, "expected ValidationError for empty name");
 });
 
+const [EVERYONE, , ADMIN] = TEST_VIEWERS;
+
 Deno.test("applyPeople performs a full replace with audit", async () => {
   const store = await memoryStore(TEST_PEOPLE, TEST_GROUPS, TEST_VIEWERS);
   const before = (await store.listPeople()).length;
@@ -119,7 +121,7 @@ Deno.test("applyPeople performs a full replace with audit", async () => {
       { id: "solveig", name: "Solveig", born: "1992-05-13", affiliation: "no" },
       { name: "New Person", born: "2001-02-03", affiliation: "dk" },
     ],
-    "Tester",
+    ADMIN,
   );
   assertEquals(result.length, 2);
 
@@ -127,7 +129,7 @@ Deno.test("applyPeople performs a full replace with audit", async () => {
   // deletes for everyone removed + create for the new person.
   assert(audit.some((a) => a.action === "create" && a.detail === "New Person"));
   assert(audit.filter((a) => a.action === "delete").length === before - 1);
-  assert(audit.every((a) => a.actor === "Tester"));
+  assert(audit.every((a) => a.actor === "Family admin"));
 });
 
 Deno.test("applyPeople rejects duplicate ids", async () => {
@@ -140,7 +142,7 @@ Deno.test("applyPeople rejects duplicate ids", async () => {
         { id: "solveig", name: "A", affiliation: "no" },
         { id: "solveig", name: "B", affiliation: "no" },
       ],
-      "x",
+      ADMIN,
     );
   } catch (e) {
     threw = e instanceof ValidationError;
@@ -155,7 +157,7 @@ Deno.test("addPerson creates one person, assigns an id, and audits a create", as
   const created = await addPerson(
     store,
     { name: "Fresh Face", born: "2003-04-05", affiliation: "no", notes: "@solveig" },
-    "Editor",
+    EVERYONE,
   );
 
   assert(created.id.startsWith("fresh-face-"));
@@ -163,21 +165,21 @@ Deno.test("addPerson creates one person, assigns an id, and audits a create", as
   assertEquals((await store.listPeople()).length, before + 1);
   assert(
     (await store.listAudit()).some((a) =>
-      a.action === "create" && a.targetId === created.id && a.actor === "Editor"
+      a.action === "create" && a.targetId === created.id && a.actor === "Everyone"
     ),
   );
 });
 
 Deno.test("new people always get an id made on the server", async () => {
   const store = await memoryStore(TEST_PEOPLE, TEST_GROUPS, TEST_VIEWERS);
-  const added = await addPerson(store, { id: "solveig", name: "Åse", affiliation: "no" }, "x");
+  const added = await addPerson(store, { id: "solveig", name: "Åse", affiliation: "no" }, EVERYONE);
   assert(/^aase-[0-9a-f]{8}$/.test(added.id), added.id);
   assertEquals((await store.getPerson("solveig"))?.name, "Solveig");
 
   const [replaced] = await applyPeople(
     store,
     [{ id: "my-own-id", name: "Odd", affiliation: "no" }],
-    "x",
+    ADMIN,
   );
   assert(/^odd-[0-9a-f]{8}$/.test(replaced.id), replaced.id);
 });
@@ -186,7 +188,7 @@ Deno.test("addPerson rejects an empty name", async () => {
   const store = await memoryStore(TEST_PEOPLE, TEST_GROUPS, TEST_VIEWERS);
   let threw = false;
   try {
-    await addPerson(store, { name: "  ", affiliation: "no" }, "x");
+    await addPerson(store, { name: "  ", affiliation: "no" }, EVERYONE);
   } catch (e) {
     threw = e instanceof ValidationError;
   }
@@ -206,7 +208,7 @@ Deno.test("updatePerson changes one person and audits the editor", async () => {
       affiliation: "dk",
       notes: "Mother of @emil",
     },
-    "Editor",
+    EVERYONE,
   );
   assertEquals(updated.name, "Solveig Updated");
   assertEquals((await store.listPeople()).length, before);

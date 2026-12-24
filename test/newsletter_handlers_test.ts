@@ -42,7 +42,7 @@ function form(entries: Record<string, string | string[]>): FormData {
 }
 
 const VIEWER = { cookie: "family_viewer=view-all" };
-const ADMIN = { cookie: "family_admin=admin; family_viewer=admin" };
+const ADMIN = { cookie: "family_viewer=admin" };
 // view-all follows both seeded groups ("no", "dk") → this segment key.
 const ALL_SEGMENT = "dk+no";
 
@@ -66,7 +66,7 @@ routeTest("a viewer edits the groups they follow", async () => {
   );
   assert(res instanceof Response);
   assertEquals(res.headers.get("location"), "/profile/?saved=groups");
-  assertEquals((await store.getViewer("view-all"))?.groups, ["dk"]);
+  assertEquals((await store.getViewer("view-all"))?.follow, ["dk"]);
 
   // Unknown groups are rejected.
   await assertRejects(() =>
@@ -93,7 +93,7 @@ routeTest("a viewer subscribes to and unsubscribes from the monthly email", asyn
   assertEquals(subscribed.status, 303);
   assertEquals(subscribed.headers.get("location"), "/profile/?saved=subscribed");
   let viewer = await store.getViewer("view-all");
-  assertEquals(viewer?.newsletter?.email, "everyone@example.com");
+  assert(viewer?.newsletter);
 
   const page = await profileRoute.handlers.GET(
     ctx("http://localhost/profile/?saved=subscribed", { headers: VIEWER }),
@@ -118,7 +118,12 @@ routeTest("a viewer subscribes to and unsubscribes from the monthly email", asyn
   assert(actions.includes("newsletter_unsubscribe"));
 });
 
+/** Subscribe the viewer, whose address is known to reach them. */
 async function subscribeViewer() {
+  await (await getStore()).updateViewer("view-all", (viewer) => ({
+    ...viewer,
+    emailVerifiedAt: "2026-01-01T00:00:00.000Z",
+  }));
   await profileRoute.handlers.POST(
     ctx("http://localhost/profile/", {
       method: "POST",
@@ -375,13 +380,13 @@ routeTest("an admin can remove a subscriber from the newsletter", async () => {
   );
   assert(!(before instanceof Response));
   assertEquals(before.data.subscribers.map((s) => s.email), ["everyone@example.com"]);
-  const token = before.data.subscribers[0].token;
+  const { id } = before.data.subscribers[0];
 
   await assertRejects(() =>
     adminNewslettersRoute.handlers.POST(
       ctx("http://localhost/admin/newsletters/", {
         method: "POST",
-        body: form({ action: "unsubscribe", token }),
+        body: form({ action: "unsubscribe", viewer: id }),
       }),
     )
   );
@@ -389,19 +394,19 @@ routeTest("an admin can remove a subscriber from the newsletter", async () => {
     ctx("http://localhost/admin/newsletters/", {
       method: "POST",
       headers: ADMIN,
-      body: form({ action: "unsubscribe", token }),
+      body: form({ action: "unsubscribe", viewer: id }),
     }),
   );
   assert(removed instanceof Response);
   assertEquals(removed.headers.get("location"), "/admin/newsletters/?unsubscribed=1");
-  assertEquals((await store.getViewer(token))?.newsletter, undefined);
+  assertEquals((await store.getViewer(id))?.newsletter, undefined);
 
   await assertRejects(() =>
     adminNewslettersRoute.handlers.POST(
       ctx("http://localhost/admin/newsletters/", {
         method: "POST",
         headers: ADMIN,
-        body: form({ action: "unsubscribe", token: "no-such-token" }),
+        body: form({ action: "unsubscribe", viewer: "nobody" }),
       }),
     )
   );

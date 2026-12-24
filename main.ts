@@ -47,8 +47,18 @@ function secured(res: Response): Response {
 }
 
 // Before the first request: brings an older database up to date (lib/upgrade.ts).
-// If that fails the server must not start.
-await openServerStore();
+// If that fails the server must not start, and nothing has been lost: a step is
+// stored whole or not at all.
+try {
+  await openServerStore();
+} catch (error) {
+  console.error(
+    "The calendar did not start, because its database could not be opened or upgraded.\n" +
+      "People, events and members are as they were. The reason is below, and how to go back\n" +
+      'to the version before is in docs/self-hosting.md, under "Going back".',
+  );
+  throw error;
+}
 startReminders();
 
 export const app = new App<State>()

@@ -49,11 +49,9 @@ your init system. On macOS that's a per-user LaunchAgent, roughly:
 ```
 
 `RunAtLoad` + `KeepAlive` give start-at-login and restart-on-crash; on Linux use
-a systemd unit with `Restart=always`. Deploy updates with `deno task deploy` —
-it type-checks, tests, builds to `_prod/`, backs up the database, restarts the
-service, and gates on `/health` (edit the `deploy` task in `deno.json` to match
-your service name). If the check, the build or the backup fails, the service is
-not restarted.
+a systemd unit with `Restart=always`. New versions go in with `deno task deploy`,
+described under [Upgrading](#upgrading). It restarts the launchd service named in the
+`deploy` task in `deno.json`, so put your own service name there.
 
 `deno task start` listens on `127.0.0.1` only, so the calendar is reachable
 through the HTTPS origin in section 4 and not directly from the local network.
@@ -73,40 +71,101 @@ does not):
 
 The [birthday reminders](reminders.md) need no job: the running server sends them.
 
-### Rolling back
+### Upgrading
 
-A new version may upgrade the database when it starts, and an older version may
-not understand the result. So going back means putting back both the code and the
-data. Anything added to the calendar after the deploy is lost.
+A new version may change how data is stored. The server does that itself, once, the
+first time it starts, and scripts refuse to run until it has. In the checkout the
+service runs from:
 
-Each deploy leaves `.data/backups/deploy-<time>-from-<commit>.sqlite3`, where
-`<commit>` is the version that was running until then. The newest 10 are kept.
-Pick the one from before the bad deploy, then:
+1. **Get the new version and what it depends on.** The running calendar is not
+   affected.
+
+   ```sh
+   git pull
+   deno install --frozen
+   ```
+
+2. **Add new settings** to `.env`. They take effect at the restart in step 4.
+   `.env.template` explains each one; these three matter in production:
+
+   | Setting | Value |
+   | --- | --- |
+   | `BASE_URL` | The public address, `https://cal.example.com`. Mails, calendar addresses and passkeys use it. |
+   | `TRUSTED_IP_HEADER` | The header your proxy puts the visitor's address in, `cf-connecting-ip` behind Cloudflare. See section 4. |
+   | `LINK_SECRET` | The output of `openssl rand -base64 32`. The newsletter and the birthday reminders are not sent without it. |
+
+   If your service runs `deno serve` itself instead of `deno task start`, check that it
+   has `--host 127.0.0.1` and starts `_prod/server.js`.
+
+3. **Rehearse** on a copy of the production database:
+
+   ```sh
+   deno task rehearse-upgrade --prod
+   ```
+
+   It asks you to type `production`, but only reads the database. It upgrades the copy,
+   compares it with the original and deletes it. The report holds numbers and no names.
+   Go on when the last line says `READY`. If it says `NOT READY`, the lines marked
+   `PROBLEM` say what would be lost and for how many. Correct that in the version
+   that is running, and rehearse again. `--keep` leaves the copy for a closer look.
+
+4. **Deploy:**
+
+   ```sh
+   deno task deploy
+   ```
+
+   It installs dependencies, runs the tests, builds in a folder of its own and backs
+   up the database. If any of that fails, the calendar goes on as before. Then it
+   puts the build in `_prod`, keeps the one before in `_prod_previous`, restarts the
+   service, and waits up to two minutes for the new version to answer. It is done when it
+   prints `Deployed <commit>`. Otherwise it prints the commands for going back.
+
+5. **Check** that you are still signed in, that the calendar shows the people you
+   expect, and that a phone subscribed to the calendar still updates. The server log
+   has a line for each upgrade it did. New features that send mail start out visible to
+   admins only; open them to everyone in `/admin/features/`.
+
+### Going back
+
+An older version does not understand a database that a newer one has upgraded, and
+does not always say so. So going back means putting back both the build and the data.
+Anything added to the calendar since the deploy is lost.
+
+The backup is `.data/backups/deploy-<time>-from-<commit>.sqlite3`, where `<commit>`
+is the version that ran until then. The newest 10 are kept.
 
 ```sh
 # 1. Stop the service, so nothing writes to the database.
 launchctl bootout gui/$(id -u)/<your service>
 
-# 2. Move the current database aside. All three files belong together.
+# 2. Move the current database aside. The files belong together.
 mkdir -p .data/rolled-back
 mv .data/kv.sqlite3* .data/rolled-back/
 
 # 3. Put the backup in its place. Copy it, so the backup itself stays intact.
 cp .data/backups/deploy-<time>-from-<commit>.sqlite3 .data/kv.sqlite3
 
-# 4. Build the version that wrote it.
-git switch --detach <commit>
-deno install
-DEPLOY_COMMIT=$(git describe --always) deno task build --outDir _prod
+# 4. Put back the build from before.
+mv _prod _prod_failed
+mv _prod_previous _prod
 
-# 5. Start again and check that it answers with that commit.
+# 5. Start again, and check that it answers with the commit from before.
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/<your service>.plist
 curl http://localhost:8000/health
 ```
 
+To go further back than one version, build it instead of step 4:
+`git switch --detach <commit>`, `deno install --frozen`, then
+`DEPLOY_COMMIT=$(git describe --always) deno task build --outDir _prod`.
+
 If only the code is bad and the new version did not change how data is stored,
-skip steps 2 and 3 and nothing is lost. The release notes in the pull request say
-whether it did.
+skip steps 2 and 3 and nothing is lost. The server log says whether it did:
+`Upgraded the database to format <number>`.
+
+If the new version never came up, nothing is lost either way. An upgrade that fails
+leaves people, events and members as they were and is tried again at every start, so the
+calendar stays down until you go back or fix the cause.
 
 To look at a backup without touching the live calendar, copy it somewhere else
 and point `KV_PATH` at the copy.
@@ -191,13 +250,6 @@ the format, or `seed/demo/` for a complete fictional example) and run
 `deno task seed --prod` once. Add yourself as the first admin with
 `deno task issue-link --name "Your name" --email you@example.com --admin --prod`
 and open the link it prints.
-
-## Upgrading
-
-A new version may change the database format. The server does that itself the
-first time it starts; scripts refuse to run until it has. The older version can't
-read the new format, so going back means restoring a backup: keep the one that
-`deno task deploy` takes, or run `deno task backup` first.
 
 ## 8. Resilience checklist
 

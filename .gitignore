@@ -19,7 +19,10 @@ private/
 
 # Generated / dependency output
 _fresh/
+_next/
 _prod/
+_prod_previous/
+_prod_failed/
 node_modules/
 .deploy-commit
 

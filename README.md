@@ -268,9 +268,13 @@ deno task check
 deno fmt --check
 deno lint
 deno task build
+deno task smoke
 ```
 
-GitHub Actions runs the same four on every pull request.
+The last one starts what was just built, with made-up people in a temporary
+database, and uses it as a family would: joining, adding, undoing, signing in
+again. It also opens every page in both languages. GitHub Actions runs the same
+five on every pull request.
 
 Generated Fresh output lives in `_fresh/` (scratch builds) and `_prod/` (what
 production serves; written only by `deno task deploy`, which keeps the build before

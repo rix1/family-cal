@@ -65,11 +65,12 @@ startReminders();
 
 export const app = new App<State>()
   .use(async (ctx) => secured(await ctx.next()))
-  .use(staticFiles())
+  // Before anything that can fail, since the error page has a language too.
   .use((ctx) => {
     ctx.state.locale = parseLocale(cookieValue(ctx.req, LANG_COOKIE));
     return withLocale(ctx.state.locale, () => ctx.next());
   })
+  .use(staticFiles())
   // After staticFiles, so only pages count as a visit, never an asset request.
   .use(async (ctx) => {
     const res = await ctx.next();
@@ -94,6 +95,8 @@ export const app = new App<State>()
   .onError("*", {
     handler: (ctx) => {
       const status = ctx.error instanceof HttpError ? ctx.error.status : 500;
+      // Fresh leaves this to us. Without the address, which may hold someone's secret link.
+      if (status >= 500) console.error("Unexpected error:", ctx.error);
       return page(null, { status });
     },
     component: ({ error }) => {

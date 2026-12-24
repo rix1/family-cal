@@ -173,6 +173,9 @@ Notes:
   start (`lib/upgrade.ts`). Each step is one atomic commit together with the new
   format number, so an interrupted upgrade is simply run again. Scripts never
   upgrade: they stop with a message when the format is not the current one.
+  `deno task rehearse-upgrade` tries it on a copy first
+  (`scripts/rehearse_upgrade.ts`). A new step needs a reader there, so that the
+  rehearsal can compare what every member reaches before and after.
 
 ## Members, sign-in and access
 

@@ -9,19 +9,33 @@
  * next start simply runs it again. Anything a step has to do outside that
  * commit must be safe to repeat.
  *
- * To change a record format: add a step at the end of STEPS, and a test in
- * test/upgrade_test.ts that starts from old records. Describe the old format
- * in the step itself; the types in model.ts move on.
+ * To change a record format: add a step at the end of STEPS, a reader for the
+ * format it leaves behind in scripts/rehearse_upgrade.ts, and a test in
+ * test/upgrade_test.ts that starts from old records. Describe the old format in
+ * the step itself; the types in model.ts move on.
  */
 
 import type { Locale } from "./i18n.ts";
-import type { FeedActivity, GroupInfo, Passkey, Session, SignInLink, Viewer } from "./model.ts";
+import {
+  type FeedActivity,
+  type GroupInfo,
+  isPersonalGroup,
+  type Passkey,
+  type Session,
+  type SignInLink,
+  type Viewer,
+} from "./model.ts";
 import { hashToken, randomToken } from "./tokens.ts";
 
 const SCHEMA_VERSION: Deno.KvKey = ["schema_version"];
 
-/** `commit` already carries the version change; the step adds its writes to it. */
-type Step = (kv: Deno.Kv, commit: Deno.AtomicOperation) => Promise<void>;
+/**
+ * `commit` already carries the version change; the step adds its writes to it.
+ * It returns what it merged, removed or left without an owner, and why. Those
+ * lines end up in the server log and in `deno task rehearse-upgrade`, so they
+ * hold counts and never names, addresses or tokens.
+ */
+type Step = (kv: Deno.Kv, commit: Deno.AtomicOperation) => Promise<string[]>;
 
 const STEPS: Step[] = [stableMembers];
 
@@ -31,7 +45,7 @@ export const CURRENT_SCHEMA = STEPS.length;
 export class SchemaError extends Error {}
 
 /** The stored version. An empty database is new, and is marked current right away. */
-async function schemaVersion(kv: Deno.Kv): Promise<number> {
+export async function schemaVersion(kv: Deno.Kv): Promise<number> {
   const stored = await kv.get<number>(SCHEMA_VERSION);
   if (stored.value !== null) return stored.value;
   for await (const _ of kv.list({ prefix: [] }, { limit: 1 })) return 0;
@@ -60,8 +74,11 @@ export async function requireCurrentSchema(kv: Deno.Kv): Promise<void> {
   }
 }
 
-/** For the server: run whichever steps the database hasn't had. */
-export async function upgradeSchema(kv: Deno.Kv): Promise<void> {
+/** For the server: run whichever steps the database hasn't had, and say what they did. */
+export async function upgradeSchema(
+  kv: Deno.Kv,
+  log: (line: string) => void = console.log,
+): Promise<void> {
   while (true) {
     const version = await schemaVersion(kv);
     refuseNewer(version);
@@ -70,9 +87,11 @@ export async function upgradeSchema(kv: Deno.Kv): Promise<void> {
     // Another process upgraded it since; never run a step on newer records.
     if ((stored.value ?? 0) !== version) continue;
     const commit = kv.atomic().check(stored).set(SCHEMA_VERSION, version + 1);
-    await STEPS[version](kv, commit);
+    const notes = await STEPS[version](kv, commit);
     // Not ok means another process got there first; look at the version again.
-    if ((await commit.commit()).ok) console.log(`Upgraded the database to format ${version + 1}.`);
+    if (!(await commit.commit()).ok) continue;
+    log(`Upgraded the database to format ${version + 1}.`);
+    for (const note of notes) log(note);
   }
 }
 
@@ -128,7 +147,18 @@ function sameEmail(a: string | undefined, b: string | undefined): boolean {
   return normalized !== "" && normalized === (b ?? "").trim().toLowerCase();
 }
 
-async function stableMembers(kv: Deno.Kv, commit: Deno.AtomicOperation): Promise<void> {
+/**
+ * Two records of one person: replacing a token carried the calendar address
+ * over, and records from before those existed share name and address. An address
+ * alone is not enough, since a couple may share one.
+ */
+function sameMember(a: TokenViewer, b: TokenViewer): boolean {
+  if (a.feedToken && a.feedToken === b.feedToken) return true;
+  return sameEmail(a.email, b.email) &&
+    a.name.trim().toLowerCase() === b.name.trim().toLowerCase();
+}
+
+async function stableMembers(kv: Deno.Kv, commit: Deno.AtomicOperation): Promise<string[]> {
   const now = Date.now();
   const old = (await list<TokenViewer>(kv, "viewers")).map(({ value }) => ({
     ...value,
@@ -140,21 +170,38 @@ async function stableMembers(kv: Deno.Kv, commit: Deno.AtomicOperation): Promise
   const isActive = (viewer: TokenViewer) => !viewer.expiredAt;
   const successor = (viewer: TokenViewer): TokenViewer => {
     if (isActive(viewer)) return viewer;
-    const same = old.filter((other) => sameEmail(other.email, viewer.email));
-    return same.find(isActive) ??
-      same.sort((a, b) => b.expiredAt!.localeCompare(a.expiredAt!))[0] ?? viewer;
+    const copies = new Set([viewer]); // grows while it is walked: copies of copies count too
+    for (const copy of copies) {
+      for (const other of old) if (sameMember(copy, other)) copies.add(other);
+    }
+    return [...copies].find(isActive) ??
+      [...copies].sort((a, b) =>
+        b.expiredAt!.localeCompare(a.expiredAt!) || a.token.localeCompare(b.token)
+      )[0];
   };
-  const kept = old.filter((viewer) => successor(viewer) === viewer);
-  // Addresses used to say whose a list or passkey is. When two members share
-  // one, it is the member who could sign in with it: the first active one.
-  const byEmail = (email: string | undefined) =>
+  const successors = new Map(old.map((viewer) => [viewer, successor(viewer)]));
+  const kept = old.filter((viewer) => successors.get(viewer) === viewer);
+  // An address used to say whose a passkey is. When two members share one, it is
+  // the member who could sign in with it: the first active one.
+  const passkeyOwner = (email: string | undefined) =>
     kept.find((viewer) => isActive(viewer) && sameEmail(viewer.email, email)) ??
       kept.find((viewer) => sameEmail(viewer.email, email));
+  // The same for a list, except that whoever follows it comes first, since that
+  // is who was using it. It also stays with a member who changed address since.
+  // A member without an address could have one too, with no owner written on it.
+  const listOwner = ({ key, owner }: { key: string; owner?: string }) => {
+    const follows = (viewer: TokenViewer) => Boolean(viewer.groups?.includes(key));
+    const candidates = old
+      .filter((viewer) => owner ? sameEmail(viewer.email, owner) : !viewer.email && follows(viewer))
+      .map((viewer) => successors.get(viewer)!);
+    return candidates.find((viewer) => isActive(viewer) && follows(viewer)) ??
+      candidates.find(isActive) ?? candidates[0];
+  };
 
   // Derived from the random token, so a rerun arrives at the same ids.
   const ids = new Map<string, string>();
   for (const { token } of kept) ids.set(token, (await hashToken(`member:${token}`)).slice(0, 24));
-  for (const viewer of old) ids.set(viewer.token, ids.get(successor(viewer).token)!);
+  for (const viewer of old) ids.set(viewer.token, ids.get(successors.get(viewer)!.token)!);
 
   await removeTokensFromAudit(kv, ids);
 
@@ -182,7 +229,8 @@ async function stableMembers(kv: Deno.Kv, commit: Deno.AtomicOperation): Promise
       id,
       email,
       emailVerifiedAt: email ? verifiedAt.get(email) : undefined,
-      follow: groups ?? [],
+      // No list at all, unlike an empty one, meant the whole calendar.
+      follow: groups ?? "all",
       isAdmin: isAdmin ?? false,
       feedToken,
       // The token itself also worked as a calendar address.
@@ -226,25 +274,38 @@ async function stableMembers(kv: Deno.Kv, commit: Deno.AtomicOperation): Promise
     commit.set(["sign_in_links", hash], link, { expireIn: CARRIED_OVER_MS });
   }
 
+  let removedPasskeys = 0;
   for (const { key, value } of await list<Passkey & { email?: string }>(kv, "passkeys")) {
     const { email, ...passkey } = value;
-    const owner = byEmail(email);
-    if (owner) commit.set(key, { ...passkey, viewerId: ids.get(owner.token)! });
-    else commit.delete(key); // Couldn't sign anyone in before either.
+    const owner = passkeyOwner(email);
+    if (owner) {
+      commit.set(key, { ...passkey, viewerId: ids.get(owner.token)! });
+    } else {
+      commit.delete(key); // Couldn't sign anyone in before either.
+      removedPasskeys++;
+    }
   }
 
   const groups = await kv.get<(GroupInfo & { owner?: string })[]>(["groups"]);
+  let ownerless = 0;
   if (groups.value) {
     commit.check(groups).set(
       ["groups"],
       groups.value.map(({ owner, ...group }) => {
-        if (!owner) return group;
-        const member = byEmail(owner);
-        if (!member) console.warn(`No member owns the list "${group.label}" any more.`);
+        if (!isPersonalGroup(group)) return group;
+        const member = listOwner({ key: group.key, owner });
+        if (!member) ownerless++;
         return { ...group, ownerId: member && ids.get(member.token) };
       }),
     );
   }
+
+  const notes: [string, number][] = [
+    ["Expired copies of a member, merged with that member", old.length - kept.length],
+    ["Passkeys removed, because no member has the address they belong to", removedPasskeys],
+    ["Personal lists without an owner, because no member has the address of the owner", ownerless],
+  ];
+  return notes.filter(([, count]) => count > 0).map(([what, count]) => `${what}: ${count}`);
 }
 
 /** Point old audit entries at member ids. Safe to repeat: the ids come out the same. */

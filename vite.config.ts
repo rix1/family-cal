@@ -32,7 +32,7 @@ const NEVER_SERVED = [
 export default defineConfig({
   customLogger: logger,
   // Baked into the bundles at build time so /health can report which commit is
-  // actually running — `deno task deploy` compares it against .deploy-commit.
+  // actually running — `deno task deploy` waits until it reports the new one.
   define: {
     __DEPLOY_COMMIT__: JSON.stringify(Deno.env.get("DEPLOY_COMMIT") ?? "dev"),
   },

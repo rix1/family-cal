@@ -29,31 +29,56 @@ function personalLabel(viewerName: string): string {
   return /s$/i.test(first) ? `${first}' folk` : `${first}s folk`;
 }
 
-function followGroup(store: Store, viewer: Viewer, key: string): Promise<Viewer> {
-  if (viewer.groups.includes(key)) return Promise.resolve(viewer);
-  return store.upsertViewer({ ...viewer, groups: [...viewer.groups, key].sort() });
+async function followGroup(store: Store, viewer: Viewer, key: string): Promise<void> {
+  await store.updateViewer(
+    viewer.token,
+    (current) =>
+      current.groups.includes(key) ? null : { ...current, groups: [...current.groups, key].sort() },
+  );
+}
+
+/**
+ * Find the wanted group or add it, as one atomic step: of two requests creating
+ * the same group at once, the second gets the first one's.
+ */
+async function findOrAddGroup(
+  store: Store,
+  find: (groups: GroupInfo[]) => GroupInfo | undefined,
+  build: (groups: GroupInfo[]) => GroupInfo,
+): Promise<{ group: GroupInfo; created: boolean }> {
+  let group!: GroupInfo;
+  const written = await store.updateGroups((groups) => {
+    const existing = find(groups);
+    if (existing) {
+      group = existing;
+      return null;
+    }
+    group = build(groups);
+    // The wanted group isn't there, yet its key is: another kind of group holds
+    // it. Refuse rather than silently merging worlds.
+    if (groups.some(({ key }) => key === group.key)) {
+      throw new ValidationError(`group key "${group.key}" already exists`);
+    }
+    return [...groups, group];
+  });
+  return { group, created: written !== null };
 }
 
 /** The viewer's own list, created (unlisted) on first use. */
 export async function ensurePersonalGroup(store: Store, viewer: Viewer): Promise<GroupInfo> {
-  const groups = await store.listGroups();
-  const existing = ownPersonalGroup(groups, viewer.email);
-  if (existing) return existing;
-  const group: GroupInfo = {
-    key: `list-${slug(viewer.email)}`,
-    label: personalLabel(viewer.name),
-    color: PERSONAL_GROUP_COLOR.key,
-    kind: "personal",
-    owner: viewer.email,
-    listed: false,
-  };
-  if (groups.some((g) => g.key === group.key)) {
-    // Same email slug but different owner email can't happen (emails are
-    // unique per active viewer), so a collision means a branch squatted the
-    // key — refuse rather than silently merging worlds.
-    throw new ValidationError(`group key "${group.key}" already exists`);
-  }
-  await store.setGroups([...groups, group]);
+  const { group, created } = await findOrAddGroup(
+    store,
+    (groups) => ownPersonalGroup(groups, viewer.email),
+    () => ({
+      key: `list-${slug(viewer.email)}`,
+      label: personalLabel(viewer.name),
+      color: PERSONAL_GROUP_COLOR.key,
+      kind: "personal",
+      owner: viewer.email,
+      listed: false,
+    }),
+  );
+  if (!created) return group;
   await followGroup(store, viewer, group.key);
   await store.appendAudit({
     at: new Date().toISOString(),
@@ -77,28 +102,24 @@ export async function ensureBranch(
 ): Promise<GroupInfo> {
   const trimmed = label.trim();
   if (!trimmed) throw new ValidationError("new branch needs a name");
-  const groups = await store.listGroups();
   const key = slug(trimmed);
-  const existing = groups.find(
-    (group) =>
-      !isPersonalGroup(group) &&
-      (group.key === key ||
-        group.label.toLocaleLowerCase("nb") === trimmed.toLocaleLowerCase("nb")),
+  const { group, created } = await findOrAddGroup(
+    store,
+    (groups) =>
+      groups.find(
+        (group) =>
+          !isPersonalGroup(group) &&
+          (group.key === key ||
+            group.label.toLocaleLowerCase("nb") === trimmed.toLocaleLowerCase("nb")),
+      ),
+    (groups) => ({
+      key,
+      label: trimmed,
+      color: nextFreeColor(groups.filter((g) => !isPersonalGroup(g)).map((g) => g.color)),
+    }),
   );
-  if (existing) {
-    await followGroup(store, viewer, existing.key);
-    return existing;
-  }
-  if (groups.some((group) => group.key === key)) {
-    throw new ValidationError(`group key "${key}" already exists`);
-  }
-  const group: GroupInfo = {
-    key,
-    label: trimmed,
-    color: nextFreeColor(groups.filter((g) => !isPersonalGroup(g)).map((g) => g.color)),
-  };
-  await store.setGroups([...groups, group]);
   await followGroup(store, viewer, group.key);
+  if (!created) return group;
   await store.appendAudit({
     at: new Date().toISOString(),
     actor: viewer.name,

@@ -80,12 +80,11 @@ export const handlers = define.handlers({
         return redirect("subscribed");
       }
       if (action === "share-list" || action === "unshare-list") {
-        const groups = await store.listGroups();
-        const ownList = ownPersonalGroup(groups, viewer.email);
+        const ownList = ownPersonalGroup(await store.listGroups(), viewer.email);
         if (!ownList) throw new HttpError(400, t("profile.error.unknownAction"));
         const listed = action === "share-list";
-        await store.setGroups(
-          groups.map((group) => group.key === ownList.key ? { ...group, listed } : group),
+        await store.updateGroups((groups) =>
+          groups.map((group) => group.key === ownList.key ? { ...group, listed } : group)
         );
         await store.appendAudit({
           at: new Date().toISOString(),

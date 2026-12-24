@@ -107,7 +107,10 @@ export async function declinePasskeyOffer(
   now = new Date(),
 ): Promise<void> {
   if (viewer.passkeyOfferDeclinedAt) return;
-  await store.upsertViewer({ ...viewer, passkeyOfferDeclinedAt: now.toISOString() });
+  await store.updateViewer(viewer.token, (current) => ({
+    ...current,
+    passkeyOfferDeclinedAt: now.toISOString(),
+  }));
 }
 
 /**
@@ -290,11 +293,11 @@ export async function loginWithPasskey(
   if (!target) throw new ValidationError("this passkey's owner no longer has access");
 
   const nowIso = now.toISOString();
-  await store.upsertPasskey({
-    ...passkey,
+  await store.updatePasskey(passkey.id, (current) => ({
+    ...current,
     counter: authenticationInfo.newCounter,
     lastUsedAt: nowIso,
-  });
+  }));
   await store.appendAudit({
     at: nowIso,
     actor: target.name,

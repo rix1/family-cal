@@ -1,5 +1,5 @@
-import type { GroupInfo, Person, Viewer } from "../lib/model.ts";
-import type { Store } from "../lib/store.ts";
+import type { FamilyEvent, GroupInfo, Invite, Person, Viewer } from "../lib/model.ts";
+import { Store } from "../lib/store.ts";
 
 // Fully synthetic, hermetic test data. Tests must never read from seed/ —
 // that directory holds the operator's real (untracked) family data, so a
@@ -62,4 +62,21 @@ export async function populateTestStore(store: Store): Promise<void> {
   await store.setGroups(TEST_GROUPS);
   for (const person of TEST_PEOPLE) await store.upsertPerson(person);
   for (const viewer of TEST_VIEWERS) await store.upsertViewer(viewer);
+}
+
+/** An isolated in-memory store holding the given records. */
+export async function memoryStore(
+  people: Person[] = [],
+  groups: GroupInfo[] = [],
+  viewers: Viewer[] = [],
+  invites: Invite[] = [],
+  events: FamilyEvent[] = [],
+): Promise<Store> {
+  const store = await Store.open(":memory:");
+  await store.setGroups(groups);
+  for (const person of people) await store.upsertPerson(person);
+  for (const viewer of viewers) await store.upsertViewer(viewer);
+  for (const invite of invites) await store.upsertInvite(invite);
+  for (const event of events) await store.upsertEvent(event);
+  return store;
 }

@@ -37,12 +37,11 @@ export const handlers = define.handlers({
       }))
       .filter((group) => group.key && group.label);
     // The form edits branches only; personal lists are viewer-owned and must
-    // survive this whole-list replacement (setGroups overwrites everything).
-    const personal = (await store.listGroups()).filter(isPersonalGroup);
+    // survive this whole-list replacement.
     const branchKeys = new Set(branches.map((group) => group.key));
-    await store.setGroups([
+    await store.updateGroups((current) => [
       ...branches,
-      ...personal.filter((group) => !branchKeys.has(group.key)),
+      ...current.filter((group) => isPersonalGroup(group) && !branchKeys.has(group.key)),
     ]);
     return new Response(null, {
       status: 303,

@@ -11,8 +11,10 @@ import {
 } from "../lib/login.ts";
 import type { LoginToken, Viewer } from "../lib/model.ts";
 import { loginTokenIsActive, viewerIsActive } from "../lib/model.ts";
-import { SeedStore } from "../lib/store.ts";
+import { declinePasskeyOffer } from "../lib/passkeys.ts";
+import type { Store } from "../lib/store.ts";
 import { assert, assertEquals, assertRejects } from "./asserts.ts";
+import { memoryStore } from "./fixtures.ts";
 
 class FakeEmailSender implements EmailSender {
   messages: EmailMessage[] = [];
@@ -40,8 +42,8 @@ const VIEWERS: Viewer[] = [
   },
 ];
 
-function store(): SeedStore {
-  return new SeedStore([], [], VIEWERS);
+function store(): Promise<Store> {
+  return memoryStore([], [], VIEWERS);
 }
 
 /** Pull the /auth/login/<token> token out of a sent email body. */
@@ -52,7 +54,7 @@ function tokenFromMessage(message: EmailMessage): string {
 }
 
 Deno.test("findViewerByEmail matches active viewers case-insensitively", async () => {
-  const s = store();
+  const s = await store();
   assertEquals((await findViewerByEmail(s, "KARI@example.com"))?.token, "kari-token");
   assertEquals(await findViewerByEmail(s, "old@example.com"), null); // expired
   assertEquals(await findViewerByEmail(s, "nobody@example.com"), null);
@@ -60,14 +62,14 @@ Deno.test("findViewerByEmail matches active viewers case-insensitively", async (
 });
 
 Deno.test("emailInUse ignores expired viewers and an excepted token", async () => {
-  const s = store();
+  const s = await store();
   assertEquals(await emailInUse(s, "kari@example.com"), true);
   assertEquals(await emailInUse(s, "kari@example.com", "kari-token"), false);
   assertEquals(await emailInUse(s, "old@example.com"), false); // expired link
 });
 
 Deno.test("requestLogin mints and emails a single-use link for a known email", async () => {
-  const s = store();
+  const s = await store();
   const sender = new FakeEmailSender();
   const result = await requestLogin(s, "Kari@example.com", "https://fam.example/", sender);
 
@@ -91,7 +93,7 @@ Deno.test("requestLogin mints and emails a single-use link for a known email", a
 });
 
 Deno.test("requestLogin renders the email in the requester's locale", async () => {
-  const s = store();
+  const s = await store();
   const sender = new FakeEmailSender();
   await requestLogin(s, "kari@example.com", "https://fam.example/", sender, "en");
   assertEquals(sender.messages[0].subject, "Your sign-in link for the Family Calendar");
@@ -99,7 +101,7 @@ Deno.test("requestLogin renders the email in the requester's locale", async () =
 });
 
 Deno.test("requestLogin stays neutral for unknown or malformed emails", async () => {
-  const s = store();
+  const s = await store();
   const sender = new FakeEmailSender();
   assertEquals((await requestLogin(s, "nobody@example.com", "https://x", sender)).sent, false);
   assertEquals((await requestLogin(s, "old@example.com", "https://x", sender)).sent, false);
@@ -108,7 +110,7 @@ Deno.test("requestLogin stays neutral for unknown or malformed emails", async ()
 });
 
 Deno.test("completeLogin signs in as the existing viewer and burns the link", async () => {
-  const s = store();
+  const s = await store();
   const sender = new FakeEmailSender();
   await requestLogin(s, "kari@example.com", "https://x", sender);
   const token = tokenFromMessage(sender.messages[0]);
@@ -129,7 +131,7 @@ Deno.test("completeLogin signs in as the existing viewer and burns the link", as
 });
 
 Deno.test("signOutEverywhere replaces the token and keeps the identity", async () => {
-  const s = store();
+  const s = await store();
   const sender = new FakeEmailSender();
   const kari = { ...(await s.getViewer("kari-token"))!, feedToken: "kari-feed" };
   await s.upsertViewer(kari);
@@ -156,7 +158,7 @@ Deno.test("signOutEverywhere replaces the token and keeps the identity", async (
 });
 
 Deno.test("completeLogin rejects an expired login token", async () => {
-  const s = store();
+  const s = await store();
   const expired: LoginToken = {
     token: "stale",
     email: "kari@example.com",
@@ -169,7 +171,7 @@ Deno.test("completeLogin rejects an expired login token", async () => {
 });
 
 Deno.test("recentSignIns lists the sign-ins on a viewer's current key, newest first", async () => {
-  const s = store();
+  const s = await store();
   const sender = new FakeEmailSender();
   const kari = (await s.getViewer("kari-token"))!;
   assertEquals(await recentSignIns(s, kari), []);
@@ -191,4 +193,25 @@ Deno.test("recentSignIns lists the sign-ins on a viewer's current key, newest fi
 
   // A replaced key starts with a clean list: no device holds it yet.
   assertEquals(await recentSignIns(s, await signOutEverywhere(s, kari)), []);
+});
+
+Deno.test("a sign-in link opened twice at once signs in one device", async () => {
+  const s = await store();
+  const sender = new FakeEmailSender();
+  await requestLogin(s, "kari@example.com", "https://x", sender);
+  const loginToken = (await s.getLoginToken(tokenFromMessage(sender.messages[0])))!;
+
+  const attempts = await Promise.allSettled(
+    Array.from({ length: 4 }, () => completeLogin(s, loginToken)),
+  );
+  assertEquals(attempts.filter(({ status }) => status === "fulfilled").length, 1);
+  assertEquals((await s.listAudit()).filter((e) => e.action === "login_complete").length, 1);
+});
+
+Deno.test("changing a setting with an outdated record can't undo a sign-out", async () => {
+  const s = await store();
+  const outdated = (await s.getViewer("kari-token"))!;
+  await signOutEverywhere(s, outdated);
+  await declinePasskeyOffer(s, outdated);
+  assert(!viewerIsActive((await s.getViewer("kari-token"))!));
 });

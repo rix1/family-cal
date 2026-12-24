@@ -1,281 +1,291 @@
-import {
-  type AuditEntry,
-  type FamilyEvent,
-  type FeedActivity,
-  type GroupInfo,
-  type Invite,
-  type LoginToken,
-  type NewsletterDraft,
-  type Passkey,
-  type Person,
-  type Viewer,
+/**
+ * The one storage class, backed by Deno KV. Tests open it on ":memory:".
+ *
+ * Reading a record, changing it and writing it back must go through an
+ * `update…` method: the write only lands if the record is still the one that
+ * was read, and otherwise the change is applied again to the newer record. So a
+ * change function may run more than once; give it no side effects beyond
+ * assigning a result for the caller. `upsert…` overwrites blindly and is for
+ * records the caller just created.
+ */
+
+import type {
+  AuditEntry,
+  FamilyEvent,
+  FeedActivity,
+  GroupInfo,
+  Invite,
+  LoginToken,
+  NewsletterDraft,
+  Passkey,
+  Person,
+  Viewer,
 } from "./model.ts";
 
-/**
- * Storage seam. The generator, feed and edit API depend only on this interface,
- * so the concrete engine — Deno KV, D1, Turso, Postgres, ... — stays swappable.
- * Methods are async to match a real backend from day one.
- */
-export interface Store {
-  listPeople(): Promise<Person[]>;
-  getPerson(id: string): Promise<Person | null>;
-  upsertPerson(person: Person): Promise<Person>;
-  deletePerson(id: string): Promise<void>;
+const PEOPLE = "people";
+const GROUPS = "groups";
+const VIEWERS = "viewers";
+const INVITES = "invites";
+const LOGIN_TOKENS = "login_tokens";
+const PASSKEYS = "passkeys";
+const EVENTS = "events";
+const AUDIT = "audit";
+const NEWSLETTER_DRAFTS = "newsletter_drafts";
+const FEED_ACTIVITY = "feed_activity";
 
-  listGroups(): Promise<GroupInfo[]>;
-  setGroups(groups: GroupInfo[]): Promise<void>;
+/** Returns the record to store, or null to leave it as it is. */
+export type Change<T> = (current: T) => T | null;
 
-  listEvents(): Promise<FamilyEvent[]>;
-  getEvent(id: string): Promise<FamilyEvent | null>;
-  upsertEvent(event: FamilyEvent): Promise<FamilyEvent>;
-  deleteEvent(id: string): Promise<void>;
+/** Far more than a family can collide; a bound so a bug can't spin forever. */
+const MAX_ATTEMPTS = 100;
 
-  getViewer(token: string): Promise<Viewer | null>;
-  listViewers(): Promise<Viewer[]>;
-  upsertViewer(viewer: Viewer): Promise<Viewer>;
-  deleteViewer(token: string): Promise<void>;
+export class Store {
+  #kv: Deno.Kv;
+  #auditCount = 0;
 
-  getInvite(token: string): Promise<Invite | null>;
-  listInvites(): Promise<Invite[]>;
-  upsertInvite(invite: Invite): Promise<Invite>;
-  deleteInvite(token: string): Promise<void>;
-
-  getLoginToken(token: string): Promise<LoginToken | null>;
-  upsertLoginToken(loginToken: LoginToken): Promise<LoginToken>;
-  deleteLoginToken(token: string): Promise<void>;
-
-  getPasskey(id: string): Promise<Passkey | null>;
-  listPasskeys(): Promise<Passkey[]>;
-  upsertPasskey(passkey: Passkey): Promise<Passkey>;
-  deletePasskey(id: string): Promise<void>;
-
-  getNewsletterDraft(id: string): Promise<NewsletterDraft | null>;
-  listNewsletterDrafts(): Promise<NewsletterDraft[]>;
-  upsertNewsletterDraft(draft: NewsletterDraft): Promise<NewsletterDraft>;
-  deleteNewsletterDraft(id: string): Promise<void>;
-
-  appendAudit(entry: AuditEntry): Promise<void>;
-  /** Most-recent-first. */
-  listAudit(limit?: number): Promise<AuditEntry[]>;
-
-  getFeedActivity(feedToken: string): Promise<FeedActivity | null>;
-  upsertFeedActivity(activity: FeedActivity): Promise<void>;
-  listFeedActivities(): Promise<FeedActivity[]>;
-}
-
-function clone<T>(value: T): T {
-  return structuredClone(value);
-}
-
-/** Mutable in-memory store used by domain tests. Empty unless fixtures are provided. */
-export class SeedStore implements Store {
-  #people: Map<string, Person>;
-  #groups: GroupInfo[];
-  #viewers: Map<string, Viewer>;
-  #invites: Map<string, Invite>;
-  #events: Map<string, FamilyEvent>;
-  #audit: AuditEntry[] = [];
-  #newsletterDrafts = new Map<string, NewsletterDraft>();
-  #loginTokens = new Map<string, LoginToken>();
-  #passkeys = new Map<string, Passkey>();
-  #feedActivities = new Map<string, FeedActivity>();
-
-  constructor(
-    people: Person[] = [],
-    groups: GroupInfo[] = [],
-    viewers: Viewer[] = [],
-    invites: Invite[] = [],
-    events: FamilyEvent[] = [],
-  ) {
-    this.#people = new Map(clone(people).map((p) => [p.id, p]));
-    this.#groups = clone(groups);
-    this.#viewers = new Map(clone(viewers).map((v) => [v.token, v]));
-    this.#invites = new Map(clone(invites).map((invite) => [invite.token, invite]));
-    this.#events = new Map(clone(events).map((event) => [event.id, event]));
+  constructor(kv: Deno.Kv) {
+    this.#kv = kv;
   }
 
-  // deno-lint-ignore require-await
-  async listPeople(): Promise<Person[]> {
-    return clone([...this.#people.values()]);
+  /** Open a database file, or ":memory:" for an isolated, empty one. */
+  static async open(path: string): Promise<Store> {
+    return new Store(await Deno.openKv(path));
   }
 
-  // deno-lint-ignore require-await
-  async getPerson(id: string): Promise<Person | null> {
-    const p = this.#people.get(id);
-    return p ? clone(p) : null;
+  close(): void {
+    this.#kv.close();
   }
 
-  // deno-lint-ignore require-await
+  async #get<T>(key: Deno.KvKey): Promise<T | null> {
+    return (await this.#kv.get<T>(key)).value;
+  }
+
+  async #list<T>(prefix: string, options?: Deno.KvListOptions): Promise<T[]> {
+    const out: T[] = [];
+    for await (const entry of this.#kv.list<T>({ prefix: [prefix] }, options)) {
+      out.push(entry.value);
+    }
+    return out;
+  }
+
+  /**
+   * Apply `change` to the current value and commit only if nobody wrote in
+   * between, retrying on the newer value otherwise. Returns what was written,
+   * or null when `change` declined. `also` adds writes to the same commit.
+   */
+  async #update<T>(
+    key: Deno.KvKey,
+    change: (current: T | null) => T | null,
+    also?: (operation: Deno.AtomicOperation) => void,
+  ): Promise<T | null> {
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      const current = await this.#kv.get<T>(key);
+      const next = change(current.value);
+      if (next === null) return null;
+      const operation = this.#kv.atomic().check(current).set(key, next);
+      also?.(operation);
+      if ((await operation.commit()).ok) return next;
+      // Jitter, so writers that collided don't collide again in lockstep.
+      await new Promise((resolve) => setTimeout(resolve, Math.random() * Math.min(attempt, 20)));
+    }
+    throw new Error(`Gave up updating ${String(key[0])}: too many concurrent writes`);
+  }
+
+  /** `#update` for a record that must exist: a missing one is left missing. */
+  #updateExisting<T>(
+    key: Deno.KvKey,
+    change: Change<T>,
+    also?: (operation: Deno.AtomicOperation) => void,
+  ): Promise<T | null> {
+    return this.#update<T>(key, (current) => current === null ? null : change(current), also);
+  }
+
+  listPeople(): Promise<Person[]> {
+    return this.#list(PEOPLE);
+  }
+
+  getPerson(id: string): Promise<Person | null> {
+    return this.#get([PEOPLE, id]);
+  }
+
   async upsertPerson(person: Person): Promise<Person> {
-    this.#people.set(person.id, clone(person));
-    return clone(person);
+    await this.#kv.set([PEOPLE, person.id], person);
+    return person;
   }
 
-  // deno-lint-ignore require-await
+  updatePerson(id: string, change: Change<Person>): Promise<Person | null> {
+    return this.#updateExisting([PEOPLE, id], change);
+  }
+
   async deletePerson(id: string): Promise<void> {
-    this.#people.delete(id);
+    await this.#kv.delete([PEOPLE, id]);
   }
 
-  // deno-lint-ignore require-await
   async listGroups(): Promise<GroupInfo[]> {
-    return clone(this.#groups);
+    return await this.#get<GroupInfo[]>([GROUPS]) ?? [];
   }
 
-  // deno-lint-ignore require-await
   async setGroups(groups: GroupInfo[]): Promise<void> {
-    this.#groups = clone(groups);
+    await this.#kv.set([GROUPS], groups);
   }
 
-  // deno-lint-ignore require-await
-  async listEvents(): Promise<FamilyEvent[]> {
-    return clone([...this.#events.values()]);
+  /** All groups live in one record, so any change to one of them goes through here. */
+  updateGroups(change: Change<GroupInfo[]>): Promise<GroupInfo[] | null> {
+    return this.#update<GroupInfo[]>([GROUPS], (current) => change(current ?? []));
   }
 
-  // deno-lint-ignore require-await
-  async getEvent(id: string): Promise<FamilyEvent | null> {
-    const event = this.#events.get(id);
-    return event ? clone(event) : null;
+  listEvents(): Promise<FamilyEvent[]> {
+    return this.#list(EVENTS);
   }
 
-  // deno-lint-ignore require-await
+  getEvent(id: string): Promise<FamilyEvent | null> {
+    return this.#get([EVENTS, id]);
+  }
+
   async upsertEvent(event: FamilyEvent): Promise<FamilyEvent> {
-    this.#events.set(event.id, clone(event));
-    return clone(event);
+    await this.#kv.set([EVENTS, event.id], event);
+    return event;
   }
 
-  // deno-lint-ignore require-await
+  updateEvent(id: string, change: Change<FamilyEvent>): Promise<FamilyEvent | null> {
+    return this.#updateExisting([EVENTS, id], change);
+  }
+
   async deleteEvent(id: string): Promise<void> {
-    this.#events.delete(id);
+    await this.#kv.delete([EVENTS, id]);
   }
 
-  // deno-lint-ignore require-await
-  async getViewer(token: string): Promise<Viewer | null> {
-    const v = this.#viewers.get(token);
-    return v ? clone(v) : null;
+  getViewer(token: string): Promise<Viewer | null> {
+    return this.#get([VIEWERS, token]);
   }
 
-  // deno-lint-ignore require-await
-  async listViewers(): Promise<Viewer[]> {
-    return clone([...this.#viewers.values()]);
+  listViewers(): Promise<Viewer[]> {
+    return this.#list(VIEWERS);
   }
 
-  // deno-lint-ignore require-await
   async upsertViewer(viewer: Viewer): Promise<Viewer> {
-    this.#viewers.set(viewer.token, clone(viewer));
-    return clone(viewer);
+    await this.#kv.set([VIEWERS, viewer.token], viewer);
+    return viewer;
   }
 
-  // deno-lint-ignore require-await
+  updateViewer(token: string, change: Change<Viewer>): Promise<Viewer | null> {
+    return this.#updateExisting([VIEWERS, token], change);
+  }
+
   async deleteViewer(token: string): Promise<void> {
-    this.#viewers.delete(token);
+    await this.#kv.delete([VIEWERS, token]);
   }
 
-  // deno-lint-ignore require-await
-  async getInvite(token: string): Promise<Invite | null> {
-    const invite = this.#invites.get(token);
-    return invite ? clone(invite) : null;
+  getInvite(token: string): Promise<Invite | null> {
+    return this.#get([INVITES, token]);
   }
 
-  // deno-lint-ignore require-await
-  async listInvites(): Promise<Invite[]> {
-    return clone([...this.#invites.values()]);
+  listInvites(): Promise<Invite[]> {
+    return this.#list(INVITES);
   }
 
-  // deno-lint-ignore require-await
   async upsertInvite(invite: Invite): Promise<Invite> {
-    this.#invites.set(invite.token, clone(invite));
-    return clone(invite);
+    await this.#kv.set([INVITES, invite.token], invite);
+    return invite;
   }
 
-  // deno-lint-ignore require-await
+  /** `joining` is stored in the same commit, so a counted signup always has its viewer. */
+  updateInvite(
+    token: string,
+    change: Change<Invite>,
+    joining?: Viewer,
+  ): Promise<Invite | null> {
+    return this.#updateExisting([INVITES, token], change, (operation) => {
+      if (joining) operation.set([VIEWERS, joining.token], joining);
+    });
+  }
+
   async deleteInvite(token: string): Promise<void> {
-    this.#invites.delete(token);
+    await this.#kv.delete([INVITES, token]);
   }
 
-  // deno-lint-ignore require-await
-  async getLoginToken(token: string): Promise<LoginToken | null> {
-    const loginToken = this.#loginTokens.get(token);
-    return loginToken ? clone(loginToken) : null;
+  getLoginToken(token: string): Promise<LoginToken | null> {
+    return this.#get([LOGIN_TOKENS, token]);
   }
 
-  // deno-lint-ignore require-await
   async upsertLoginToken(loginToken: LoginToken): Promise<LoginToken> {
-    this.#loginTokens.set(loginToken.token, clone(loginToken));
-    return clone(loginToken);
+    await this.#kv.set([LOGIN_TOKENS, loginToken.token], loginToken);
+    return loginToken;
   }
 
-  // deno-lint-ignore require-await
-  async deleteLoginToken(token: string): Promise<void> {
-    this.#loginTokens.delete(token);
+  updateLoginToken(token: string, change: Change<LoginToken>): Promise<LoginToken | null> {
+    return this.#updateExisting([LOGIN_TOKENS, token], change);
   }
 
-  // deno-lint-ignore require-await
-  async getPasskey(id: string): Promise<Passkey | null> {
-    const passkey = this.#passkeys.get(id);
-    return passkey ? clone(passkey) : null;
+  getPasskey(id: string): Promise<Passkey | null> {
+    return this.#get([PASSKEYS, id]);
   }
 
-  // deno-lint-ignore require-await
-  async listPasskeys(): Promise<Passkey[]> {
-    return clone([...this.#passkeys.values()]);
+  listPasskeys(): Promise<Passkey[]> {
+    return this.#list(PASSKEYS);
   }
 
-  // deno-lint-ignore require-await
   async upsertPasskey(passkey: Passkey): Promise<Passkey> {
-    this.#passkeys.set(passkey.id, clone(passkey));
-    return clone(passkey);
+    await this.#kv.set([PASSKEYS, passkey.id], passkey);
+    return passkey;
   }
 
-  // deno-lint-ignore require-await
+  updatePasskey(id: string, change: Change<Passkey>): Promise<Passkey | null> {
+    return this.#updateExisting([PASSKEYS, id], change);
+  }
+
   async deletePasskey(id: string): Promise<void> {
-    this.#passkeys.delete(id);
+    await this.#kv.delete([PASSKEYS, id]);
   }
 
-  // deno-lint-ignore require-await
-  async getNewsletterDraft(id: string): Promise<NewsletterDraft | null> {
-    const draft = this.#newsletterDrafts.get(id);
-    return draft ? clone(draft) : null;
+  getNewsletterDraft(id: string): Promise<NewsletterDraft | null> {
+    return this.#get([NEWSLETTER_DRAFTS, id]);
   }
 
-  // deno-lint-ignore require-await
-  async listNewsletterDrafts(): Promise<NewsletterDraft[]> {
-    return clone([...this.#newsletterDrafts.values()]);
+  listNewsletterDrafts(): Promise<NewsletterDraft[]> {
+    return this.#list(NEWSLETTER_DRAFTS);
   }
 
-  // deno-lint-ignore require-await
   async upsertNewsletterDraft(draft: NewsletterDraft): Promise<NewsletterDraft> {
-    this.#newsletterDrafts.set(draft.id, clone(draft));
-    return clone(draft);
+    await this.#kv.set([NEWSLETTER_DRAFTS, draft.id], draft);
+    return draft;
   }
 
-  // deno-lint-ignore require-await
+  updateNewsletterDraft(
+    id: string,
+    change: Change<NewsletterDraft>,
+  ): Promise<NewsletterDraft | null> {
+    return this.#updateExisting([NEWSLETTER_DRAFTS, id], change);
+  }
+
   async deleteNewsletterDraft(id: string): Promise<void> {
-    this.#newsletterDrafts.delete(id);
+    await this.#kv.delete([NEWSLETTER_DRAFTS, id]);
   }
 
-  // deno-lint-ignore require-await
   async appendAudit(entry: AuditEntry): Promise<void> {
-    this.#audit.push(clone(entry));
+    // Time-ordered key so list({ reverse }) yields most-recent-first. The
+    // counter keeps entries from the same millisecond in the order they came.
+    await this.#kv.set([AUDIT, entry.at, this.#auditCount++, crypto.randomUUID()], entry);
   }
 
-  // deno-lint-ignore require-await
-  async listAudit(limit = 100): Promise<AuditEntry[]> {
-    return clone(this.#audit.slice(-limit).reverse());
+  /** Most recent first. */
+  listAudit(limit = 100): Promise<AuditEntry[]> {
+    return this.#list(AUDIT, { reverse: true, limit });
   }
 
-  // deno-lint-ignore require-await
-  async getFeedActivity(feedToken: string): Promise<FeedActivity | null> {
-    const activity = this.#feedActivities.get(feedToken);
-    return activity ? clone(activity) : null;
+  getFeedActivity(feedToken: string): Promise<FeedActivity | null> {
+    return this.#get([FEED_ACTIVITY, feedToken]);
   }
 
-  // deno-lint-ignore require-await
-  async upsertFeedActivity(activity: FeedActivity): Promise<void> {
-    this.#feedActivities.set(activity.feedToken, clone(activity));
+  /** `change` gets null on the first fetch. */
+  updateFeedActivity(
+    feedToken: string,
+    change: (current: FeedActivity | null) => FeedActivity | null,
+  ): Promise<FeedActivity | null> {
+    return this.#update([FEED_ACTIVITY, feedToken], change);
   }
 
-  // deno-lint-ignore require-await
-  async listFeedActivities(): Promise<FeedActivity[]> {
-    return clone([...this.#feedActivities.values()]);
+  listFeedActivities(): Promise<FeedActivity[]> {
+    return this.#list(FEED_ACTIVITY);
   }
 }

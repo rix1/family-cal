@@ -1,5 +1,5 @@
 import { resolveKvPath } from "@/lib/db.ts";
-import { KvStore } from "@/lib/kv_store.ts";
+import { Store } from "@/lib/store.ts";
 
 function option(name: string): string | undefined {
   const index = Deno.args.indexOf(name);
@@ -13,14 +13,16 @@ if (!token || !["true", "false"].includes(admin ?? "")) {
   Deno.exit(1);
 }
 
-const store = await KvStore.create(await resolveKvPath());
+const store = await Store.open(await resolveKvPath());
 try {
-  const viewer = await store.getViewer(token);
-  if (!viewer) {
+  const updated = await store.updateViewer(token, (viewer) => ({
+    ...viewer,
+    isAdmin: admin === "true",
+  }));
+  if (!updated) {
     console.error("Viewer token not found.");
     Deno.exit(1);
   }
-  const updated = await store.upsertViewer({ ...viewer, isAdmin: admin === "true" });
   console.log(`${updated.name}: isAdmin=${updated.isAdmin}`);
 } finally {
   store.close();

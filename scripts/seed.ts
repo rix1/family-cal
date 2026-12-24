@@ -1,11 +1,11 @@
 import { resolveKvPath } from "@/lib/db.ts";
-import { KvStore } from "@/lib/kv_store.ts";
+import { Store } from "@/lib/store.ts";
 import { loadSeedData } from "@/lib/seed.ts";
 
 const force = Deno.args.includes("--force");
 const seedDir = Deno.args.find((arg) => !arg.startsWith("--")) ?? "seed";
 // Seeding is the one flow allowed to create a dev DB from nothing.
-const store = await KvStore.create(await resolveKvPath({ createIfMissing: true }));
+const store = await Store.open(await resolveKvPath({ createIfMissing: true }));
 
 try {
   const [people, groups, viewers, invites] = await Promise.all([

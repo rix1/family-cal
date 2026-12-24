@@ -15,10 +15,9 @@ import {
   relyingParty,
   removePasskey,
 } from "../lib/passkeys.ts";
-import { SeedStore } from "../lib/store.ts";
 import { assert, assertEquals, assertRejects } from "./asserts.ts";
 import { FakeAuthenticator } from "./fake_authenticator.ts";
-import { populateTestStore } from "./fixtures.ts";
+import { memoryStore, populateTestStore } from "./fixtures.ts";
 
 Deno.env.set("KV_PATH", ":memory:");
 
@@ -46,13 +45,13 @@ const OLA: Viewer = {
   isAdmin: false,
 };
 
-function setup() {
-  return { store: new SeedStore([], [], [KARI, OLA]), challenges: new ChallengeStore() };
+async function setup() {
+  return { store: await memoryStore([], [], [KARI, OLA]), challenges: new ChallengeStore() };
 }
 
 /** Register `authenticator` for `viewer` the way the profile page does. */
 async function enroll(
-  { store, challenges }: ReturnType<typeof setup>,
+  { store, challenges }: Awaited<ReturnType<typeof setup>>,
   viewer: Viewer,
   authenticator: FakeAuthenticator,
 ) {
@@ -63,7 +62,7 @@ async function enroll(
 
 /** A signed assertion for a fresh login challenge. */
 async function assertion(
-  { challenges }: ReturnType<typeof setup>,
+  { challenges }: Awaited<ReturnType<typeof setup>>,
   authenticator: FakeAuthenticator,
   overrides: Partial<{ origin: string; rpId: string }> = {},
 ) {
@@ -73,7 +72,7 @@ async function assertion(
 
 for (const algorithm of ["ES256", "RS256"] as const) {
   Deno.test(`a registered ${algorithm} passkey signs its owner in on their existing session`, async () => {
-    const env = setup();
+    const env = await setup();
     const authenticator = await FakeAuthenticator.create(algorithm);
     const passkey = await enroll(env, KARI, authenticator);
     assertEquals(passkey.id, authenticator.id);
@@ -111,7 +110,7 @@ for (const algorithm of ["ES256", "RS256"] as const) {
 }
 
 Deno.test("a passkey assertion can't be replayed", async () => {
-  const env = setup();
+  const env = await setup();
   const authenticator = await FakeAuthenticator.create();
   await enroll(env, KARI, authenticator);
   const response = await assertion(env, authenticator);
@@ -120,7 +119,7 @@ Deno.test("a passkey assertion can't be replayed", async () => {
 });
 
 Deno.test("passkey sign-in rejects the wrong origin, site, signature or challenge", async () => {
-  const env = setup();
+  const env = await setup();
   const authenticator = await FakeAuthenticator.create();
   await enroll(env, KARI, authenticator);
   const login = (response: unknown, now?: Date) =>
@@ -156,7 +155,7 @@ Deno.test("passkey sign-in rejects the wrong origin, site, signature or challeng
 });
 
 Deno.test("a passkey stops working once its owner has no active link", async () => {
-  const env = setup();
+  const env = await setup();
   const authenticator = await FakeAuthenticator.create();
   await enroll(env, KARI, authenticator);
   await env.store.upsertViewer({ ...KARI, expiredAt: new Date().toISOString() });
@@ -166,7 +165,7 @@ Deno.test("a passkey stops working once its owner has no active link", async () 
 });
 
 Deno.test("a registration challenge only works for the viewer it was issued to", async () => {
-  const env = setup();
+  const env = await setup();
   const authenticator = await FakeAuthenticator.create();
   const options = await registrationOptions(env.store, KARI, RP, env.challenges);
   const response = await authenticator.register({ ...CONTEXT, challenge: options.challenge });
@@ -177,7 +176,7 @@ Deno.test("a registration challenge only works for the viewer it was issued to",
 });
 
 Deno.test("a credential ID can't be registered twice", async () => {
-  const env = setup();
+  const env = await setup();
   const authenticator = await FakeAuthenticator.create();
   await enroll(env, KARI, authenticator);
   await assertRejects(() => enroll(env, OLA, authenticator));
@@ -185,7 +184,7 @@ Deno.test("a credential ID can't be registered twice", async () => {
 });
 
 Deno.test("a second passkey shares the user handle and excludes the first", async () => {
-  const env = setup();
+  const env = await setup();
   const first = await enroll(env, KARI, await FakeAuthenticator.create());
   const options = await registrationOptions(env.store, KARI, RP, env.challenges);
   assertEquals(options.user.id, first.userHandle);
@@ -198,7 +197,7 @@ Deno.test("a second passkey shares the user handle and excludes the first", asyn
 });
 
 Deno.test("removePasskey only removes the viewer's own passkeys", async () => {
-  const env = setup();
+  const env = await setup();
   const passkey = await enroll(env, KARI, await FakeAuthenticator.create());
   await assertRejects(() => removePasskey(env.store, OLA, passkey.id));
   assert(await env.store.getPasskey(passkey.id));
@@ -207,7 +206,7 @@ Deno.test("removePasskey only removes the viewer's own passkeys", async () => {
 });
 
 Deno.test("the passkey offer is due until the viewer has one or declines", async () => {
-  const state = setup();
+  const state = await setup();
   assert(await passkeyOfferDue(state.store, KARI));
   assert(!await passkeyOfferDue(state.store, { ...KARI, email: "" }));
 

@@ -51,27 +51,27 @@ export async function recordFeedFetch(
 ): Promise<void> {
   const agent = classifyAgent(userAgent);
   const at = (now ?? new Date()).toISOString();
-  const existing = await store.getFeedActivity(feedToken);
-  if (!existing) {
-    await store.upsertFeedActivity({
-      feedToken,
-      firstFetchAt: at,
+  await store.updateFeedActivity(feedToken, (existing) => {
+    if (!existing) {
+      return {
+        feedToken,
+        firstFetchAt: at,
+        lastServed: { at, etag },
+        agents: { [agent]: { lastFetchAt: at, fetches: 1 } },
+      };
+    }
+    const prev = existing.agents[agent];
+    const withinThrottle = prev &&
+      new Date(at).getTime() - new Date(prev.lastFetchAt).getTime() < WRITE_THROTTLE_MS;
+    if (withinThrottle && etag === existing.lastServed.etag) return null;
+    return {
+      ...existing,
       lastServed: { at, etag },
-      agents: { [agent]: { lastFetchAt: at, fetches: 1 } },
-    });
-    return;
-  }
-  const prev = existing.agents[agent];
-  const withinThrottle = prev &&
-    new Date(at).getTime() - new Date(prev.lastFetchAt).getTime() < WRITE_THROTTLE_MS;
-  if (withinThrottle && etag === existing.lastServed.etag) return;
-  await store.upsertFeedActivity({
-    ...existing,
-    lastServed: { at, etag },
-    agents: {
-      ...existing.agents,
-      [agent]: { lastFetchAt: at, fetches: (prev?.fetches ?? 0) + 1 },
-    },
+      agents: {
+        ...existing.agents,
+        [agent]: { lastFetchAt: at, fetches: (prev?.fetches ?? 0) + 1 },
+      },
+    };
   });
 }
 

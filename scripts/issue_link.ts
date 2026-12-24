@@ -1,6 +1,6 @@
 import { accessUrls, createViewer, expirePreviousViewerLinks } from "@/lib/access_links.ts";
 import { resolveKvPath } from "@/lib/db.ts";
-import { KvStore } from "@/lib/kv_store.ts";
+import { Store } from "@/lib/store.ts";
 
 function option(name: string): string | undefined {
   const index = Deno.args.indexOf(name);
@@ -40,7 +40,7 @@ const viewer = createViewer({
   isAdmin: Deno.args.includes("--admin"),
 });
 
-const store = await KvStore.create(await resolveKvPath());
+const store = await Store.open(await resolveKvPath());
 try {
   const knownGroups = new Set((await store.listGroups()).map((group) => group.key));
   const invalidGroups = groups.filter((group) => !knownGroups.has(group));

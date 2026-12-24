@@ -314,7 +314,12 @@ value (64 KB), so keep anything large, such as a photo, in a record of its own.
 - **One save, one undo.** What a save changed shares its `save` number: the person
   who was edited (`part` 0), partners, and relatives added along. An undo takes
   back all of it. Relatives something newer has been saved about are left as they
-  are, and the answer names them in `missed`.
+  are, and the answer has their ids in `missed`.
+- **Showing** it: `/calendar/changes`, for everything or one person or event. A
+  new field is mentioned as "other details" until it has a `changes.field.…`
+  text; then its name and, for plain text, its values are shown.
+- **Branches of an event** that the editor doesn't follow keep it, both when the
+  event is edited and when a change is undone (`keepBranches`).
 - **Editing** sends only the fields that were changed, so two people can work on
   the same person at once.
 - **Access** to the history follows the record. A change is shown to someone with

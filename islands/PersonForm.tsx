@@ -1,5 +1,6 @@
 import { NEW_BRANCH_PREFIX, PERSONAL_AFFILIATION } from "@/lib/groups.ts";
 import { activeMention, insertMention, type MentionMatch } from "@/lib/mentions.ts";
+import { DeleteButton } from "@/components/calendar/DeleteButton.tsx";
 import { DateField } from "@/components/DateField.tsx";
 import { PhotoField } from "@/components/PhotoField.tsx";
 import { isNorwegian, normalizePhone, readablePhone } from "@/lib/phone.ts";
@@ -8,7 +9,7 @@ import { RelativesField } from "@/components/RelativesField.tsx";
 import { toViewPerson } from "@/lib/calendar/people.ts";
 import type { RelativeInput } from "@/lib/people.ts";
 import { MAX_PARENTS, MAX_PARTNERS } from "@/lib/relations.ts";
-import { SignedOutNotice } from "@/components/SignedOutNotice.tsx";
+import { sendJson } from "@/components/send_json.tsx";
 import {
   type DateEntry,
   diedBeforeBorn,
@@ -17,6 +18,7 @@ import {
   toDateEntry,
 } from "@/lib/dates.ts";
 import { t } from "@/lib/i18n.ts";
+import type { Person } from "@/lib/model.ts";
 import type { ViewGroup, ViewPerson } from "@/lib/view_data.ts";
 import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
@@ -54,8 +56,8 @@ interface Props {
   people: ViewPerson[];
   /** Editor API endpoint (`/api/people`). */
   saveUrl: string;
-  /** `everyone` is all the viewer sees after the save, which may have changed relatives. */
-  onSaved: (person: ViewPerson, everyone: ViewPerson[], newGroup?: SavedGroup) => void;
+  onSaved: (saved: PersonSaved) => void;
+  onDeleted: (deleted: PersonSaved) => void;
   onCancel: () => void;
 }
 
@@ -66,6 +68,16 @@ interface AffiliationOption {
   kind: "branch" | "personal" | "new";
 }
 
+/** What a save or a deletion resulted in. `change` undoes it; null when nothing was different. */
+export interface PersonSaved {
+  person: ViewPerson;
+  /** Everyone the viewer sees afterwards, since relatives may have changed too. */
+  people: ViewPerson[];
+  change: number | null;
+  /** A group the page didn't know. */
+  group?: SavedGroup;
+}
+
 /**
  * The add/edit person form with the shared `@person` note mentions. No sheet
  * shell of its own, so it can sit inside any container (the calendar reuses its
@@ -73,7 +85,7 @@ interface AffiliationOption {
  * `person === null` adds via PUT; otherwise it edits via PATCH.
  */
 export function PersonForm(
-  { person, groups, personalKey, people, saveUrl, onSaved, onCancel }: Props,
+  { person, groups, personalKey, people, saveUrl, onSaved, onDeleted, onCancel }: Props,
 ) {
   const editing = Boolean(person);
   const branchKeys = Object.entries(groups)
@@ -235,44 +247,61 @@ export function PersonForm(
       return;
     }
 
-    setSaving(true);
-    const personInput = {
+    const entered = {
       name: draft.name,
       born: born.value || null,
       died: died.value || null,
       affiliation: draft.affiliation,
       notes: draft.notes,
-      phone: draft.phone,
+      phone,
       photo: draft.photo,
       // Left out when untouched, so a form opened a while ago undoes nothing.
       parents: changedParents ? draft.parents : undefined,
       partners: changedPartners ? draft.partners : undefined,
     };
-    try {
-      const response = await fetch(saveUrl, {
-        method: editing ? "PATCH" : "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(
-          editing ? { id: person!.id, person: personInput } : { person: personInput },
-        ),
-      });
-      if (response.status === 401) return setError(<SignedOutNotice />);
-      const body = await response.json();
-      if (!response.ok) {
-        // A 400 says in words what to correct; other statuses carry technical text.
-        setError(
-          response.status === 400 && body.error
-            ? body.error
-            : t("common.error.saveFailed", { status: response.status }),
-        );
-        return;
-      }
-      onSaved(toViewPerson(body.person), body.people, body.group ?? undefined);
-    } catch {
-      setError(t("common.error.network"));
-    } finally {
-      setSaving(false);
-    }
+    if (!person) return await submit("PUT", { person: entered });
+    // Only what was changed here, so what others changed meanwhile stays.
+    const was: Record<string, unknown> = {
+      ...person,
+      born: person.date || null,
+      died: person.died || null,
+      phone: person.phone ?? null,
+      photo: undefined,
+      parents: undefined,
+      partners: undefined,
+    };
+    const changed = Object.fromEntries(
+      Object.entries(entered).filter(([field, value]) => value !== was[field]),
+    );
+    await submit("PATCH", { id: person.id, person: changed });
+  }
+
+  async function submit(method: "PUT" | "PATCH", body: unknown) {
+    setSaving(true);
+    const sent = await sendJson<Omit<PersonSaved, "person"> & { person: Person }>(
+      saveUrl,
+      method,
+      body,
+    );
+    setSaving(false);
+    if (!sent.answer) return setError(sent.error);
+    onSaved({ ...sent.answer, person: toViewPerson(sent.answer.person) });
+  }
+
+  async function remove() {
+    setError("");
+    setSaving(true);
+    const sent = await sendJson<Omit<PersonSaved, "person">>(
+      saveUrl,
+      "DELETE",
+      { id: person!.id },
+      {
+        nothingTyped: true,
+      },
+    );
+    setSaving(false);
+    if (!sent.answer) return setError(sent.error);
+    onDeleted({ ...sent.answer, person: person! });
   }
 
   return (
@@ -525,6 +554,14 @@ export function PersonForm(
             : t("personForm.add")}
         </button>
       </div>
+      {editing && (
+        <DeleteButton
+          label={t("personForm.delete")}
+          name={person!.name}
+          disabled={saving}
+          onDelete={remove}
+        />
+      )}
     </form>
   );
 }

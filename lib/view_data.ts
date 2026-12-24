@@ -90,15 +90,15 @@ function holidayWindow(): ViewHoliday[] {
   }));
 }
 
-function eventsToView(events: FamilyEvent[]): ViewEvent[] {
-  return events.map((event) => ({
+export function eventToView(event: FamilyEvent): ViewEvent {
+  return {
     id: event.id,
     kind: event.kind,
     title: event.title,
     date: event.date,
     groups: event.groups,
     notes: event.notes || "",
-  }));
+  };
 }
 
 /** What `viewer` sees: people and events in the groups they have access to. */
@@ -116,6 +116,6 @@ export async function calendarViewData(store: Store, viewer: Viewer): Promise<Ca
     // A person belongs to one group; an event can surface to several.
     people: peopleToView(people, accessible),
     holidays: holidayWindow(),
-    events: eventsToView(events.filter((event) => event.groups.some((g) => accessible.has(g)))),
+    events: events.filter((event) => event.groups.some((g) => accessible.has(g))).map(eventToView),
   };
 }

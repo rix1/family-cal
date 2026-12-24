@@ -201,7 +201,8 @@ can be used by several family members until it expires.
 
 Sign in as an administrator and open `/admin/`.
 
-- `/admin/people/` edits people in a table, one row at a time, and exports `people.csv`.
+- `/admin/people/` edits people in a table, one row at a time, exports `people.csv`,
+  and brings back deleted people or removes them permanently.
 - `/admin/groups/` edits the branches of the family, one at a time, and merges two
   into one.
 - `/admin/viewers/` lists the members. Each has a page for their name, address and
@@ -213,7 +214,8 @@ Sign in as an administrator and open `/admin/`.
   narrow to sign-ins, sign-outs, passkeys and access links.
 
 Any member can add people and events, and edit person details, directly from the
-calendar flyout. Every change is kept with who made it, and can be undone.
+calendar flyout. Every change is kept with who made it, and can be undone
+from the message that follows it or from **Recent changes** in the account menu.
 
 Death dates use full `YYYY-MM-DD` values. Deceased relatives keep their birthday with
 “would have turned” wording and also receive a yearly remembrance event on the anniversary of

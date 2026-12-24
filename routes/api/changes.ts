@@ -8,7 +8,7 @@ import { define } from "@/utils.ts";
 /**
  * Undo a change to a person or an event. Answers with the record as it is
  * after that, null when undoing removed it, the `change` that undoes the undo,
- * and the names of relatives `missed`, who stay as they are because something
+ * and the ids of relatives `missed`, who stay as they are because something
  * newer has been saved about them. `people` is everyone the viewer sees now.
  */
 export const handler = define.handlers({

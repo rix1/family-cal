@@ -1,4 +1,5 @@
 import { ageAtDate, nextOccurrence, splitDate } from "@/lib/dates.ts";
+import { dateLocale } from "@/lib/i18n.ts";
 import type { Person } from "@/lib/model.ts";
 import type { ViewPerson } from "@/lib/view_data.ts";
 
@@ -17,6 +18,12 @@ export function toViewPerson(person: Person): ViewPerson {
     ...(person.parents ? { parents: person.parents } : {}),
     ...(person.partners ? { partners: person.partners } : {}),
   };
+}
+
+/** The names of the people with these ids, as a list to read: "Kari, Odd og Åse". */
+export function namesOf(ids: string[], people: ViewPerson[]): string {
+  const names = people.filter(({ id }) => ids.includes(id)).map(({ name }) => name);
+  return new Intl.ListFormat(dateLocale()).format(names);
 }
 
 function birthYear(person: ViewPerson): number | null {

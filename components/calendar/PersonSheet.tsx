@@ -1,13 +1,15 @@
-import { EventForm } from "@/islands/EventForm.tsx";
-import { PersonForm, type SavedGroup } from "@/islands/PersonForm.tsx";
+import { EventForm, type EventSaved } from "@/islands/EventForm.tsx";
+import { PersonForm, type PersonSaved } from "@/islands/PersonForm.tsx";
 import { AddChooser } from "@/components/calendar/AddChooser.tsx";
 import { SignedOutNotice } from "@/components/SignedOutNotice.tsx";
+import { EventDetail } from "@/components/calendar/EventDetail.tsx";
 import { groupBadgeClass } from "@/lib/group_colors.ts";
 import { t } from "@/lib/i18n.ts";
-import type { ViewEvent, ViewGroup, ViewPerson } from "@/lib/view_data.ts";
+import type { ViewGroup, ViewPerson } from "@/lib/view_data.ts";
 import type { Ref } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import { relativeLabel } from "@/lib/calendar/dates.ts";
+import { occasionLabel } from "@/lib/calendar/labels.ts";
 import type { PersonDetail } from "@/lib/calendar/people.ts";
 import { Avatar } from "@/components/Avatar.tsx";
 import { ContactButtons } from "@/components/calendar/ContactButtons.tsx";
@@ -20,7 +22,7 @@ import type { SheetView } from "@/components/calendar/useSheet.ts";
 import { useSwipeDismiss } from "@/components/calendar/useSwipeDismiss.ts";
 
 /**
- * The slide-over that shows a person's details and doubles as the add/edit
+ * The slide-over that shows a person or an event, and doubles as the add/edit
  * form: `view` says which, and changing it swaps the body in place. The
  * open/closing state lives with `useSheet` in the Calendar island.
  */
@@ -30,6 +32,7 @@ export function PersonSheet({
   closing,
   detail,
   groups,
+  followed,
   people,
   me,
   onMe,
@@ -43,7 +46,9 @@ export function PersonSheet({
   onView,
   onClose,
   onPersonSaved,
+  onPersonDeleted,
   onEventSaved,
+  onEventDeleted,
   onShowInTimeline,
   closeButtonRef,
 }: {
@@ -53,6 +58,8 @@ export function PersonSheet({
   /** Derived facts about the person shown; null while adding. */
   detail: PersonDetail | null;
   groups: Record<string, ViewGroup>;
+  /** Keys of the groups the viewer follows. */
+  followed: string[];
   people: ViewPerson[];
   /** The person who is the viewer, or null until they have said so. */
   me: string | null;
@@ -68,12 +75,15 @@ export function PersonSheet({
   personLookup: Map<string, ViewPerson>;
   onView: (view: SheetView) => void;
   onClose: () => void;
-  onPersonSaved: (saved: ViewPerson, everyone: ViewPerson[], newGroup?: SavedGroup) => void;
-  onEventSaved: (saved: ViewEvent) => void;
+  onPersonSaved: (saved: PersonSaved) => void;
+  onPersonDeleted: (deleted: PersonSaved) => void;
+  onEventSaved: (saved: EventSaved) => void;
+  onEventDeleted: (deleted: EventSaved) => void;
   onShowInTimeline: (person: ViewPerson) => void;
   closeButtonRef: Ref<HTMLButtonElement>;
 }) {
   const person = "person" in view ? view.person : null;
+  const event = "event" in view ? view.event : null;
   const group = person ? groups[person.affiliation] : undefined;
   const onOpenPerson = (next: ViewPerson) => onView({ kind: "person", person: next });
   const backdropRef = useRef<HTMLDivElement | null>(null);
@@ -90,11 +100,13 @@ export function PersonSheet({
     if (!open || !sheet) return;
     sheet.scrollTop = 0;
     if (!sheet.contains(document.activeElement)) titleRef.current?.focus();
-  }, [view.kind, person?.id]);
+  }, [view.kind, person?.id, event?.id]);
 
   const heading = {
     person: { kicker: t("calendar.person"), title: person?.name },
     edit: { kicker: t("calendar.editPerson"), title: person?.name },
+    event: { kicker: event && occasionLabel(event.kind), title: event?.title },
+    "edit-event": { kicker: t("calendar.editEvent"), title: event?.title },
     choose: { kicker: t("addChooser.kicker"), title: t("addChooser.title") },
     "add-person": { kicker: t("personForm.add"), title: t("calendar.newPerson") },
     "add-event": { kicker: t("eventForm.submit"), title: t("calendar.newEvent") },
@@ -173,14 +185,27 @@ export function PersonSheet({
               onChoose={(choice) => onView({ kind: `add-${choice}` })}
             />
           )
-          : view.kind === "add-event" && eventsSaveUrl
+          : view.kind === "event" && event
+          ? (
+            <EventDetail
+              event={event}
+              groups={groups}
+              personLookup={personLookup}
+              onOpenPerson={onOpenPerson}
+              onEdit={eventsSaveUrl ? () => onView({ kind: "edit-event", event }) : undefined}
+            />
+          )
+          : (view.kind === "add-event" || view.kind === "edit-event") && eventsSaveUrl
           ? (
             <EventForm
+              event={event}
               groups={groups}
+              followed={followed}
               people={people}
               saveUrl={eventsSaveUrl}
               onSaved={onEventSaved}
-              onCancel={() => onView({ kind: "choose" })}
+              onDeleted={onEventDeleted}
+              onCancel={() => onView(event ? { kind: "event", event } : { kind: "choose" })}
             />
           )
           : (view.kind === "edit" || view.kind === "add-person") && saveUrl
@@ -192,6 +217,7 @@ export function PersonSheet({
               people={people}
               saveUrl={saveUrl}
               onSaved={onPersonSaved}
+              onDeleted={onPersonDeleted}
               onCancel={() => onView(person ? { kind: "person", person } : { kind: "choose" })}
             />
           )
@@ -316,53 +342,57 @@ export function PersonSheet({
                 </div>
               )}
 
-              {(saveUrl || editUrl || detail.next || me === null || me === person.id) && (
-                <div class="mt-6 grid gap-2 sm:mt-auto">
-                  {signedOut && (
-                    <p
-                      role="alert"
-                      class="rounded-lg bg-danger-soft px-3 py-2 font-medium text-danger"
-                    >
-                      <SignedOutNotice nothingTyped />
-                    </p>
-                  )}
-                  {(me === person.id || (me === null && !person.died)) && (
-                    <button
-                      type="button"
-                      class="btn btn-ghost w-full"
-                      onClick={() => onMe(me === null ? person.id : null)}
-                    >
-                      {t(me === null ? "me.thisIsMe" : "me.notMe")}
-                    </button>
-                  )}
-                  {saveUrl && (
-                    <button
-                      type="button"
-                      class="btn btn-ghost w-full"
-                      onClick={() => onView({ kind: "edit", person })}
-                    >
-                      {t("calendar.editPerson")}
-                    </button>
-                  )}
-                  {!saveUrl && editUrl && (
-                    <a
-                      class="btn btn-ghost w-full"
-                      href={`${editUrl}?person=${encodeURIComponent(person.id)}`}
-                    >
-                      {t("calendar.editPerson")}
-                    </a>
-                  )}
-                  {detail.next && (
-                    <button
-                      type="button"
-                      class="btn btn-primary w-full"
-                      onClick={() => onShowInTimeline(person)}
-                    >
-                      {t("calendar.showInTimeline")}
-                    </button>
-                  )}
-                </div>
-              )}
+              <div class="mt-6 grid gap-2 sm:mt-auto">
+                {signedOut && (
+                  <p
+                    role="alert"
+                    class="rounded-lg bg-danger-soft px-3 py-2 font-medium text-danger"
+                  >
+                    <SignedOutNotice nothingTyped />
+                  </p>
+                )}
+                {(me === person.id || (me === null && !person.died)) && (
+                  <button
+                    type="button"
+                    class="btn btn-ghost w-full"
+                    onClick={() => onMe(me === null ? person.id : null)}
+                  >
+                    {t(me === null ? "me.thisIsMe" : "me.notMe")}
+                  </button>
+                )}
+                {saveUrl && (
+                  <button
+                    type="button"
+                    class="btn btn-ghost w-full"
+                    onClick={() => onView({ kind: "edit", person })}
+                  >
+                    {t("calendar.editPerson")}
+                  </button>
+                )}
+                {!saveUrl && editUrl && (
+                  <a
+                    class="btn btn-ghost w-full"
+                    href={`${editUrl}?person=${encodeURIComponent(person.id)}`}
+                  >
+                    {t("calendar.editPerson")}
+                  </a>
+                )}
+                <a
+                  class="btn btn-ghost w-full"
+                  href={`/calendar/changes?person=${encodeURIComponent(person.id)}`}
+                >
+                  {t("changes.title")}
+                </a>
+                {detail.next && (
+                  <button
+                    type="button"
+                    class="btn btn-primary w-full"
+                    onClick={() => onShowInTimeline(person)}
+                  >
+                    {t("calendar.showInTimeline")}
+                  </button>
+                )}
+              </div>
             </>
           )
           : null}

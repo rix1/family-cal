@@ -15,6 +15,7 @@
 
 import { editableKeys, type EditScope } from "./access.ts";
 import type { FamilyEvent, Person, RecordChange, RecordKind, Records, Viewer } from "./model.ts";
+import { keepBranches } from "./family_events.ts";
 import { canAccess, sameRecord, saveEvent, savePeople } from "./records.ts";
 import { bringBack, withRelations, withVisibleRelations } from "./relations.ts";
 import type { Store } from "./store.ts";
@@ -139,6 +140,16 @@ class History {
     return !before || !after || !sameRecord(this.seen(change, before), this.seen(change, after));
   }
 
+  /**
+   * What undoing a change to an event leaves, when `current` is how it is now.
+   * As when editing, branches they can't edit keep the event.
+   */
+  eventBack({ before }: RecordChange, current: FamilyEvent | null): FamilyEvent | null {
+    const event = before as FamilyEvent | null;
+    if (!event || !current) return event;
+    return { ...event, groups: keepBranches(event.groups, current.groups, this.keys) };
+  }
+
   /** What they may see of the save `change` was part of, the one that was edited first. */
   save(change: RecordChange): RecordChange[] {
     return this.parts(change).filter((part) => this.visible(part));
@@ -154,7 +165,11 @@ class History {
     if (latest !== change) return false;
     const [now, then] = [current, change.after].map((state) => this.seen(change, state, people));
     if (!sameRecord(now, then)) return false;
-    if (change.kind === "event" || changeType(change) !== "created") return true;
+    if (change.kind === "event") {
+      const event = current as FamilyEvent | null;
+      return !sameRecord(event, this.eventBack(change, event));
+    }
+    if (changeType(change) !== "created") return true;
     return ![...people.values()].some((other) =>
       canAccess(other, this.keys) && !this.parts(change).some(({ id }) => id === other.id) &&
       [...other.parents ?? [], ...other.partners ?? []].includes(change.id)
@@ -214,20 +229,38 @@ export interface Undone {
   record: Records[RecordKind] | null;
   /** The undo itself, for undoing that. */
   change: number;
-  /** Names of others in the save who stay as they are, since something newer was saved. */
+  /** Ids of others in the save who stay as they are, since something newer was saved. */
   missed: string[];
 }
 
 /**
  * Take back change number `number` of a record, and the rest of the save it was
  * part of. Throws `ValidationError` when something newer has been saved since,
- * or when `viewer` has no access to what was there before or after it.
+ * when `viewer` has no access to what was there before or after it, or when
+ * the branch it would go back to is no longer there.
  */
 export async function undoChange(
   store: Store,
-  { kind, id, number }: { kind: RecordKind; id: string; number: number },
+  change: { kind: RecordKind; id: string; number: number },
   viewer: Viewer,
   scope: EditScope = {},
+): Promise<Undone> {
+  try {
+    return await undo(store, change, viewer, scope);
+  } catch (error) {
+    if (!(error instanceof ValidationError) || error.key !== "validation.branchUnknown") {
+      throw error;
+    }
+    // "Reload the page" is advice for a form, and wouldn't help here.
+    throw new ValidationError(error.message, { key: "changes.error.branch" });
+  }
+}
+
+async function undo(
+  store: Store,
+  { kind, id, number }: { kind: RecordKind; id: string; number: number },
+  viewer: Viewer,
+  scope: EditScope,
 ): Promise<Undone> {
   const history = await History.read(store, viewer, scope);
   const asked = history.of(kind, id).find((change) => change.number === number);
@@ -243,7 +276,7 @@ export async function undoChange(
   if (kind === "event") {
     const saved = await saveEvent(store, viewer, id, (current) => {
       if (!history.stands(lead, current)) throw newer();
-      return lead.before as FamilyEvent | null;
+      return history.eventBack(lead, current);
     }, undoes);
     if (!saved) throw newer();
     return { kind, id, record: saved.after, change: saved.number, missed: [] };
@@ -267,7 +300,7 @@ export async function undoChange(
       ...others.filter((part) => {
         if (changeType(part) === "updated") return false;
         if (stands(part)) return true;
-        missed.add(nameOf(lastState(part)));
+        missed.add(part.id);
         return false;
       }),
     ] as RecordChange<"person">[];
@@ -281,7 +314,7 @@ export async function undoChange(
       const current = before.get(change.id) ?? null;
       const result = bringBack(people, current, change.before, known, canSee);
       for (const person of result.writes) people.set(person.id, person);
-      for (const other of result.missed) missed.add(people.get(other)!.name);
+      for (const other of result.missed) missed.add(other);
     }
     for (const change of back) if (!change.before) people.delete(change.id);
 

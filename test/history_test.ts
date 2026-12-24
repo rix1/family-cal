@@ -2,6 +2,7 @@ import { readableEntry } from "../lib/audit.ts";
 import { closeStoreForTests, getStore } from "../lib/db.ts";
 import { addEvent, deleteEvent, updateEvent } from "../lib/family_events.ts";
 import { deletedPeople, erasePerson, recentChanges, undoChange } from "../lib/history.ts";
+import { translate } from "../lib/i18n.ts";
 import type { GroupInfo, Person, Viewer } from "../lib/model.ts";
 import { addPerson, deletePerson, updatePerson, ValidationError } from "../lib/people.ts";
 import type { Store } from "../lib/store.ts";
@@ -10,6 +11,8 @@ import { addMember, member, memoryStore } from "./fixtures.ts";
 
 Deno.env.set("KV_PATH", ":memory:");
 const changesRoute = await import("../routes/api/changes.ts");
+const changesPage = await import("../routes/calendar/changes.tsx");
+const adminPeoplePage = await import("../routes/admin/people/index.tsx");
 const peopleRoute = await import("../routes/api/people.ts");
 const eventsRoute = await import("../routes/api/events.ts");
 
@@ -133,6 +136,28 @@ Deno.test("undo says so when something newer has been saved", async () => {
   assertEquals((await store.listChanges({ kind: "person", id: "emil" })).length, 3);
 });
 
+Deno.test("undo says so when the branch it goes back to is on its way out", async () => {
+  const store = await setup();
+  await deletePerson(store, "emil", KARI);
+  const wedding = {
+    kind: "wedding",
+    title: "Bryllup",
+    date: "2001-06-02",
+    groups: [EMIL.affiliation],
+  };
+  const { record: event } = await addEvent(store, wedding, KARI);
+  await deleteEvent(store, event.id, KARI);
+  await store.setGroups(
+    GROUPS.map((group) =>
+      group.key === EMIL.affiliation ? { ...group, closing: { into: "dk" } } : group
+    ),
+  );
+  const undoes = [person("emil", 1), { kind: "event" as const, id: event.id, number: 2 }];
+  for (const change of undoes) {
+    assertEquals(await refusal(() => undoChange(store, change, KARI)), "changes.error.branch");
+  }
+});
+
 Deno.test("two people editing different things both keep their work", async () => {
   const store = await setup();
   await Promise.all([
@@ -220,6 +245,32 @@ Deno.test("members edit and delete events in branches they follow", async () => 
     "update_event",
     "create_event",
   ]);
+});
+
+Deno.test("an event stays in the branches the editor doesn't follow", async () => {
+  const store = await setup();
+  const danish = member("mette", "Mette", { follow: ["dk"] });
+  const { record } = await addEvent(store, {
+    kind: "wedding",
+    title: "Bryllupsdag",
+    date: "2018-08-04",
+    groups: ["no", "dk"],
+  }, ODD);
+  // A branch she doesn't follow stays, whatever she sends.
+  const moved = await updateEvent(store, record.id, { groups: ["dk"], notes: "a" }, danish);
+  assertEquals(moved.record.groups, ["dk", "no"]);
+  // Nor does an undo take it out of one: only what else was changed is taken back.
+  await updateEvent(store, record.id, { groups: ["dk"], notes: "b" }, ODD);
+  const both = await updateEvent(store, record.id, { groups: ["dk", "no"], notes: "c" }, ODD);
+  const back = { kind: "event" as const, id: record.id, number: both.change! };
+  await undoChange(store, back, danish);
+  assertEquals((await store.getEvent(record.id))?.notes, "b");
+  assertEquals((await store.getEvent(record.id))?.groups, ["dk", "no"]);
+  await updateEvent(store, record.id, { groups: ["dk"], notes: "" }, ODD);
+  const only = await updateEvent(store, record.id, { groups: ["dk", "no"] }, ODD);
+  assertEquals((await recentChanges(store, danish))[0].canUndo, false);
+  assertEquals((await recentChanges(store, ODD))[0].canUndo, true);
+  await assertRejects(() => undoChange(store, { ...back, number: only.change! }, danish));
 });
 
 Deno.test("erasing someone leaves no trace of them, and takes two steps", async () => {
@@ -364,7 +415,7 @@ Deno.test("undo leaves what is newer about a relative, and says whom", async () 
   await updatePerson(store, åse, { notes: "bestemor" }, KARI);
 
   const undone = await undoChange(store, person("liv", change!), ODD);
-  assertEquals(undone.missed.sort(), ["Tor", "Åse"]);
+  assertEquals(undone.missed.sort(), [åse, "tor"].sort());
   assertEquals(await store.getPerson("liv"), relative("liv"));
   assertEquals((await store.getPerson("tor"))?.partners, ["emil"]);
   assertEquals((await store.getPerson(åse))?.notes, "bestemor");
@@ -387,7 +438,7 @@ Deno.test("undo never makes someone their own ancestor", async () => {
   const { change } = await updatePerson(store, "liv", { parents: [], notes: "a" }, ODD);
   await updatePerson(store, "tor", { parents: ["liv"] }, ODD);
   const { missed } = await undoChange(store, person("liv", change!), ODD);
-  assertEquals(missed, ["Tor"]);
+  assertEquals(missed, ["tor"]);
   assertEquals(await store.getPerson("liv"), relative("liv"));
 });
 
@@ -423,7 +474,7 @@ Deno.test("deleting and restoring brings the family back, but not over a newer p
     ODD,
   );
   const { missed } = await undoChange(store, person("liv", second.change), ODD);
-  assertEquals(missed, ["Tor"]);
+  assertEquals(missed, ["tor"]);
   assertEquals(await store.getPerson("liv"), relative("liv", { parents: ["åse"] }));
   assertEquals((await store.getPerson("tor"))?.partners, [kari.id], "no half link is left");
 });
@@ -539,4 +590,129 @@ Deno.test("a change of many people at once is one save", async () => {
   );
   assertEquals(changes.length, 200);
   assertEquals((await store.listPeople()).every((one) => one.affiliation === "dk"), true);
+});
+
+Deno.test("pages: recent changes for members, deleted people for admins", async () => {
+  const page = async (
+    handler: (ctx: never) => unknown,
+    path: string,
+    cookie: string,
+    form?: Record<string, string>,
+  ) => {
+    const headers = { cookie: `family_viewer=${cookie}` };
+    const body = form && new URLSearchParams(form);
+    const req = new Request(`http://localhost${path}`, {
+      headers,
+      ...(body && { method: "POST", body }),
+    });
+    return await handler(
+      { req, url: new URL(req.url), params: {}, state: { locale: "nb" } } as never,
+    );
+  };
+  const location = (response: unknown) => (response as Response).headers.get("location");
+  // deno-lint-ignore no-explicit-any
+  const data = (result: unknown) => (result as { data: any }).data;
+  try {
+    const store = await getStore();
+    await store.setGroups(GROUPS);
+    await store.upsertPerson(EMIL);
+    await store.upsertPerson(HALVOR);
+    for (const viewer of [KARI, ODD, ASTRID]) await addMember(store, viewer);
+    await updatePerson(store, "halvor", { notes: "x" }, KARI);
+    await updatePerson(store, "emil", { notes: "liker tog" }, KARI);
+    await deletePerson(store, "emil", KARI);
+
+    const { GET, POST } = changesPage.handlers;
+    assertEquals(
+      location(await page(GET, "/calendar/changes?person=emil", "nobody")),
+      "/login?next=%2Fcalendar%2Fchanges%3Fperson%3Demil",
+    );
+    const seen = data(await page(GET, "/calendar/changes", "odd"));
+    assertEquals(seen.changes.length, 2);
+    assert(!JSON.stringify(seen).includes("Halvor"));
+    assertEquals(data(await page(GET, "/calendar/changes?person=halvor", "odd")).changes, []);
+    assertEquals(
+      data(await page(GET, "/calendar/changes?person=halvor", "kari")).changes.length,
+      1,
+    );
+
+    const undo = { kind: "person", id: "emil", change: "2" };
+    const path = "/calendar/changes?person=emil";
+    assertEquals(
+      location(await page(POST, path, "odd", undo)),
+      "/calendar/changes?person=emil&undo=done",
+    );
+    assertEquals((await store.getPerson("emil"))?.notes, "liker tog");
+    assert(location(await page(POST, path, "odd", undo))?.endsWith("undo=newer"));
+    assert(
+      location(await page(POST, path, "odd", { kind: "person", id: "halvor", change: "1" }))
+        ?.endsWith("undo=notFound"),
+    );
+
+    const branches = await store.listGroups();
+    await deletePerson(store, "emil", KARI);
+    await store.setGroups(
+      branches.map((group) =>
+        group.key === EMIL.affiliation ? { ...group, closing: { into: null } } : group
+      ),
+    );
+    const refused = location(await page(POST, path, "odd", { ...undo, change: "4" }))!;
+    assert(refused.endsWith("undo=branch"));
+    assertEquals(
+      data(await page(GET, refused, "odd")).result,
+      "Dette kan ikke angres nå. Grenen det hørte til, er borte eller blir slått sammen med en annen.",
+    );
+    await store.setGroups(branches);
+    await undoChange(store, person("emil", 4), KARI);
+
+    // What an undo had to leave is named, and only to those who see them.
+    const tor = await addPerson(store, { name: "Tor", affiliation: "no" }, KARI);
+    const liv = await addPerson(store, {
+      name: "Liv",
+      affiliation: "no",
+      partners: [tor.record.id],
+    }, KARI);
+    const cut = await updatePerson(store, liv.record.id, { partners: [], notes: "a" }, KARI);
+    await updatePerson(store, tor.record.id, { partners: ["emil"] }, KARI);
+    const partly = location(
+      await page(POST, "/calendar/changes", "odd", {
+        kind: "person",
+        id: liv.record.id,
+        change: String(cut.change),
+      }),
+    )!;
+    assertEquals(partly, `/calendar/changes?undo=done&kept=${tor.record.id}`);
+    const { result } = data(await page(GET, partly, "odd"));
+    assertEquals(result, "Angret, men ikke det som gjelder Tor. Der har noen endret noe etterpå.");
+    const hidden = data(await page(GET, "/calendar/changes?undo=done&kept=halvor", "odd"));
+    assertEquals(hidden.result, "Angret.");
+
+    const admin = adminPeoplePage.handlers;
+    await deletePerson(store, "emil", ODD);
+    const [gone] = data(await page(admin.GET, "/admin/people/", "astrid")).deleted;
+    assertEquals([gone.name, gone.deletedBy], ["Emil", "Odd"]);
+    const restore = { action: "restore", id: "emil", change: String(gone.change) };
+    await assertRejects(() => page(admin.POST, "/admin/people/", "odd", restore));
+    await page(admin.POST, "/admin/people/", "astrid", restore);
+    assert(await store.getPerson("emil"));
+    await deletePerson(store, "emil", ODD);
+    await page(admin.POST, "/admin/people/", "astrid", { action: "erase", id: "emil" });
+    assertEquals(await store.listChanges({ kind: "person", id: "emil" }), []);
+  } finally {
+    await closeStoreForTests();
+  }
+});
+
+Deno.test("every way a change can be described has words in both languages", () => {
+  const keys = [
+    ...["created", "updated", "deleted"].map((type) => `changes.did.${type}`),
+    ...["restored", "updated", "deleted"].map((type) => `changes.undo.${type}`),
+    ...["created", "restored", "deleted"].map((type) => `changes.also.${type}`),
+    ...["name", "born", "died", "affiliation", "notes", "phone", "photo", "parents", "partners"]
+      .map((field) => `changes.field.${field}`),
+    ...["kind", "title", "date", "groups"].map((field) => `changes.field.${field}`),
+  ];
+  for (const key of keys) {
+    for (const locale of ["nb", "en"] as const) assert(translate(locale, key) !== key, key);
+  }
 });

@@ -102,10 +102,20 @@ export async function addEvent(
   return { record: event, change: saved!.number };
 }
 
+/** `chosen`, with the branches out of `current` that `editable` doesn't have. */
+export function keepBranches(
+  chosen: string[],
+  current: string[],
+  editable: Set<string>,
+): string[] {
+  const kept = current.filter((group) => !editable.has(group));
+  return [...new Set([...chosen, ...kept])];
+}
+
 /**
- * Change the given fields of one event, leaving the rest as they are. It may
- * also be in branches `viewer` can't edit, and stay there, but it has to be in
- * one they can, before and after.
+ * Change the given fields of one event, leaving the rest as they are. It has to
+ * be in a branch `viewer` may edit, before and after. Branches they can't edit
+ * keep the event, whether or not they are among the given `groups`.
  */
 export async function updateEvent(
   store: Store,
@@ -121,8 +131,11 @@ export async function updateEvent(
   let record!: FamilyEvent;
   const saved = await saveEvent(store, viewer, id, (current) => {
     if (!current || !canAccess(current, branches)) throw eventNotFound();
+    const groups = Array.isArray(input.groups)
+      ? keepBranches(input.groups, current.groups, branches)
+      : given.groups;
     record = normalizeEvent(
-      { ...current, ...given },
+      { ...current, ...given, ...(groups ? { groups } : {}) },
       new Set([...branches, ...current.groups]),
       id,
     );

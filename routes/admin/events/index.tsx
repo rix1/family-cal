@@ -5,8 +5,9 @@ import { othersPrivateKeys } from "@/lib/access.ts";
 import { branchesOf } from "@/lib/branches.ts";
 import { getStore } from "@/lib/db.ts";
 import { addEvent, deleteEvent, eventKindLabels } from "@/lib/family_events.ts";
+import { undoChange } from "@/lib/history.ts";
 import { EVENT_KINDS } from "@/lib/model.ts";
-import { ValidationError } from "@/lib/people.ts";
+import { ValidationError, validationMessage } from "@/lib/validation.ts";
 import { MentionTextarea } from "@/islands/MentionTextarea.tsx";
 import { Toast } from "@/islands/Toast.tsx";
 import { define } from "@/utils.ts";
@@ -33,7 +34,10 @@ export const handlers = define.handlers({
         .sort((a, b) => a.name.localeCompare(b.name)),
       events: events.sort((a, b) => a.date.slice(-5).localeCompare(b.date.slice(-5))),
       saved: ctx.url.searchParams.get("saved") === "1",
-      deleted: ctx.url.searchParams.get("deleted") === "1",
+      // The event just deleted, and the change that brings it back.
+      deleted: ctx.url.searchParams.get("deleted"),
+      change: ctx.url.searchParams.get("change"),
+      restored: ctx.url.searchParams.get("restored") === "1",
     });
   },
   async POST(ctx) {
@@ -44,15 +48,33 @@ export const handlers = define.handlers({
 
     if (form.get("action") === "delete") {
       const id = String(form.get("id") ?? "");
+      let change: number;
       try {
-        await deleteEvent(store, id, viewer, { anyBranch: true });
+        ({ change } = await deleteEvent(store, id, viewer, { anyBranch: true }));
       } catch (error) {
         if (error instanceof ValidationError) throw new HttpError(404, "Event was not found.");
         throw error;
       }
       return new Response(null, {
         status: 303,
-        headers: { location: "/admin/events/?deleted=1" },
+        headers: {
+          location: `/admin/events/?deleted=${encodeURIComponent(id)}&change=${change}`,
+        },
+      });
+    }
+
+    if (form.get("action") === "restore") {
+      const id = String(form.get("id") ?? "");
+      const number = Number(form.get("change"));
+      try {
+        await undoChange(store, { kind: "event", id, number }, viewer, { anyBranch: true });
+      } catch (error) {
+        if (!(error instanceof ValidationError)) throw error;
+        throw new HttpError(404, validationMessage(error, "en"));
+      }
+      return new Response(null, {
+        status: 303,
+        headers: { location: "/admin/events/?restored=1" },
       });
     }
 
@@ -171,7 +193,20 @@ export default define.page<typeof handlers>(({ data }) => {
         </div>
 
         {data.saved && <Toast message="Event added." />}
-        {data.deleted && <Toast message="Event deleted." />}
+        {data.restored && <Toast message="Event brought back." />}
+        {data.deleted && (
+          <form
+            method="post"
+            role="status"
+            class="mt-6 flex flex-wrap items-center gap-3 rounded-lg bg-accent-soft px-4 py-2.5 font-medium text-accent-2"
+          >
+            Event deleted.
+            <input type="hidden" name="action" value="restore" />
+            <input type="hidden" name="id" value={data.deleted} />
+            <input type="hidden" name="change" value={data.change ?? ""} />
+            <button type="submit" class="btn btn-ghost btn-sm">Undo</button>
+          </form>
+        )}
 
         <div class="card mt-8 overflow-x-auto">
           <table class="data-table">

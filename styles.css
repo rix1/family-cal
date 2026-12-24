@@ -693,6 +693,10 @@ html[data-theme="dark"] {
     transform: translateY(0);
   }
 
+  .toast a {
+    pointer-events: auto;
+  }
+
   .toast-action {
     pointer-events: auto;
     min-height: 2.75rem;

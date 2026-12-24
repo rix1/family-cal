@@ -1,4 +1,5 @@
 import { SignedOutNotice } from "@/components/SignedOutNotice.tsx";
+import { useFocusTrap } from "@/components/useFocusTrap.ts";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 type StepKey = "written" | "titled" | "saved" | "done";
@@ -175,6 +176,18 @@ function ModelLogDrawer(
   },
 ) {
   const logRef = useRef<HTMLPreElement>(null);
+  const drawer = useRef<HTMLElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  useFocusTrap(drawer);
+
+  // Start inside the drawer, and go back to what opened it.
+  useEffect(() => {
+    const trigger = document.activeElement;
+    closeButton.current?.focus();
+    return () => {
+      if (trigger instanceof HTMLElement) trigger.focus();
+    };
+  }, []);
 
   // The model reasons inside <think>…</think> (the opening tag lives in the
   // prompt template, so the stream starts mid-thought and the first token we see
@@ -202,13 +215,16 @@ function ModelLogDrawer(
     <div class="fixed inset-0 z-50 flex justify-end">
       <button
         type="button"
-        aria-label="Close log"
+        tabIndex={-1}
+        aria-hidden="true"
         class="absolute inset-0 bg-black/30"
         onClick={onClose}
       />
       <aside
+        ref={drawer}
         class="card relative z-10 flex h-full w-[min(40rem,100vw)] flex-col rounded-none p-5 text-left shadow-pop"
         role="dialog"
+        aria-modal="true"
         aria-label="Local model output"
       >
         <div class="flex items-center justify-between gap-3">
@@ -218,7 +234,14 @@ function ModelLogDrawer(
               {done ? "Finished." : "Streaming live — chain-of-thought included."}
             </p>
           </div>
-          <button type="button" class="btn btn-ghost btn-sm" onClick={onClose}>Close</button>
+          <button
+            ref={closeButton}
+            type="button"
+            class="btn btn-ghost btn-sm"
+            onClick={onClose}
+          >
+            Close
+          </button>
         </div>
 
         {request && (
@@ -226,18 +249,25 @@ function ModelLogDrawer(
             <p class="text-sm font-medium text-ink-2">
               POST <span class="font-mono">{request.endpoint}</span>
             </p>
-            <pre class="max-h-40 overflow-auto rounded-lg bg-inset p-3 font-mono text-sm leading-relaxed text-ink-2">{JSON.stringify(request.body, null, 2)}</pre>
+            <pre
+              tabIndex={0}
+              class="max-h-40 overflow-auto rounded-lg bg-inset p-3 font-mono text-sm leading-relaxed text-ink-2"
+            >{JSON.stringify(request.body, null, 2)}</pre>
           </div>
         )}
 
         <p class="mt-4 text-sm font-medium text-ink-2">
           Thinking{close === -1 && log ? " (live)" : ""}
         </p>
-        <pre class="mt-1 max-h-40 shrink-0 overflow-auto whitespace-pre-wrap rounded-lg bg-inset p-3 font-mono text-sm leading-relaxed text-ink-3">{thinking || (log ? "Model answered directly — no reasoning trace." : "Waiting for the first token…")}</pre>
+        <pre
+          tabIndex={0}
+          class="mt-1 max-h-40 shrink-0 overflow-auto whitespace-pre-wrap rounded-lg bg-inset p-3 font-mono text-sm leading-relaxed text-ink-3"
+        >{thinking || (log ? "Model answered directly — no reasoning trace." : "Waiting for the first token…")}</pre>
 
         <p class="mt-4 text-sm font-medium text-ink-2">Final answer</p>
         <pre
           ref={logRef}
+          tabIndex={0}
           class="mt-1 min-h-0 flex-1 overflow-auto whitespace-pre-wrap rounded-lg bg-inset p-3 font-mono text-sm leading-relaxed text-ink"
         >{answer || (close === -1 ? "…" : "")}</pre>
       </aside>

@@ -3,6 +3,7 @@ import { ErrorPage } from "@/components/ErrorPage.tsx";
 import { cookieValue } from "@/lib/auth_cookies.ts";
 import { getStore, openServerStore } from "@/lib/db.ts";
 import { isDev } from "@/lib/env.ts";
+import { errorText } from "@/lib/error_text.ts";
 import { LANG_COOKIE, parseLocale, setLocale, t } from "@/lib/i18n.ts";
 import { startReminders } from "@/lib/reminder_scheduler.ts";
 import { keepSession } from "@/lib/viewer_auth.ts";
@@ -97,22 +98,7 @@ export const app = new App<State>()
     },
     component: ({ error }) => {
       const status = error instanceof HttpError ? error.status : 500;
-      const expired = status === 410;
-      return h(ErrorPage, {
-        status,
-        title: expired
-          ? t("error.expired.title")
-          : status === 404
-          ? t("error.notFound.title")
-          : t("error.generic.title"),
-        message: expired && error instanceof Error
-          ? error.message
-          : status === 404 && error instanceof Error && error.message
-          ? error.message
-          : status === 404
-          ? t("error.notFound.message")
-          : t("error.generic.message"),
-      });
+      return h(ErrorPage, { status, ...errorText(status, error) });
     },
   })
   .fsRoutes();

@@ -123,55 +123,71 @@ async function deliver(
   clock: Clock,
 ): Promise<NewsletterIssue> {
   for (const { viewerId } of issue.deliveries ?? []) {
-    // Asked again for every mail: a stage switched back, somebody unsubscribing
-    // or a list no longer shared takes effect in the middle of a run.
-    const [current, viewer, stage, family] = await Promise.all([
-      store.getNewsletterIssue(issue.id),
-      store.getViewer(viewerId),
-      flagStage(store, "newsletter"),
-      loadFamily(store),
-    ]);
-    const entry = current?.deliveries?.find((delivery) => delivery.viewerId === viewerId);
-    if (!entry || !canTry(entry, clock())) continue;
-    const reader = viewer && activeSubscribers([viewer], "everyone").at(0);
-    // Outside the stage for now, so they wait: the issue can be continued later.
-    if (reader && !stageCovers(stage, reader)) continue;
-
-    const mail = reader && await finishedMail(store, issue, reader, family);
-    const access = reader ? accessibleKeys(reader, family.groups) : new Set<string>();
-    // Made for another address, or from groups they have lost access to since.
-    const outdated = Boolean(
-      mail && (mail.message.to !== mailAddress(reader!) ||
-        mail.groups.some((group) => !access.has(group))),
-    );
-    const remade = outdated ? await composeMail(issue, reader!, family) : null;
-    const nothingLeft = outdated && !countDates(readerDates(reader!, family, issueMonth(issue)));
-
-    const outcome = await tryDelivery<NewsletterDelivery>({
-      update: (change) => updateDelivery(store, issue.id, viewerId, clock, change),
-      decide: (_, inDoubt) => {
-        if (!reader) return "skip";
-        if (!outdated) return "send";
-        // It can only be repeated as it was, and it should not go out like that any more.
-        if (inDoubt) return "leave";
-        return nothingLeft ? "skip" : "send";
-      },
-      send: async (claimed) => {
-        if (remade) await store.replaceNewsletterMail(issue.id, viewerId, remade);
-        await sender.send({
-          ...(remade ?? mail!).message,
-          idempotencyKey: deliveryKey(`newsletter/${issue.id}/${viewerId}`, claimed),
-        });
-      },
-      clock,
-    });
-    if (outcome && outcome.status !== "sent") {
-      console.error(
-        `[newsletter] ${issue.month}: one mail ${outcome.status}: ${outcome.error}`,
-      );
+    try {
+      await deliverTo(viewerId, store, issue, sender, clock);
+    } catch (error) {
+      // Such as a database that was busy. The others still get theirs, and the
+      // issue stays open so that this one can be tried again.
+      console.error(`[newsletter] ${issue.month}: one reader was passed over:`, error);
     }
   }
   return await finish(store, issue.id, actor, clock);
+}
+
+async function deliverTo(
+  viewerId: string,
+  store: Store,
+  issue: NewsletterIssue,
+  sender: EmailSender,
+  clock: Clock,
+): Promise<void> {
+  // Asked again for every mail: a stage switched back, somebody unsubscribing
+  // or a list no longer shared takes effect in the middle of a run.
+  const [current, viewer, stage, family] = await Promise.all([
+    store.getNewsletterIssue(issue.id),
+    store.getViewer(viewerId),
+    flagStage(store, "newsletter"),
+    loadFamily(store),
+  ]);
+  const entry = current?.deliveries?.find((delivery) => delivery.viewerId === viewerId);
+  if (!entry || !canTry(entry, clock())) return;
+  const reader = viewer && activeSubscribers([viewer], "everyone").at(0);
+  // Outside the stage for now, so they wait: the issue can be continued later.
+  if (reader && !stageCovers(stage, reader)) return;
+
+  const mail = reader && await finishedMail(store, issue, reader, family);
+  const access = reader ? accessibleKeys(reader, family.groups) : new Set<string>();
+  // Made for another address, or from groups they have lost access to since.
+  const outdated = Boolean(
+    mail && (mail.message.to !== mailAddress(reader!) ||
+      mail.groups.some((group) => !access.has(group))),
+  );
+  const remade = outdated ? await composeMail(issue, reader!, family) : null;
+  const nothingLeft = outdated && !countDates(readerDates(reader!, family, issueMonth(issue)));
+
+  const outcome = await tryDelivery<NewsletterDelivery>({
+    update: (change) => updateDelivery(store, issue.id, viewerId, clock, change),
+    decide: (_, inDoubt) => {
+      if (!reader) return "skip";
+      if (!outdated) return "send";
+      // It can only be repeated as it was, and it should not go out like that any more.
+      if (inDoubt) return "leave";
+      return nothingLeft ? "skip" : "send";
+    },
+    send: async (claimed) => {
+      if (remade) await store.replaceNewsletterMail(issue.id, viewerId, remade);
+      await sender.send({
+        ...(remade ?? mail!).message,
+        idempotencyKey: deliveryKey(`newsletter/${issue.id}/${viewerId}`, claimed),
+      });
+    },
+    clock,
+  });
+  if (outcome && outcome.status !== "sent") {
+    console.error(
+      `[newsletter] ${issue.month}: one mail ${outcome.status}: ${outcome.error}`,
+    );
+  }
 }
 
 /** What this reader gets right now: the shared text and their own list. */

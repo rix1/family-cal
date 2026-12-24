@@ -862,3 +862,22 @@ routeTest("GET /health pings KV and reports the running commit", async () => {
   // "dev" outside a deployed bundle; deploys bake the commit in via vite define.
   assertEquals(await response.text(), "ok dev");
 });
+
+Deno.test("pages allow only their own scripts, and only dev allows eval", async () => {
+  const before = Deno.env.get("ENVIRONMENT");
+  const scriptPolicy = async () => {
+    const res = await main.app.handler()(new Request("http://localhost/no-such-page"));
+    return res.headers.get("content-security-policy")?.match(/script-src [^;]*/)?.[0] ?? "";
+  };
+  try {
+    Deno.env.set("ENVIRONMENT", "PROD");
+    const [first, second] = [await scriptPolicy(), await scriptPolicy()];
+    assert(/^script-src 'self' 'nonce-\w+'$/.test(first), first);
+    assert(first !== second, "the nonce must be new for every page");
+    Deno.env.set("ENVIRONMENT", "DEV");
+    assertStringIncludes(await scriptPolicy(), "'unsafe-eval'");
+  } finally {
+    if (before === undefined) Deno.env.delete("ENVIRONMENT");
+    else Deno.env.set("ENVIRONMENT", before);
+  }
+});

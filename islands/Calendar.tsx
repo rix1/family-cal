@@ -1,9 +1,19 @@
 import { AppHeader } from "@/components/AppHeader.tsx";
-import type { SavedGroup } from "@/islands/PersonForm.tsx";
+import { type Notice, noticeMs, NoticeToast } from "@/components/NoticeToast.tsx";
+import type { EventSaved } from "@/islands/EventForm.tsx";
+import type { PersonSaved } from "@/islands/PersonForm.tsx";
 import { nextOccurrence, osloTodayKey } from "@/lib/dates.ts";
 import { retainAvailable, toggleSelection } from "@/lib/filter_selection.ts";
 import { t } from "@/lib/i18n.ts";
-import type { CalendarViewData, ViewEvent, ViewPerson } from "@/lib/view_data.ts";
+import { namesOf } from "@/lib/calendar/people.ts";
+import { sendJson } from "@/components/send_json.tsx";
+import type { FamilyEvent, RecordKind } from "@/lib/model.ts";
+import {
+  type CalendarViewData,
+  eventToView,
+  type ViewEvent,
+  type ViewPerson,
+} from "@/lib/view_data.ts";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { addDays, firstOfMonthOffset, parseDate, toKey } from "@/lib/calendar/dates.ts";
 import { missingBirthdays, recentBirthdays, upcomingBirthdays } from "@/lib/calendar/birthdays.ts";
@@ -13,6 +23,7 @@ import { personDetail } from "@/lib/calendar/people.ts";
 import { searchEvents, searchPeople } from "@/lib/calendar/search.ts";
 import { timelineMonths } from "@/lib/calendar/timeline.ts";
 import { ActionBar } from "@/components/calendar/ActionBar.tsx";
+import { ChangesLink } from "@/components/calendar/ChangesLink.tsx";
 import { MissingBirthdays, QuizLink, RecentlyCelebrated } from "@/components/calendar/Extras.tsx";
 import { FindBar, type ListView } from "@/components/calendar/FindBar.tsx";
 import { PlusIcon, SearchIcon } from "@/components/calendar/icons.tsx";
@@ -83,7 +94,7 @@ export function Calendar({
   const [signedOut, setSignedOut] = useState(false);
   const [query, setQuery] = useState("");
   const [listView, setListView] = useState<ListView>("calendar");
-  const [toast, setToast] = useState("");
+  const [notice, setNotice] = useState<Notice | null>(null);
   const searchInput = useRef<HTMLInputElement | null>(null);
   const sheet = useSheet();
   const timeline = useTimelineWindow();
@@ -163,35 +174,82 @@ export function Calendar({
   const showingTimeline = !searching && listView === "calendar";
 
   useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => setToast(""), 6000);
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), noticeMs(notice));
     return () => clearTimeout(timer);
-  }, [toast]);
+  }, [notice]);
 
   const openPerson = (person: ViewPerson) => sheet.show({ kind: "person", person });
+  const openEvent = (event: ViewEvent) => sheet.show({ kind: "event", event });
   const openAdd = saveUrl || eventsSaveUrl ? () => sheet.show({ kind: "choose" }) : undefined;
 
-  function onPersonSaved(saved: ViewPerson, everyone: ViewPerson[], newGroup?: SavedGroup) {
-    setPeople(everyone);
-    if (newGroup) {
+  /** Put a saved record into a list, or take a deleted one out of it. */
+  function replaced<T extends { id: string }>(list: T[], id: string, record: T | null): T[] {
+    if (!record) return list.filter((other) => other.id !== id);
+    return list.some((other) => other.id === id)
+      ? list.map((other) => other.id === id ? record : other)
+      : [...list, record];
+  }
+
+  /** Say what was done, with a button that takes it back when something was changed. */
+  function announce(
+    message: string,
+    kind: RecordKind,
+    id: string,
+    change: number | null,
+  ) {
+    const undo = change === null
+      ? undefined
+      : { label: t("changes.undo"), run: () => undoChange(kind, id, change) };
+    setNotice({ message, undo });
+  }
+
+  async function undoChange(kind: RecordKind, id: string, change: number) {
+    setNotice(null); // so a second press can't undo twice
+    const sent = await sendJson<{ record: unknown; missed: string[]; people?: ViewPerson[] }>(
+      "/api/changes",
+      "POST",
+      { kind, id, change },
+      { nothingTyped: true },
+    );
+    if (!sent.answer) return setNotice({ message: sent.error });
+    const { record, missed, people: now } = sent.answer;
+    if (now) setPeople(now);
+    else {
+      const event = record ? eventToView(record as FamilyEvent) : null;
+      setOccasions((current) => replaced(current, id, event));
+    }
+    // If the sheet still shows it, that is how it was before the undo.
+    const { view } = sheet;
+    const shown = view && ("person" in view ? view.person : "event" in view ? view.event : null);
+    if (shown?.id === id) sheet.close();
+    setNotice({
+      message: missed.length
+        ? t("changes.undonePartly", { names: namesOf(missed, now ?? []) })
+        : t("changes.undone"),
+    });
+  }
+
+  function onPersonSaved({ person: saved, people, change, group }: PersonSaved) {
+    setPeople(people);
+    if (group) {
       // The save created (or resolved to) a group this page didn't know about:
       // register it, follow it, and switch it on in the filter so the person
       // just added is immediately visible.
-      const { key, ...view } = newGroup;
+      const { key, ...view } = group;
       setGroups((current) => ({ ...current, [key]: view }));
       setFollowedGroups((current) => current.includes(key) ? current : [...current, key]);
       setActiveGroups((current) => new Set(current).add(key));
-      if (newGroup.kind === "personal") setPersonalKey(key);
+      if (group.kind === "personal") setPersonalKey(key);
     }
     openPerson(saved); // the sheet stays open; its body swaps to the detail view
     // A brand-new list or branch is the teachable moment — say what it means.
-    setToast(
-      newGroup?.kind === "personal"
-        ? t("calendar.toast.savedOwnList", { name: saved.name })
-        : newGroup
-        ? t("calendar.toast.savedNewBranch", { name: saved.name, group: newGroup.label })
-        : t("calendar.toast.saved", { name: saved.name }),
-    );
+    const message = group?.kind === "personal"
+      ? t("calendar.toast.savedOwnList", { name: saved.name })
+      : group
+      ? t("calendar.toast.savedNewBranch", { name: saved.name, group: group.label })
+      : t("calendar.toast.saved", { name: saved.name });
+    announce(message, "person", saved.id, change);
   }
 
   /** Returns whether it was saved; if not, the page says why. */
@@ -208,18 +266,34 @@ export function Calendar({
         return true;
       }
       if (response.status !== 401) {
-        setToast(t("common.error.saveFailed", { status: response.status }));
+        setNotice({ message: t("common.error.saveFailed", { status: response.status }) });
       }
     } catch {
-      setToast(t("common.error.network"));
+      setNotice({ message: t("common.error.network") });
     }
     return false;
   }
 
-  function onEventSaved(saved: ViewEvent) {
-    setOccasions((current) => [...current, saved]);
-    setToast(t("calendar.toast.added", { title: saved.title }));
+  function onPersonDeleted({ person: { id, name }, people, change }: PersonSaved) {
+    setPeople(people);
     sheet.close();
+    announce(t("calendar.toast.deleted", { name }), "person", id, change);
+  }
+
+  function onEventSaved({ event: saved, change }: EventSaved) {
+    const isNew = !occasions.some((occasion) => occasion.id === saved.id);
+    setOccasions((current) => replaced(current, saved.id, saved));
+    sheet.close();
+    const message = isNew
+      ? t("calendar.toast.added", { title: saved.title })
+      : t("calendar.toast.saved", { name: saved.title });
+    announce(message, "event", saved.id, change);
+  }
+
+  function onEventDeleted({ event: { id, title }, change }: EventSaved) {
+    setOccasions((current) => replaced(current, id, null));
+    sheet.close();
+    announce(t("calendar.toast.deleted", { name: title }), "event", id, change);
   }
 
   // "Show in timeline": bring the timeline up with the right month in it, and
@@ -278,7 +352,12 @@ export function Calendar({
         current="calendar"
         adminUrl={editUrl}
         logoutUrl={logoutUrl}
-        menuChildren={<PrintLink />}
+        menuChildren={
+          <>
+            <ChangesLink />
+            <PrintLink />
+          </>
+        }
       >
         <button
           type="button"
@@ -387,7 +466,13 @@ export function Calendar({
               )}
               <Timeline
                 months={months}
-                ctx={{ todayKey, groups, personLookup, onOpenPerson: openPerson }}
+                ctx={{
+                  todayKey,
+                  groups,
+                  personLookup,
+                  onOpenPerson: openPerson,
+                  onOpenEvent: openEvent,
+                }}
               />
               <button type="button" onClick={timeline.showLater} class="btn btn-ghost mt-8 w-full">
                 {t("calendar.showLater")}
@@ -417,10 +502,13 @@ export function Calendar({
             ? personDetail(sheet.view.person, people, currentYear, todayKey)
             : null}
           groups={groups}
+          followed={followedGroups}
           people={people}
           me={me}
           onMe={async (personId) => {
-            if (await saveMe(personId)) setToast(t(personId ? "me.saved" : "me.removed"));
+            if (await saveMe(personId)) {
+              setNotice({ message: t(personId ? "me.saved" : "me.removed") });
+            }
           }}
           signedOut={signedOut}
           personalKey={personalKey}
@@ -432,7 +520,9 @@ export function Calendar({
           onView={sheet.show}
           onClose={sheet.close}
           onPersonSaved={onPersonSaved}
+          onPersonDeleted={onPersonDeleted}
           onEventSaved={onEventSaved}
+          onEventDeleted={onEventDeleted}
           onShowInTimeline={showPersonInTimeline}
           closeButtonRef={sheet.closeButton}
         />
@@ -452,15 +542,7 @@ export function Calendar({
 
       <ActionBar onAdd={openAdd} onToday={goToToday} />
 
-      <div
-        role="status"
-        aria-live="polite"
-        class={`toast fixed bottom-20 left-1/2 z-50 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 sm:bottom-4 ${
-          toast ? "visible" : ""
-        }`}
-      >
-        {toast}
-      </div>
+      <NoticeToast notice={notice} class="bottom-20 sm:bottom-4" />
     </>
   );
 }

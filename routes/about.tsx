@@ -113,7 +113,13 @@ export default define.page<typeof handlers>(function Help({ data }) {
           </Question>
           <Question id="fix" open={data.open} question={t("help.fix.q")}>
             <p>{t("help.fix.a", { edit: t("calendar.editPerson") })}</p>
-            <p>{t("help.fix.undo")}</p>
+            <p>{t("help.fix.undo", { undo: t("changes.undo"), changes: t("changes.title") })}</p>
+            <p>
+              {t("help.fix.delete", {
+                edit: t("calendar.editPerson"),
+                delete: t("personForm.delete"),
+              })}
+            </p>
           </Question>
           <Question id="who-sees" open={data.open} question={t("help.whoSees.q")}>
             <p>{t("help.whoSees.a")}</p>

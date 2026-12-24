@@ -1,6 +1,6 @@
 import { groupDotClass } from "@/lib/group_colors.ts";
 import { t } from "@/lib/i18n.ts";
-import type { ViewGroup, ViewPerson } from "@/lib/view_data.ts";
+import type { ViewEvent, ViewGroup, ViewPerson } from "@/lib/view_data.ts";
 import { monthFormat, parseDate, weekdayFormat } from "@/lib/calendar/dates.ts";
 import { ageText, type CalendarEvent } from "@/lib/calendar/events.ts";
 import type { TimelineMonth } from "@/lib/calendar/timeline.ts";
@@ -15,6 +15,7 @@ export interface TimelineContext {
   /** Roster keyed by lowercased person id, for resolving @-mentions. */
   personLookup: Map<string, ViewPerson>;
   onOpenPerson: (person: ViewPerson) => void;
+  onOpenEvent: (event: ViewEvent) => void;
 }
 
 /**
@@ -45,7 +46,7 @@ function GroupLine({ group }: { group: ViewGroup }) {
 }
 
 function EventCard({ event, ctx }: { event: CalendarEvent; ctx: TimelineContext }) {
-  const { groups, personLookup, onOpenPerson } = ctx;
+  const { groups, personLookup, onOpenPerson, onOpenEvent } = ctx;
   if (event.type === "holiday") {
     return (
       <div class="rounded-lg bg-inset px-3.5 py-2.5">
@@ -60,14 +61,21 @@ function EventCard({ event, ctx }: { event: CalendarEvent; ctx: TimelineContext 
     return (
       <div
         id={`event-${event.occasion.id}-${event.date}`}
-        class="card flex items-start gap-3 p-3"
+        class="card flex cursor-pointer items-start gap-3 p-3"
+        onClick={(e) => openFromCard(e, () => onOpenEvent(event.occasion))}
       >
         <div class="grid size-10 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent-2">
           <TypeIcon type={event.kind} />
         </div>
         <div class="min-w-0 flex-1">
           <div class="flex flex-wrap items-center gap-2">
-            <p class="font-semibold">{event.name}</p>
+            <button
+              type="button"
+              class="text-left font-semibold hover:underline"
+              onClick={() => onOpenEvent(event.occasion)}
+            >
+              {event.name}
+            </button>
             <span class="badge bg-inset text-ink-2">{occasionLabel(event.kind)}</span>
           </div>
           <p class="mt-0.5 text-ink-2">

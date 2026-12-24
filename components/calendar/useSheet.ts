@@ -1,10 +1,12 @@
-import type { ViewPerson } from "@/lib/view_data.ts";
+import type { ViewEvent, ViewPerson } from "@/lib/view_data.ts";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 /** What the slide-over shows. Going from one to another swaps its body in place. */
 export type SheetView =
   | { kind: "person"; person: ViewPerson }
   | { kind: "edit"; person: ViewPerson }
+  | { kind: "event"; event: ViewEvent }
+  | { kind: "edit-event"; event: ViewEvent }
   | { kind: "choose" }
   | { kind: "add-person" }
   | { kind: "add-event" };

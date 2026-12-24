@@ -1,10 +1,11 @@
 import { activeMention, insertMention, type MentionMatch } from "@/lib/mentions.ts";
+import { DeleteButton } from "@/components/calendar/DeleteButton.tsx";
 import { DateField } from "@/components/DateField.tsx";
-import { SignedOutNotice } from "@/components/SignedOutNotice.tsx";
+import { sendJson } from "@/components/send_json.tsx";
 import { type DateEntry, osloTodayKey, readDateEntry, toDateEntry } from "@/lib/dates.ts";
 import { t } from "@/lib/i18n.ts";
-import { EVENT_KINDS } from "@/lib/model.ts";
-import type { ViewEvent, ViewGroup, ViewPerson } from "@/lib/view_data.ts";
+import { EVENT_KINDS, type FamilyEvent } from "@/lib/model.ts";
+import { eventToView, type ViewEvent, type ViewGroup, type ViewPerson } from "@/lib/view_data.ts";
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 
@@ -22,45 +23,40 @@ interface MentionMenu {
 }
 
 interface Props {
+  /** The event being edited, or null to add a new one. */
+  event: ViewEvent | null;
   groups: Record<string, ViewGroup>;
+  /** The branches the viewer follows, which are the ones they can take an event out of. */
+  followed: string[];
   /** People list, for @-mention suggestions. */
   people: ViewPerson[];
   /** Editor API endpoint (`/api/events`). */
   saveUrl: string;
-  onSaved: (event: ViewEvent) => void;
+  onSaved: (saved: EventSaved) => void;
+  onDeleted: (deleted: EventSaved) => void;
   onCancel: () => void;
 }
 
-function toViewEvent(saved: {
-  id: string;
-  kind: string;
-  title: string;
-  date: string;
-  groups?: string[];
-  notes?: string;
-}): ViewEvent {
-  return {
-    id: saved.id,
-    kind: saved.kind,
-    title: saved.title,
-    date: saved.date,
-    groups: saved.groups ?? [],
-    notes: saved.notes ?? "",
-  };
+/** What a save or a deletion resulted in. `change` undoes it; null when nothing was different. */
+export interface EventSaved {
+  event: ViewEvent;
+  change: number | null;
 }
 
 /**
- * Add a family event (wedding, baptism, ...) from the calendar. Shell-less, so
+ * Add or edit a family event (wedding, baptism, ...) from the calendar. Shell-less, so
  * the calendar swaps it into its detail slide-over in place — the same pattern
- * as `PersonForm`. Submits via PUT and hands the saved event back to `onSaved`.
+ * as `PersonForm`. `event === null` adds via PUT; otherwise it edits via PATCH.
  */
-export function EventForm({ groups, people, saveUrl, onSaved, onCancel }: Props) {
+export function EventForm(
+  { event, groups, followed, people, saveUrl, onSaved, onDeleted, onCancel }: Props,
+) {
   const [draft, setDraft] = useState<EventDraft>(() => ({
-    kind: EVENT_KINDS[0],
-    title: "",
-    date: toDateEntry(""),
-    groups: [],
-    notes: "",
+    kind: event?.kind ?? EVENT_KINDS[0],
+    title: event?.title ?? "",
+    date: toDateEntry(event?.date),
+    groups: event?.groups ?? [],
+    notes: event?.notes ?? "",
   }));
   const [menu, setMenu] = useState<MentionMenu | null>(null);
   const [saving, setSaving] = useState(false);
@@ -72,6 +68,10 @@ export function EventForm({ groups, people, saveUrl, onSaved, onCancel }: Props)
   useEffect(() => {
     titleInput.current?.focus();
   }, []);
+
+  /** A branch the event is in already, and the viewer has no say over. */
+  const isFixed = (key: string) =>
+    event !== null && event.groups.includes(key) && !followed.includes(key);
 
   function toggleGroup(group: string) {
     setDraft((current) => ({
@@ -120,37 +120,44 @@ export function EventForm({ groups, people, saveUrl, onSaved, onCancel }: Props)
     }
     if (!draft.groups.length) return setError(t("validation.branchRequired"));
 
-    setSaving(true);
-    const eventInput = {
+    const entered = {
       kind: draft.kind,
       title: draft.title,
       date: date.value,
       groups: draft.groups,
       notes: draft.notes,
     };
-    try {
-      const response = await fetch(saveUrl, {
-        method: "PUT",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ event: eventInput }),
-      });
-      if (response.status === 401) return setError(<SignedOutNotice />);
-      const body = await response.json();
-      if (!response.ok) {
-        // A 400 says in words what to correct; other statuses carry technical text.
-        setError(
-          response.status === 400 && body.error
-            ? body.error
-            : t("common.error.saveFailed", { status: response.status }),
-        );
-        return;
-      }
-      onSaved(toViewEvent(body.event));
-    } catch {
-      setError(t("common.error.network"));
-    } finally {
-      setSaving(false);
-    }
+    if (!event) return await submit("PUT", { event: entered });
+    // Only what was changed here, so what others changed meanwhile stays.
+    const changed = Object.fromEntries(
+      Object.entries(entered).filter(([field, value]) =>
+        String(value) !== String(event[field as keyof typeof entered])
+      ),
+    );
+    await submit("PATCH", { id: event.id, event: changed });
+  }
+
+  async function submit(method: "PUT" | "PATCH", body: unknown) {
+    setSaving(true);
+    const sent = await sendJson<{ event: FamilyEvent; change: number | null }>(
+      saveUrl,
+      method,
+      body,
+    );
+    setSaving(false);
+    if (!sent.answer) return setError(sent.error);
+    onSaved({ event: eventToView(sent.answer.event), change: sent.answer.change });
+  }
+
+  async function remove() {
+    setError("");
+    setSaving(true);
+    const sent = await sendJson<{ change: number }>(saveUrl, "DELETE", { id: event!.id }, {
+      nothingTyped: true,
+    });
+    setSaving(false);
+    if (!sent.answer) return setError(sent.error);
+    onDeleted({ event: event!, change: sent.answer.change });
   }
 
   return (
@@ -208,12 +215,16 @@ export function EventForm({ groups, people, saveUrl, onSaved, onCancel }: Props)
                 type="button"
                 class="chip"
                 aria-pressed={draft.groups.includes(key)}
+                disabled={isFixed(key)}
                 onClick={() => toggleGroup(key)}
               >
                 {group.label}
               </button>
             ))}
         </div>
+        {event?.groups.some(isFixed) && (
+          <p class="mt-2 text-sm text-ink-2">{t("eventForm.groupsFixed")}</p>
+        )}
       </fieldset>
       <div class="relative grid gap-1.5 font-medium">
         <label for="event-form-notes">{t("common.notes")}</label>
@@ -278,9 +289,21 @@ export function EventForm({ groups, people, saveUrl, onSaved, onCancel }: Props)
           {t("common.cancel")}
         </button>
         <button type="submit" class="btn btn-primary" disabled={saving}>
-          {saving ? t("common.saving") : t("eventForm.submit")}
+          {saving
+            ? t("common.saving")
+            : event
+            ? t("personForm.saveChanges")
+            : t("eventForm.submit")}
         </button>
       </div>
+      {event && (
+        <DeleteButton
+          label={t("eventForm.delete")}
+          name={event.title}
+          disabled={saving}
+          onDelete={remove}
+        />
+      )}
     </form>
   );
 }

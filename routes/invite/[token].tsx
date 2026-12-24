@@ -12,7 +12,7 @@ import { followFromKeys, joinThroughInvite } from "@/lib/members.ts";
 import { type GroupInfo, type Invite, inviteIsActive, isPersonalGroup } from "@/lib/model.ts";
 import { memberNamesByGroup, ValidationError } from "@/lib/people.ts";
 import { clientKey, RateLimiter } from "@/lib/rate_limit.ts";
-import { withNext } from "@/lib/return_path.ts";
+import { HOME } from "@/lib/return_path.ts";
 import type { Store } from "@/lib/store.ts";
 import { sessionViewer, startSession } from "@/lib/viewer_auth.ts";
 import { define } from "@/utils.ts";
@@ -22,9 +22,6 @@ import { page } from "fresh";
 // per 10 minutes (comfortably above a real family). The per-invite signup limit
 // caps the total separately.
 const signupLimiter = new RateLimiter({ windowMs: 10 * 60_000, max: 50 });
-
-/** The first visit to the calendar, with the one-time welcome tour. */
-const WELCOME = "/calendar/?welcome=1";
 
 /** What someone typed, kept when there is something to correct. */
 interface Typed {
@@ -124,7 +121,7 @@ export const handlers = define.handlers({
 
     const { cookie } = await startSession(store, viewer, "invite", ctx.req);
     // Without an email there is no obvious way back in, so that comes first.
-    const location = viewer.email ? WELCOME : withNext("/login/passkey", WELCOME);
+    const location = viewer.email ? HOME : "/login/passkey";
     return new Response(null, { status: 303, headers: { location, "set-cookie": cookie } });
   },
 });

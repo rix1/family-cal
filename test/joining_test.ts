@@ -155,12 +155,12 @@ pageTest("joining without an email first explains how to get back in", async () 
   assertStringIncludes(html, t("noEmail.title"));
   assertStringIncludes(html, t("noEmail.askInviter"));
   const onwards = await visit(routes.offer, locationOf(joined)!, { cookie, form: [] });
-  assertEquals(locationOf(onwards), "/calendar/?welcome=1");
+  assertEquals(locationOf(onwards), "/calendar/");
 
   const withEmail = await visit(routes.invite, "/invite/welcome", {
     form: [["name", "Åse Berg"], ["email", "ase@example.com"]],
   });
-  assertEquals(locationOf(withEmail), "/calendar/?welcome=1");
+  assertEquals(locationOf(withEmail), "/calendar/");
 });
 
 pageTest("someone who has joined already is shown the way to the calendar", async () => {

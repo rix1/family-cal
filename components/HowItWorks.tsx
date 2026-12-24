@@ -17,8 +17,7 @@ import { t } from "@/lib/i18n.ts";
  * resets. Reduced-motion users get a freeze-frame: form filled in with
  * Emil, his pill lit, both avatars landed.
  *
- * Single column — built for the welcome tour's phone-sized modal; also
- * shown on /about. Initials follow the branch surnames (Berg/Holm) so
+ * Single column, so it fits a phone. Shown in the help (/about). Initials follow the branch surnames (Berg/Holm) so
  * the "family side" reading comes for free.
  */
 

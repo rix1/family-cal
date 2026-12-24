@@ -420,12 +420,18 @@ export default define.page<typeof handlers>(({ data }) => {
           )}
 
           {/* Calendar subscription */}
-          <section class="card mt-4 grid gap-5 p-6">
+          <section id="calendar-app" class="scroll-mt-20 card mt-4 grid gap-5 p-6">
             <div>
               <h2 class="font-semibold">{t("profile.feed.title")}</h2>
               <p class="mt-1 leading-relaxed text-ink-2">
                 {t("profile.feed.body")}
               </p>
+              <a
+                href="/about?open=phone#phone"
+                class="inline-flex min-h-11 items-center font-medium text-accent-2 underline underline-offset-2"
+              >
+                {t("profile.feed.help")}
+              </a>
             </div>
 
             {(() => {
@@ -482,7 +488,7 @@ export default define.page<typeof handlers>(({ data }) => {
           </section>
 
           {/* Passkeys */}
-          <section class="card mt-4 grid gap-5 p-6">
+          <section id="quick-sign-in" class="scroll-mt-20 card mt-4 grid gap-5 p-6">
             <div>
               <h2 class="font-semibold">{t("profile.passkeys.title")}</h2>
               <p class="mt-1 leading-relaxed text-ink-2">

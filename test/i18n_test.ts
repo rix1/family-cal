@@ -66,6 +66,21 @@ Deno.test("t() interpolates {placeholder} params and leaves unknown ones intact"
   }
 });
 
+Deno.test("the texts keep to the words and the tone we have settled on", () => {
+  // See "Voice" in docs/design.md. Placeholders and addresses are not text.
+  const prose = (text: string) => text.replace(/\{\w+\}/g, "");
+  const avoid = {
+    nb: /!|—|gruppe|\bfeed|syn[ck]|token|passnøkkel|passkey|sesjon|administrator/i,
+    en: /!|—|\bgroups?\b|\bfeed|\bsync|token|passkey|\blog ?in\b|administrator/i,
+  };
+  for (const [table, words] of [[nb, avoid.nb], [en, avoid.en]] as const) {
+    for (const [key, text] of Object.entries(table)) {
+      const found = prose(text).match(words);
+      assert(!found, `"${key}" says "${found}": ${text}`);
+    }
+  }
+});
+
 // fsRoutes() only resolves page routes through the Vite build, so a raw
 // app.handler() call can't render a real page here — but it does exercise the
 // full middleware chain up to the notFound fallback, whose title comes from

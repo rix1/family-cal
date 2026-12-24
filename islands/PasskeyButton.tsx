@@ -15,8 +15,6 @@ interface Props {
   class?: string;
   /** Where to go afterwards. Defaults to the calendar for login, the profile for register. */
   next?: string;
-  /** Register mode: called once the passkey is saved, instead of going to `next`. */
-  onDone?: () => void;
   /** In a browser that can't: leave for `next` at once, or hide. Default: explain on click. */
   whenUnsupported?: "leave" | "hide";
 }
@@ -62,7 +60,6 @@ export function PasskeyButton({
   mode,
   class: cls = "btn btn-ghost",
   next,
-  onDone,
   whenUnsupported,
 }: Props) {
   const [busy, setBusy] = useState(false);
@@ -85,11 +82,6 @@ export function PasskeyButton({
     setBusy(true);
     try {
       const destination = await (mode === "login" ? signIn(next) : register(afterRegister));
-      if (mode === "register" && onDone) {
-        setBusy(false);
-        onDone();
-        return;
-      }
       // Stay busy through the navigation, like PendingSubmit.
       location.assign(destination);
     } catch (err) {

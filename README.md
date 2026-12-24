@@ -202,8 +202,10 @@ can be used by several family members until it expires.
 Sign in as an administrator and open `/admin/`.
 
 - `/admin/people/` edits people in a table, one row at a time, and exports `people.csv`.
-- `/admin/groups/` edits family groups.
-- `/admin/viewers/` lists the members, makes personal links and removes access.
+- `/admin/groups/` edits the branches of the family, one at a time, and merges two
+  into one.
+- `/admin/viewers/` lists the members. Each has a page for their name, address and
+  role, personal link and calendar address, and for removing access or giving it back.
 - `/admin/invites/` creates and lists expiring family signup links.
 - `/admin/features/` switches new features between off, admins only and everyone.
   The newsletter and birthday reminders start with admins only.

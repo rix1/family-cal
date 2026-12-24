@@ -153,11 +153,13 @@ export async function requestLogin(
 /**
  * Mail `viewer` a link that confirms their address. It signs nobody in, so a
  * mistyped address gives a stranger nothing. Returns whether a mail went out.
+ * `actor` is who asked for it, when that isn't the member.
  */
 export async function requestEmailVerification(
   store: Store,
   viewer: Viewer,
   mail: MailOptions,
+  actor = viewer.name,
 ): Promise<boolean> {
   const { email } = viewer;
   if (!email || viewer.emailVerifiedAt) return false;
@@ -178,7 +180,7 @@ export async function requestEmailVerification(
   if (!sent) return false;
   await store.appendAudit({
     at: new Date().toISOString(),
-    actor: viewer.name,
+    actor,
     action: "verify_request",
     targetId: viewer.id,
     detail: `Confirmation link sent to ${email}`,
@@ -309,16 +311,17 @@ export async function verifyEmail(
  * Passkeys stay unless `removePasskeys` is set: they open only with the
  * owner's face, finger or screen lock, and are the easiest way back in. Someone
  * who has lost a device others can unlock should remove them too. Throws
- * `ValidationError` when it would leave them with no way back in.
+ * `ValidationError` when it would leave them with no way back in, unless an
+ * admin does it (`admin`), who can make them a new personal link.
  */
 export async function signOutEverywhere(
   store: Store,
   viewer: Viewer,
-  options: { removePasskeys?: boolean; userAgent?: string | null } = {},
+  options: { removePasskeys?: boolean; userAgent?: string | null; admin?: Viewer } = {},
 ): Promise<void> {
   const keepsPasskey = !options.removePasskeys &&
     (await store.listPasskeys()).some((passkey) => passkey.viewerId === viewer.id);
-  if (!viewer.email && !keepsPasskey) {
+  if (!options.admin && !viewer.email && !keepsPasskey) {
     throw new ValidationError("an email address or a passkey is required to sign back in");
   }
   // Passkeys first: should this stop halfway, trying again finishes the job.
@@ -327,16 +330,13 @@ export async function signOutEverywhere(
     ...current,
     signInEpoch: signInEpoch(current) + 1,
   }));
+  const who = options.admin ? `Signed ${viewer.name} out` : "Signed out";
+  const summary = `${who} everywhere${options.removePasskeys ? " and removed all passkeys" : ""}`;
   await store.appendAudit({
     at: new Date().toISOString(),
-    actor: viewer.name,
+    actor: options.admin?.name ?? viewer.name,
     action: "logout_everywhere",
     targetId: viewer.id,
-    ...onDevice(
-      options.removePasskeys
-        ? "Signed out everywhere and removed all passkeys"
-        : "Signed out everywhere",
-      options.userAgent ?? null,
-    ),
+    ...(options.admin ? { detail: summary } : onDevice(summary, options.userAgent ?? null)),
   });
 }

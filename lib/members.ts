@@ -104,13 +104,117 @@ export async function joinThroughInvite(
 }
 
 /**
+ * Change a member's name and address. A new address has to be confirmed anew
+ * (`requestEmailVerification`), and links mailed to the old one stop working.
+ */
+export async function updateMember(
+  store: Store,
+  id: string,
+  input: { name: string; email: string },
+  actor: string,
+): Promise<{ member: Viewer; emailChanged: boolean }> {
+  const name = input.name.trim();
+  if (!name) throw new ValidationError("name is required", { key: "validation.nameRequired" });
+  const email = input.email.trim() ? normalizeEmail(input.email) : undefined;
+  let changed: string[] = [];
+  const updated = await store.updateViewer(id, (current) => {
+    changed = [
+      ...(name === current.name ? [] : ["name"]),
+      ...(email === current.email ? [] : ["email address"]),
+    ];
+    if (!changed.length) return null;
+    const { email: _, emailVerifiedAt, ...rest } = current;
+    return {
+      ...rest,
+      name,
+      ...(email && { email }),
+      ...(email === current.email && emailVerifiedAt && { emailVerifiedAt }),
+    };
+  });
+  const member = updated ?? await store.getViewer(id);
+  if (!member) throw new ValidationError("member not found");
+  if (updated) {
+    await store.appendAudit({
+      at: new Date().toISOString(),
+      actor,
+      action: "update_viewer",
+      targetId: id,
+      detail: `Changed the ${changed.join(" and ")} of ${member.name}`,
+    });
+  }
+  return { member, emailChanged: changed.includes("email address") };
+}
+
+// --- Who has access, and who is an administrator ---
+
+/** Throws when nobody but `id` is an administrator. */
+export function requireAnotherAdmin(id: string, members: Viewer[]): void {
+  if (!members.some((other) => other.id !== id && other.isAdmin && viewerIsActive(other))) {
+    throw new ValidationError(
+      "Someone has to be an administrator. Give the role to another first.",
+    );
+  }
+}
+
+/**
+ * One admin's change of another member's role or access. The admin has to be one
+ * still when it is stored: another may have acted at the same moment.
+ */
+function asAdmin(
+  store: Store,
+  id: string,
+  admin: Viewer,
+  change: (current: Viewer) => Viewer | null,
+): Promise<Viewer | null> {
+  if (id === admin.id) {
+    throw new ValidationError("You can't change this for yourself. Ask another administrator.");
+  }
+  return store.updateMembership(id, (current, members) => {
+    if (!members.some((one) => one.id === admin.id && one.isAdmin && viewerIsActive(one))) {
+      throw new ValidationError("You are no longer an administrator.");
+    }
+    const next = change(current);
+    if (next && !(next.isAdmin && viewerIsActive(next))) requireAnotherAdmin(id, members);
+    return next;
+  });
+}
+
+/** Make a member an administrator, or an ordinary member again. False if they already were. */
+export async function setAdminRole(
+  store: Store,
+  id: string,
+  isAdmin: boolean,
+  admin: Viewer,
+): Promise<boolean> {
+  const updated = await asAdmin(
+    store,
+    id,
+    admin,
+    (current) => current.isAdmin === isAdmin ? null : { ...current, isAdmin },
+  );
+  if (!updated) return false;
+  await store.appendAudit({
+    at: new Date().toISOString(),
+    actor: admin.name,
+    action: "viewer_role",
+    targetId: id,
+    detail: isAdmin
+      ? `Made ${updated.name} an administrator`
+      : `${updated.name} is no longer an administrator`,
+  });
+  return true;
+}
+
+/**
  * Take away a member's access: every device, link and calendar subscription
  * stops working. What they own stays. False if they had none.
  */
-export async function removeAccess(store: Store, id: string, actor: string): Promise<boolean> {
+export async function removeAccess(store: Store, id: string, admin: Viewer): Promise<boolean> {
   const at = new Date().toISOString();
-  const removed = await store.updateViewer(
+  const removed = await asAdmin(
+    store,
     id,
+    admin,
     (current) =>
       viewerIsActive(current)
         ? { ...current, expiredAt: at, signInEpoch: (current.signInEpoch ?? 0) + 1 }
@@ -119,10 +223,31 @@ export async function removeAccess(store: Store, id: string, actor: string): Pro
   if (!removed) return false;
   await store.appendAudit({
     at,
-    actor,
+    actor: admin.name,
     action: "expire_viewer",
     targetId: id,
-    detail: `Expired access for ${removed.name}`,
+    detail: `Removed access for ${removed.name}`,
+  });
+  return true;
+}
+
+/**
+ * Give access back. Their calendar address and passkeys work again; earlier
+ * devices and links don't. False if they had access.
+ */
+export async function restoreAccess(store: Store, id: string, admin: Viewer): Promise<boolean> {
+  const restored = await asAdmin(store, id, admin, (current) => {
+    if (viewerIsActive(current)) return null;
+    const { expiredAt: _, ...rest } = current;
+    return rest;
+  });
+  if (!restored) return false;
+  await store.appendAudit({
+    at: new Date().toISOString(),
+    actor: admin.name,
+    action: "restore_viewer",
+    targetId: id,
+    detail: `Gave access back to ${restored.name}`,
   });
   return true;
 }
@@ -177,16 +302,24 @@ export function followFromKeys(keys: string[], groups: GroupInfo[]): Follow {
  * and mail alike. Throws `ValidationError` for a group they can't follow.
  */
 export async function setFollow(store: Store, viewer: Viewer, follow: Follow): Promise<Viewer> {
-  const next = normalizeFollow(follow, await store.listGroups(), viewer);
+  const groups = await store.listGroups();
+  const next = normalizeFollow(follow, groups, viewer);
   const updated = await store.updateViewer(viewer.id, (current) => ({ ...current, follow: next }));
   if (!updated) throw new ValidationError("member not found");
+  // Someone's own list may be private, now or later, so the log only counts those.
+  const branches = groups.filter((group) => !isPersonalGroup(group) && next.includes(group.key));
+  const lists = next === "all" ? 0 : next.length - branches.length;
+  const names = [
+    ...branches.map((group) => group.label),
+    ...(lists ? [`${lists} personal ${lists === 1 ? "list" : "lists"}`] : []),
+  ];
   await store.appendAudit({
     at: new Date().toISOString(),
     actor: viewer.name,
     action: "viewer_groups",
     targetId: viewer.id,
-    detail: `Following: ${next === "all" ? "the whole family" : next.join(", ") || "none"}`,
-    groups: next === "all" ? undefined : next,
+    detail: `Following: ${next === "all" ? "the whole family" : names.join(", ") || "none"}`,
+    groups: next === "all" ? undefined : branches.map((group) => group.key),
   });
   return updated;
 }
@@ -210,9 +343,13 @@ export async function viewerByFeedToken(store: Store, token: string): Promise<Vi
 
 /**
  * Give a member a new calendar address. The old one stops working, in every
- * calendar app that uses it.
+ * calendar app that uses it. `actor` is who did it, when that isn't the member.
  */
-export async function replaceFeedToken(store: Store, viewer: Viewer): Promise<Viewer> {
+export async function replaceFeedToken(
+  store: Store,
+  viewer: Viewer,
+  actor = viewer.name,
+): Promise<Viewer> {
   let replaced = "";
   const updated = await store.updateViewer(
     viewer.id,
@@ -225,10 +362,10 @@ export async function replaceFeedToken(store: Store, viewer: Viewer): Promise<Vi
   await store.deleteFeedActivity(replaced);
   await store.appendAudit({
     at: new Date().toISOString(),
-    actor: viewer.name,
+    actor,
     action: "feed_replace",
     targetId: viewer.id,
-    detail: "Replaced the calendar subscription address",
+    detail: `Replaced the calendar address of ${viewer.name}`,
   });
   return updated;
 }

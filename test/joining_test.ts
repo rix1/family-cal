@@ -1,15 +1,15 @@
 /** Joining and signing in, through the pages as the server sends them. */
 
 import { App } from "fresh";
-import { type ComponentType, h } from "preact";
 import { closeStoreForTests, getStore } from "../lib/db.ts";
 import type { EmailMessage } from "../lib/email.ts";
-import { setLocale, t } from "../lib/i18n.ts";
+import { t } from "../lib/i18n.ts";
 import { createPersonalLink, requestEmailVerification, requestLogin } from "../lib/login.ts";
 import { RateLimiter } from "../lib/rate_limit.ts";
 import type { State } from "../utils.ts";
 import { assert, assertEquals, assertStringIncludes } from "./asserts.ts";
 import { addMember, member, populateTestStore } from "./fixtures.ts";
+import { locationOf, type PageModule, SITE, type Visit, visit } from "./visit.ts";
 
 Deno.env.set("KV_PATH", ":memory:");
 
@@ -28,48 +28,8 @@ const routes = {
 };
 const adminMiddleware = (await import("../routes/admin/_middleware.ts")).default;
 
-const SITE = "http://localhost";
 const KARI = "family_viewer=view-all";
 
-interface PageModule {
-  handlers: unknown;
-  default: unknown;
-}
-
-interface Visit {
-  cookie?: string;
-  /** Posts these fields, as a browser submits a form. */
-  form?: [string, string][];
-}
-
-type Handler = (ctx: unknown) => Promise<Response | { data: unknown; status?: number }>;
-
-/** Open a page, or post a form to it, and get what the browser would. */
-async function visit(
-  module: PageModule,
-  path: string,
-  { cookie, form }: Visit = {},
-): Promise<Response> {
-  const headers = new Headers({ accept: "text/html" });
-  if (cookie) headers.set("cookie", cookie);
-  const token = path.split("?")[0].split("/").at(-1);
-  const app = new App<State>().all("/*", async (ctx) => {
-    ctx.state.locale = "nb";
-    setLocale("nb");
-    const handler = (module.handlers as Record<string, Handler>)[ctx.req.method];
-    const { req, url, state, info } = ctx;
-    const result = await handler({ req, url, state, info, params: { token } });
-    if (result instanceof Response) return result;
-    const Page = module.default as ComponentType<Record<string, unknown>>;
-    return ctx.render(h(Page, { data: result.data, url }), { status: result.status });
-  });
-  const body = form && new URLSearchParams(form);
-  return await app.handler()(
-    new Request(`${SITE}${path}`, { method: form ? "POST" : "GET", headers, body }),
-  );
-}
-
-const locationOf = (response: Response) => response.headers.get("location");
 const sessionOf = (response: Response) => response.headers.getSetCookie()[0].split(";")[0];
 
 function pageTest(name: string, fn: () => Promise<void>) {

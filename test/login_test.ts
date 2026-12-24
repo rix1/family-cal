@@ -245,8 +245,9 @@ Deno.test("removing access ends sessions, links and mail at once", async () => {
   const store = await setup();
   const kari = (await store.getViewer("kari"))!;
   const link = await createPersonalLink(store, kari, "https://fam.example", "Admin");
-  assertEquals(await removeAccess(store, "kari", "Admin"), true);
-  assertEquals(await removeAccess(store, "kari", "Admin"), false);
+  const admin = await store.upsertViewer(member("ase", "Åse", { isAdmin: true }));
+  assertEquals(await removeAccess(store, "kari", admin), true);
+  assertEquals(await removeAccess(store, "kari", admin), false);
   assertEquals(await sessionViewer(withCookie("family_viewer=kari"), store), null);
   assertEquals(await findSignInLink(store, link.split("/view/")[1]), null);
   assertEquals(await requestLogin(store, "kari@example.com", mailbox()), false);

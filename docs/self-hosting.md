@@ -115,8 +115,11 @@ service runs from:
    deno task deploy
    ```
 
-   It installs dependencies, runs the tests, builds in a folder of its own and backs
-   up the database. If any of that fails, the calendar goes on as before. Then it
+   It installs dependencies, runs the tests and builds in a folder of its own. It
+   then tries that build (`deno task smoke`): starts it on a free port, with made-up
+   people in a temporary database, and uses it as a family would. Your own database
+   and settings are not touched. Last it backs up the database. If any of that
+   fails, the calendar goes on as before. Then it
    puts the build in `_prod`, keeps the one before in `_prod_previous`, restarts the
    service, and waits up to two minutes for the new version to answer. It is done when it
    prints `Deployed <commit>`. Otherwise it prints the commands for going back.

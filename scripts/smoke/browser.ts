@@ -309,12 +309,15 @@ export class Form {
   /** Choose which button to press; false when there is no such button. */
   press(label: string): boolean {
     const all = elements(this.page.root);
-    const says = (button: Element) =>
-      button.attrs["aria-labelledby"]
-        ? textOf(all.find(({ attrs }) => attrs.id === button.attrs["aria-labelledby"]) ?? "")
-        : button.attrs["aria-label"] ?? textOf(button);
+    const says = (button: Element) => [
+      textOf(button),
+      button.attrs["aria-label"],
+      textOf(
+        all.find(({ attrs }) => attrs.id && attrs.id === button.attrs["aria-labelledby"]) ?? "",
+      ),
+    ];
     this.#pressed = elements(this.element, "button")
-      .find((button) => button.attrs.type !== "button" && says(button) === label);
+      .find((button) => button.attrs.type !== "button" && says(button).includes(label));
     return this.#pressed !== undefined;
   }
 

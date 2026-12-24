@@ -273,17 +273,15 @@ async function story(
     expect(names(await calendar(kari)).includes("Nora Solberg"), "the old name after undoing");
   });
 
-  await step("Kari deletes both, and brings them back", async () => {
-    const [person, event] = [
-      await kari.send("DELETE", saveUrl, { id: nora.id }),
-      await kari.send("DELETE", eventsSaveUrl, { id: baptism.id }),
-    ];
+  await step("Kari deletes both, and brings them back from the list of changes", async () => {
+    await kari.send("DELETE", saveUrl, { id: nora.id });
+    await kari.send("DELETE", eventsSaveUrl, { id: baptism.id });
     const without = await calendar(kari);
     expect(!names(without).includes("Nora Solberg") && !without.events.length, "both gone");
-    for (
-      const [kind, id, { change }] of [["person", nora.id, person], ["event", baptism.id, event]]
-    ) {
-      await kari.send("POST", "/api/changes", { kind, id, change });
+    for (const { id } of [nora, baptism]) {
+      const changes = (await kari.open("/calendar/")).link(nb("changes.title"));
+      const done = await kari.submit((await kari.open(changes)).form(nb("changes.undo"), { id }));
+      expect(done.text.includes(nb("changes.undone")), "to be told that it is undone");
     }
     const { people, events } = await calendar(kari);
     const back = people.find(({ id }: ViewPerson) => id === nora.id);

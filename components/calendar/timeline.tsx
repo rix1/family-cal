@@ -1,10 +1,11 @@
 import { groupDotClass } from "@/lib/group_colors.ts";
 import { t } from "@/lib/i18n.ts";
 import type { ViewGroup, ViewPerson } from "@/lib/view_data.ts";
-import { dayFormat, parseDate, relativeLabel } from "@/lib/calendar/dates.ts";
-import { ageText, type BirthdayEvent, type CalendarEvent } from "@/lib/calendar/events.ts";
+import { monthFormat, parseDate, weekdayFormat } from "@/lib/calendar/dates.ts";
+import { ageText, type CalendarEvent } from "@/lib/calendar/events.ts";
+import type { TimelineMonth } from "@/lib/calendar/timeline.ts";
 import { occasionLabel } from "@/lib/calendar/labels.ts";
-import { CheckIcon, SparkIcon, TypeIcon } from "@/components/calendar/icons.tsx";
+import { SparkIcon, TypeIcon } from "@/components/calendar/icons.tsx";
 import { LinkedNotes, PersonDate } from "@/components/calendar/text.tsx";
 
 /** Context every card needs: the day anchor, badges, and mention links. */
@@ -27,87 +28,6 @@ function openFromCard(event: MouseEvent, open: () => void) {
 }
 
 /**
- * Compact "next up" / "recently celebrated" birthday line. Same information
- * chain in both variants; "upcoming" reads celebratory (accent cake tile),
- * "recent" reads done (muted check tile, past tense). The age sits as quiet
- * right-aligned text so the text lines never wrap on narrow screens.
- */
-export function SummaryCard({
-  event,
-  highlight = false,
-  variant = "upcoming",
-  ctx,
-}: {
-  event: BirthdayEvent;
-  highlight?: boolean;
-  variant?: "upcoming" | "recent";
-  ctx: TimelineContext;
-}) {
-  // "today" is already carried by the relative label, so drop ageText's suffix.
-  const age = ageText(event, ctx.todayKey, true);
-  const relative = relativeLabel(event.date, ctx.todayKey);
-  const when = `${relative.charAt(0).toUpperCase()}${relative.slice(1)}`;
-  const recent = variant === "recent";
-  return (
-    <div
-      class={`group flex cursor-pointer items-center gap-3 rounded-lg px-2.5 py-2 ${
-        highlight ? "bg-accent-soft" : ""
-      }`}
-      onClick={(e) => openFromCard(e, () => ctx.onOpenPerson(event.person))}
-    >
-      <div
-        class={`grid size-10 shrink-0 place-items-center rounded-lg ${
-          event.flare
-            ? "bg-gold-soft text-gold"
-            : highlight
-            ? "bg-surface text-accent-2"
-            : recent
-            ? "bg-inset text-ink-3"
-            : "bg-accent-soft text-accent-2"
-        }`}
-      >
-        {recent ? <CheckIcon /> : <TypeIcon type={event.type} />}
-      </div>
-      <div class="min-w-0 flex-1">
-        <p class="flex items-center gap-2">
-          <button
-            type="button"
-            class={`truncate text-left font-semibold group-hover:underline ${
-              recent ? "text-ink-2" : "text-ink"
-            }`}
-            onClick={() => ctx.onOpenPerson(event.person)}
-          >
-            {event.name}
-          </button>
-          {highlight && <span class="badge bg-accent text-on-accent">{t("calendar.next")}</span>}
-        </p>
-        <p
-          class={`truncate text-sm tabular-nums ${
-            highlight ? "text-accent-2" : recent ? "text-ink-3" : "text-ink"
-          }`}
-        >
-          {when}
-          <span class={highlight ? "text-accent-2" : "text-ink-3"}>
-            {" · "}
-            <PersonDate value={event.date} short />
-          </span>
-        </p>
-      </div>
-      {age && (
-        <span
-          class={`flex shrink-0 items-center gap-1 text-sm tabular-nums ${
-            event.flare ? "text-gold" : highlight ? "text-accent-2" : "text-ink-3"
-          }`}
-        >
-          {event.flare && <SparkIcon />}
-          {age}
-        </span>
-      )}
-    </div>
-  );
-}
-
-/**
  * The group as a quiet last line: a solid dot in the group's color plus the
  * label. Replaces the old right-aligned pill, which fought the name row for
  * width on phones; the dot keeps a fixed left position for easy scanning.
@@ -124,7 +44,7 @@ function GroupLine({ group }: { group: ViewGroup }) {
   );
 }
 
-export function EventCard({ event, ctx }: { event: CalendarEvent; ctx: TimelineContext }) {
+function EventCard({ event, ctx }: { event: CalendarEvent; ctx: TimelineContext }) {
   const { groups, personLookup, onOpenPerson } = ctx;
   if (event.type === "holiday") {
     return (
@@ -189,7 +109,7 @@ export function EventCard({ event, ctx }: { event: CalendarEvent; ctx: TimelineC
         <div class="min-w-0 flex-1">
           <button
             type="button"
-            class="font-semibold group-hover:underline"
+            class="text-left font-semibold group-hover:underline"
             onClick={() => onOpenPerson(event.person)}
           >
             {t("calendar.inMemoryOf", { name: event.person.name })}
@@ -233,7 +153,7 @@ export function EventCard({ event, ctx }: { event: CalendarEvent; ctx: TimelineC
         <div class="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            class="font-semibold group-hover:underline"
+            class="text-left font-semibold group-hover:underline"
             onClick={() => onOpenPerson(event.person)}
           >
             {event.name}
@@ -257,8 +177,35 @@ export function EventCard({ event, ctx }: { event: CalendarEvent; ctx: TimelineC
   );
 }
 
+/** The months, each with a heading that stays put while you scroll through it. */
+export function Timeline({ months, ctx }: { months: TimelineMonth[]; ctx: TimelineContext }) {
+  if (months.every((month) => month.days.every(([, events]) => !events.length))) {
+    return (
+      <p class="rounded-xl border border-dashed border-line-2 p-6 text-center text-ink-2">
+        {t("calendar.emptyTimeline")}
+      </p>
+    );
+  }
+  return (
+    <div class="space-y-8">
+      {months.map((month) => (
+        <section key={month.key} id={`month-${month.key}`}>
+          <h2 class="sticky top-[var(--header-h)] z-10 -mx-4 border-b border-line bg-page/90 px-4 py-2.5 text-lg font-semibold backdrop-blur-md first-letter:uppercase lg:mx-0 lg:px-0">
+            {monthFormat().format(month.date)}
+          </h2>
+          <div class="mt-4 space-y-4">
+            {month.days.map(([date, events]) => (
+              <DayGroup key={date} dateKey={date} dayEvents={events} ctx={ctx} />
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
 /** One timeline day: the date column plus its stack of event cards. */
-export function DayGroup({
+function DayGroup({
   dateKey,
   dayEvents,
   ctx,
@@ -272,7 +219,7 @@ export function DayGroup({
   return (
     <div
       id={`day-${dateKey}`}
-      class="grid gap-x-4 gap-y-2 sm:grid-cols-[4.5rem_1fr]"
+      class="grid gap-x-4 gap-y-2 sm:grid-cols-[5.5rem_minmax(0,1fr)]"
       style={{ scrollMarginTop: "calc(var(--header-h) + 3.75rem)" }}
     >
       <PersonDate
@@ -287,7 +234,7 @@ export function DayGroup({
           {d.getDate()}
         </span>
         <span class={`kicker ${isToday ? "text-accent-2" : ""}`}>
-          {dayFormat().format(d).slice(0, 3)}
+          {weekdayFormat().format(d)}
         </span>
         {isToday && (
           <span class="badge bg-accent text-on-accent sm:mt-1">

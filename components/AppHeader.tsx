@@ -5,8 +5,8 @@ import { t } from "@/lib/i18n.ts";
 import type { ComponentChildren } from "preact";
 
 interface Props {
-  title: string;
-  eyebrow?: string;
+  /** The page you are on, under the app name. The front page leaves it out. */
+  title?: string;
   viewerName?: string;
   /** Marks the matching destination as the current page in the account menu. */
   current?: "calendar" | "admin" | "profile" | "about";
@@ -60,7 +60,6 @@ export function BrandMark({ class: className = "size-8" }: { class?: string }) {
 
 export function AppHeader({
   title,
-  eyebrow,
   viewerName,
   current,
   calendarUrl = "/calendar/",
@@ -82,10 +81,11 @@ export function AppHeader({
         }`}
       >
         <a href="/calendar/" class="flex min-h-11 min-w-0 items-center gap-3">
-          <BrandMark />
+          {/* The name says more than the mark when there is only room for one. */}
+          <BrandMark class="size-8 max-[22.4rem]:hidden" />
           <div class="min-w-0">
-            <p class="kicker truncate">{eyebrow ?? t("app.name")}</p>
-            <h1 class="truncate font-semibold leading-snug first-letter:uppercase">{title}</h1>
+            <p class={title ? "kicker truncate" : "truncate font-semibold"}>{t("app.name")}</p>
+            {title && <p class="truncate font-semibold leading-snug">{title}</p>}
           </div>
         </a>
         <div class="flex shrink-0 items-center gap-2">
@@ -103,7 +103,7 @@ export function AppHeader({
                   >
                     {viewerInitials(viewerName)}
                   </span>
-                  <span class="max-w-48 truncate font-medium max-sm:hidden">{viewerName}</span>
+                  <span class="max-w-48 truncate font-medium max-md:hidden">{viewerName}</span>
                   <svg
                     class="size-3 text-ink-3"
                     viewBox="0 0 12 12"

@@ -1,13 +1,14 @@
-import { addDays, formatPersonDate, parseDate, todayDate, toKey } from "@/lib/calendar/dates.ts";
+import { missingBirthdays, recentBirthdays, upcomingBirthdays } from "@/lib/calendar/birthdays.ts";
+import { formatPersonDate, parseDate } from "@/lib/calendar/dates.ts";
 import {
   ageText,
   type BirthdayEvent,
   buildRawEvents,
-  buildTableRows,
   filterEvents,
-  sortTableRows,
 } from "@/lib/calendar/events.ts";
-import { hasYear, personDetail } from "@/lib/calendar/people.ts";
+import { personDetail } from "@/lib/calendar/people.ts";
+import { timelineMonths } from "@/lib/calendar/timeline.ts";
+import { nextOccurrence } from "@/lib/dates.ts";
 import type { ViewPerson } from "@/lib/view_data.ts";
 import { assertEquals } from "./asserts.ts";
 
@@ -35,13 +36,13 @@ Deno.test("filterEvents: the memorial toggle gates deceased birthdays and rememb
   const raw = buildRawEvents([living, gone], [], [], 2026, 2026);
   const groups = new Set(["no"]);
 
-  const defaultView = filterEvents(raw, groups, new Set(["birthday"]), "");
+  const defaultView = filterEvents(raw, groups, new Set(["birthday"]));
   assertEquals(
     defaultView.map((event) => `${event.type}:${event.date}`),
     ["birthday:2026-04-02"],
   );
 
-  const withGone = filterEvents(raw, groups, new Set(["birthday", "memorial"]), "");
+  const withGone = filterEvents(raw, groups, new Set(["birthday", "memorial"]));
   assertEquals(
     withGone.map((event) => `${event.type}:${event.date}`),
     ["birthday:2026-04-02", "birthday:2026-06-05", "memorial:2026-09-01"],
@@ -83,40 +84,19 @@ Deno.test("a birthday without a year: shown every year, never with an age", () =
   assertEquals(raw.map((event) => event.age), [null, null]);
   assertEquals(ageText(raw[0], "2026-03-30"), "");
 
-  assertEquals(hasYear(yearless), false);
   const detail = personDetail(yearless, [yearless], 2026, "2026-04-01");
   assertEquals(detail.age, null);
   assertEquals(detail.next, "2027-03-30");
   assertEquals(formatPersonDate(detail.born), "30. mars");
 });
 
-Deno.test("table: year-less birthdays sort by day of the year, and last by age", () => {
-  const january = { ...living, id: "emil", name: "Emil", date: "2015-01-10" };
-  const rows = buildTableRows(
-    buildRawEvents([living, yearless, january], [], [], 2026, 2027),
-    "2026-01-01",
-  );
-  const order = (key: "date" | "age", dir: 1 | -1) =>
-    sortTableRows(rows, { key, dir }).map((row) => row.name);
-  assertEquals(order("date", 1), ["Emil", "Odd", "Liv"]);
-  assertEquals(order("date", -1), ["Liv", "Odd", "Emil"]);
-  assertEquals(order("age", -1), ["Liv", "Emil", "Odd"]);
-  assertEquals(order("age", 1), ["Emil", "Liv", "Odd"]);
-});
-
 Deno.test("an impossible stored date stays out of the calendar but is still readable", () => {
   const broken = { ...living, date: "1950-31-12" };
   assertEquals(buildRawEvents([broken], [], [], 2026, 2027), []);
-  assertEquals(hasYear(broken), false);
   assertEquals(formatPersonDate(broken.date), "1950-31-12");
 });
 
-Deno.test("the calendar's today is the day in Oslo", () => {
-  assertEquals(toKey(todayDate(new Date("2026-06-23T22:30:00Z"))), "2026-06-24");
-  assertEquals(toKey(todayDate(new Date("2026-12-31T23:30:00Z"))), "2027-01-01");
-});
-
-Deno.test("a 29 February birthday shows exactly once a year: timeline, table, coming up", () => {
+Deno.test("a 29 February birthday shows exactly once a year: timeline, today, coming up, jump", () => {
   const everyone = [leap, { ...leap, id: "aase", name: "Åse", date: "02-29" }];
   const events = buildRawEvents(everyone, [], [], 2024, 2032);
   for (const { id } of everyone) {
@@ -135,17 +115,48 @@ Deno.test("a 29 February birthday shows exactly once a year: timeline, table, co
     ]);
   }
 
+  const comingUp = (today: string) =>
+    upcomingBirthdays(events, today, 6).map((e) => `${e.name} ${e.date}`);
+  const onDay = (today: string) => events.filter((e) => e.date === today).map((e) => e.name);
+
   // Seen from the 28th of a leap year the birthday is still to come; from the
-  // 28th of an ordinary year it is today.
-  for (const [today, next] of [["2028-02-28", "2028-02-29"], ["2027-02-28", "2027-02-28"]]) {
-    assertEquals(
-      buildTableRows(events, today).map((row) => `${row.name} ${row.nextDate}`),
-      [`Kari ${next}`, `Åse ${next}`],
-    );
-    // "Coming up" lists the timeline's events for the next 120 days.
-    const comingUp = events.filter((e) =>
-      e.date >= today && e.date <= toKey(addDays(parseDate(today), 120))
-    );
-    assertEquals(comingUp.map((e) => `${e.name} ${e.date}`), [`Kari ${next}`, `Åse ${next}`]);
+  // 28th of an ordinary year it is today, and the next one is a year away.
+  assertEquals(onDay("2028-02-28"), []);
+  assertEquals(comingUp("2028-02-28"), ["Kari 2028-02-29", "Åse 2028-02-29"]);
+  assertEquals(onDay("2027-02-28"), ["Kari", "Åse"]);
+  assertEquals(comingUp("2027-02-28"), ["Kari 2028-02-29", "Åse 2028-02-29"]);
+  assertEquals(comingUp("2027-02-27"), ["Kari 2027-02-28", "Åse 2027-02-28"]);
+  assertEquals(
+    recentBirthdays(events, "2027-01-01", "2027-03-01", 4).map((e) => e.date),
+    ["2027-02-28", "2027-02-28"],
+  );
+
+  // Search rows and "show in the calendar" use the next occurrence, which has
+  // to be a day the timeline has a card on.
+  for (const today of ["2027-01-15", "2027-02-28", "2027-03-01", "2028-02-28"]) {
+    const months = timelineMonths(events, { first: 0, count: 14 }, parseDate(today));
+    for (const person of everyone) {
+      const next = nextOccurrence(person.date, today);
+      const day = months.flatMap((month) => month.days).find(([date]) => date === next);
+      assertEquals(day?.[1].some((e) => e.type === "birthday" && e.person === person), true);
+    }
   }
+});
+
+Deno.test("coming up: each living person once, soonest first, not counting today", () => {
+  const emil = { ...living, id: "emil", name: "Emil", date: "2015-01-10" };
+  const events = buildRawEvents([living, gone, yearless, emil], [], [], 2025, 2027);
+  const comingUp = (count: number) =>
+    upcomingBirthdays(events, "2026-01-10", count).map((e) => `${e.name} ${e.date}`);
+  assertEquals(comingUp(6), ["Odd 2026-03-30", "Liv 2026-04-02", "Emil 2027-01-10"]);
+  assertEquals(comingUp(2), ["Odd 2026-03-30", "Liv 2026-04-02"]);
+});
+
+Deno.test("missing birthdays: no date or an impossible one, not a missing year or the departed", () => {
+  const dates = ["", "1950-31-12", "2001-02-29", "03-30", "02-29", "1980-04-02"];
+  const people = dates.map((date) => ({ ...living, id: date, date }));
+  assertEquals(
+    missingBirthdays([...people, { ...gone, date: "" }]).map((person) => person.date),
+    ["", "1950-31-12", "2001-02-29"],
+  );
 });

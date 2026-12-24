@@ -5,11 +5,6 @@ function birthYear(person: ViewPerson): number | null {
   return splitDate(person.date)?.year ?? null;
 }
 
-/** True when the full birth date is known; the year alone may be missing. */
-export function hasYear(person: ViewPerson): boolean {
-  return birthYear(person) !== null;
-}
-
 /** The age a person turns in `year`, or null when the birth year is unknown. */
 export function ageOn(person: ViewPerson, year: number): number | null {
   const born = birthYear(person);

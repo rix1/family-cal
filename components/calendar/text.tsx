@@ -1,24 +1,23 @@
 import { t } from "@/lib/i18n.ts";
 import type { ViewPerson } from "@/lib/view_data.ts";
 import type { ComponentChildren } from "preact";
-import { formatPersonDate, shortDate } from "@/lib/calendar/dates.ts";
+import { formatPersonDate } from "@/lib/calendar/dates.ts";
 
 /**
  * Human-readable date in a semantic <time>, keeping the machine value
- * in the datetime attribute. `short` renders the compact "Jul 12" form;
+ * in the datetime attribute.
  * `children` lets callers supply their own inner markup (e.g. the timeline's
  * stacked day number + weekday).
  */
-export function PersonDate({ value, short = false, class: cls, children }: {
+export function PersonDate({ value, class: cls, children }: {
   value: string | null | undefined;
-  short?: boolean;
   class?: string;
   children?: ComponentChildren;
 }) {
   if (!value || value === "Unknown") return <>{children ?? t("common.unknown")}</>;
   return (
     <time dateTime={value} class={cls}>
-      {children ?? (short ? shortDate(value) : formatPersonDate(value))}
+      {children ?? formatPersonDate(value)}
     </time>
   );
 }

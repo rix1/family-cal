@@ -31,34 +31,27 @@ export function DiceIcon({ class: cls = "size-4" }: { class?: string }) {
   );
 }
 
-/* Two-knob sliders for the settings row; the lines break around the knobs. */
-export function SlidersIcon({ class: cls = "size-4" }: { class?: string }) {
+export function SearchIcon({ class: cls = "size-4" }: { class?: string }) {
   return (
-    <svg class={cls} {...iconProps}>
-      <path d="M2.5 5.2h1.7M7.6 5.2h5.9" />
-      <circle cx="5.9" cy="5.2" r="1.7" />
-      <path d="M2.5 10.8h5.9M11.8 10.8h1.7" />
-      <circle cx="10.1" cy="10.8" r="1.7" />
+    <svg class={cls} {...iconProps} stroke-width="1.6">
+      <circle cx="7" cy="7" r="4.5" />
+      <path d="M10.5 10.5L14 14" />
     </svg>
   );
 }
 
-/* Bulleted lines for the timeline view toggle. */
-export function ListIcon({ class: cls = "size-4" }: { class?: string }) {
+export function PlusIcon({ class: cls = "size-4" }: { class?: string }) {
   return (
-    <svg class={cls} {...iconProps}>
-      <path d="M5.5 4.5h8M5.5 8h8M5.5 11.5h8" />
-      <path d="M2.4 4.5h.01M2.4 8h.01M2.4 11.5h.01" />
+    <svg class={cls} {...iconProps} stroke-width="1.8">
+      <path d="M8 3v10M3 8h10" />
     </svg>
   );
 }
 
-/* Grid for the table view toggle. */
-export function TableIcon({ class: cls = "size-4" }: { class?: string }) {
+export function ArrowUpIcon({ class: cls = "size-4" }: { class?: string }) {
   return (
-    <svg class={cls} {...iconProps}>
-      <rect x="2.5" y="3" width="11" height="10" rx="1.2" />
-      <path d="M2.5 6.5h11M6.5 6.5V13" />
+    <svg class={cls} {...iconProps} stroke-width="1.6">
+      <path d="M8 13V3M3.8 7.2 8 3l4.2 4.2" />
     </svg>
   );
 }

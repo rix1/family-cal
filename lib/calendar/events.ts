@@ -1,8 +1,6 @@
-import { ageAtDate, occurrenceInYear, splitDate } from "@/lib/dates.ts";
+import { occurrenceInYear, splitDate } from "@/lib/dates.ts";
 import { t } from "@/lib/i18n.ts";
 import type { ViewEvent, ViewHoliday, ViewPerson } from "@/lib/view_data.ts";
-import { compareMonthDayKeys } from "@/lib/calendar/dates.ts";
-import { occasionLabel } from "@/lib/calendar/labels.ts";
 import { ageOn, milestone } from "@/lib/calendar/people.ts";
 
 export type CalendarEvent =
@@ -35,27 +33,6 @@ export type CalendarEvent =
   };
 
 export type BirthdayEvent = Extract<CalendarEvent, { type: "birthday" }>;
-
-/** One table-view row, selected by next upcoming occurrence and dated by stored date. */
-export interface TableRow {
-  key: string;
-  name: string;
-  date: string;
-  nextDate: string;
-  age: number | null;
-  note: string;
-  person: ViewPerson | null;
-  /** Group key for the colored badge (birthdays/memorials); null for the rest. */
-  affiliation: string | null;
-  /** Neutral badge text for occasions/holidays. */
-  badge: string | null;
-}
-
-export type TableSortKey = "age" | "date" | "name" | "next";
-export interface TableSort {
-  key: TableSortKey;
-  dir: 1 | -1;
-}
 
 /** Every occurrence of every event between `startYear` and `endYear`, date-sorted. */
 export function buildRawEvents(
@@ -119,24 +96,17 @@ export function buildRawEvents(
   );
 }
 
-/** Apply the type/group filters and the free-text search. */
+/** Apply the type and group filters. */
 export function filterEvents(
   rawEvents: CalendarEvent[],
   activeGroups: Set<string>,
   activeTypes: Set<string>,
-  query: string,
 ): CalendarEvent[] {
-  const q = query.trim().toLowerCase();
   return rawEvents.filter((event) => {
-    if (event.type === "holiday") {
-      if (!activeTypes.has("holiday")) return false;
-      return !q || event.name.toLowerCase().includes(q);
-    }
+    if (event.type === "holiday") return activeTypes.has("holiday");
     if (event.type === "occasion") {
-      if (!activeTypes.has(event.kind)) return false;
-      if (!event.occasion.groups.some((group) => activeGroups.has(group))) return false;
-      const haystack = `${event.name} ${event.occasion.notes}`.toLowerCase();
-      return !q || haystack.includes(q);
+      return activeTypes.has(event.kind) &&
+        event.occasion.groups.some((group) => activeGroups.has(group));
     }
     if (!activeTypes.has(event.type)) return false;
     // The "gått bort" toggle (the memorial key) gates the person, not just
@@ -144,109 +114,15 @@ export function filterEvents(
     if (event.type === "birthday" && event.person.died && !activeTypes.has("memorial")) {
       return false;
     }
-    if (!activeGroups.has(event.person.affiliation)) return false;
-    const haystack = `${event.name} ${event.person.notes || ""}`.toLowerCase();
-    return !q || haystack.includes(q);
+    return activeGroups.has(event.person.affiliation);
   });
 }
 
-// Table view: one row per item, dated at its next upcoming occurrence.
-// `events` must be date-sorted, so the first hit per identity is the next one.
-export function buildTableRows(events: CalendarEvent[], todayKey: string): TableRow[] {
-  const seen = new Set<string>();
-  const rows: TableRow[] = [];
-  for (const event of events) {
-    if (event.date < todayKey) continue;
-    const key = event.type === "birthday"
-      ? `birthday-${event.person.id}`
-      : event.type === "memorial"
-      ? `memorial-${event.person.id}`
-      : event.type === "occasion"
-      ? `occasion-${event.occasion.id}`
-      : `holiday-${event.name}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    if (event.type === "birthday") {
-      rows.push({
-        key,
-        name: event.name,
-        date: event.person.date,
-        nextDate: event.date,
-        age: event.person.died
-          ? ageAtDate(event.person.date, event.person.died)
-          : ageAtDate(event.person.date, todayKey),
-        note: event.person.notes || "",
-        person: event.person,
-        affiliation: event.person.affiliation,
-        badge: null,
-      });
-    } else if (event.type === "memorial") {
-      rows.push({
-        key,
-        name: event.name,
-        date: event.person.died,
-        nextDate: event.date,
-        age: null,
-        note: event.person.notes || "",
-        person: event.person,
-        affiliation: event.person.affiliation,
-        badge: null,
-      });
-    } else if (event.type === "occasion") {
-      rows.push({
-        key,
-        name: event.name,
-        date: event.occasion.date,
-        nextDate: event.date,
-        age: event.years,
-        note: event.occasion.notes || "",
-        person: null,
-        affiliation: null,
-        badge: occasionLabel(event.kind),
-      });
-    } else {
-      rows.push({
-        key,
-        name: event.name,
-        date: event.date,
-        nextDate: event.date,
-        age: null,
-        note: "",
-        person: null,
-        affiliation: null,
-        badge: t("calendar.holiday"),
-      });
-    }
-  }
-  return rows;
-}
-
-export function sortTableRows(rows: TableRow[], sort: TableSort): TableRow[] {
-  const dir = sort.dir;
-  const byName = (a: TableRow, b: TableRow) => a.name.localeCompare(b.name, "nb");
-  return [...rows].sort((a, b) => {
-    if (sort.key === "name") return dir * byName(a, b);
-    if (sort.key === "date") {
-      return dir * compareMonthDayKeys(a.date, b.date) || byName(a, b);
-    }
-    if (sort.key === "next") {
-      return dir * a.nextDate.localeCompare(b.nextDate) || byName(a, b);
-    }
-    // Ageless rows (holidays, remembrances) sink to the bottom either direction.
-    if (a.age === null || b.age === null) {
-      if (a.age === b.age) return byName(a, b);
-      return a.age === null ? 1 : -1;
-    }
-    return dir * (a.age - b.age) || -dir * a.date.localeCompare(b.date) || byName(a, b);
-  });
-}
-
-// `dropToday` skips the "… today" variant where a relative label already says it.
-export function ageText(event: BirthdayEvent, todayKey: string, dropToday = false): string {
-  if (!event.age) return ""; // birth year unknown, or the day of birth itself
+export function ageText(event: BirthdayEvent, todayKey: string): string {
+  if (!event.age) return ""; // no known year, or the day they were born
   const age = event.age;
   if (event.person.died) return t("calendar.age.wouldHaveTurned", { age });
   if (event.date < todayKey) return t("calendar.age.turned", { age });
-  if (event.date === todayKey && !dropToday) return t("calendar.age.turnsToday", { age });
+  if (event.date === todayKey) return t("calendar.age.turnsToday", { age });
   return t("calendar.age.turns", { age });
 }

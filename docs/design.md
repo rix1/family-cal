@@ -58,18 +58,36 @@ text.
 
 ## Interaction
 
-- The page opens at the current month.
-- Primary actions live in the sticky header: `Edit`, `Export .ics`, and `Today`.
-- `Export .ics` produces a real iCal file (recurring yearly birthdays) honoring the active filters, so it can be imported into Google/Apple Calendar.
-- Filters and a search box let viewers narrow by family group, entry type, or name.
-- Mobile should remain a single scrollable timeline with summary cards above it.
+The front page answers "is it anyone's birthday, and who is next?" before anything else. On a phone it
+is one column, in this order:
+
+1. **Today**: the date, then a teal card per birthday. People who have passed get a quiet card.
+2. **Coming up**: the next six birthdays, each with a date tile, the name, and one plain sentence
+   ("Fyller 43 år på lørdag"). Teal marks the very next one, gold a milestone.
+3. **Find someone**: a labelled search field, then "Kalender | Personer" and the filter.
+4. **Timeline**: from today, four months at a time, with buttons for later and earlier months. It
+   does not load endlessly, so what comes after it can be reached.
+5. **Quieter things**: recently celebrated, the invitation to fill in missing birthdays, the quiz.
+   On wide screens these sit in a column on the right.
+
+- Today and coming up always cover everyone you follow. The filter narrows only what is below it.
+- Search looks through everyone, whatever the filter says and however far away the birthday is, and
+  shows people as rows you can tap. It forgives case, accents and "aa" for "å". Results replace the
+  list while there is text in the field.
+- "Personer" lists everyone by name. It replaced the sortable table, which did not fit a phone.
+- "Legg til" is always visible: in a bar along the bottom edge on phones, in the header on larger
+  screens. The page reserves the height of the bar. "I dag" joins it once you have scrolled away.
+- The add sheet asks what to add and goes straight to that form.
+- Coming back to a page left open on an earlier day moves "today" along.
 
 ## Content Rules
 
-- Birthdays lead with the person and age.
-- Milestone birthdays get extra emoji flare and a warmer card treatment.
+- Birthdays lead with the person, then the age they turn and when.
+- Say when in words ("i morgen", "på lørdag", "om 3 uker"), next to the exact date.
+- Milestone birthdays get the gold spark.
 - Public holidays stay quieter than birthdays, with clear NO/DK country chips.
-- Missing dates are visible but secondary.
+- Missing birthdays are an invitation ("Vet du når de har bursdag?"), never a to-do list or a count.
+- No statistics on the front page.
 
 ## Architecture
 

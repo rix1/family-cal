@@ -14,21 +14,22 @@ export interface FilterSection {
   footer?: ComponentChildren;
 }
 
-export function FilterDropdown({ label, sections }: { label: string; sections: FilterSection[] }) {
-  const selectable = sections.reduce(
-    (sum, section) => sum + section.options.filter((option) => !option.disabled).length,
-    0,
-  );
-  const active = sections.reduce((sum, section) => sum + section.active.size, 0);
+export function FilterDropdown({ label, active = false, sections }: {
+  label: string;
+  /** Lights the button up while the filter hides something. */
+  active?: boolean;
+  sections: FilterSection[];
+}) {
   // Outside-click / Escape close is handled globally by PopoverBehavior (see the
   // `data-popover` attribute below).
   return (
-    <details data-popover class="relative">
-      <summary class="btn btn-ghost cursor-pointer list-none [&::-webkit-details-marker]:hidden">
+    <details data-popover class="relative ml-auto">
+      <summary
+        class={`btn btn-ghost cursor-pointer list-none [&::-webkit-details-marker]:hidden ${
+          active ? "border-accent bg-accent-soft text-accent-2" : ""
+        }`}
+      >
         <span>{label}</span>
-        <span class="text-sm font-medium tabular-nums text-ink-3">
-          {active}/{selectable}
-        </span>
         <svg
           class="size-3 text-ink-3"
           viewBox="0 0 12 12"
@@ -43,11 +44,10 @@ export function FilterDropdown({ label, sections }: { label: string; sections: F
         </svg>
       </summary>
       {
-        /* Left-anchored where the trigger sits at the page's left edge (mobile);
-         right-anchored on lg, where the filter row is right-aligned. The max
-         caps keep the panel inside the viewport whatever the content. */
+        /* The trigger sits at the right edge of its row, so the panel opens
+         leftwards; the caps keep it inside the screen whatever the content. */
       }
-      <div class="absolute left-0 z-30 mt-2 max-h-[70vh] min-w-60 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-line bg-surface p-1.5 shadow-pop lg:left-auto lg:right-0">
+      <div class="absolute right-0 z-30 mt-2 max-h-[70vh] w-max min-w-60 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-line bg-surface p-1.5 shadow-pop">
         {sections.map((section, index) => (
           <div
             key={section.heading}

@@ -38,7 +38,7 @@ interface Props {
   personalKey: string | null;
   /** People list, for @-mention suggestions. */
   people: ViewPerson[];
-  /** Editor API endpoint (`/api/people/<token>`). */
+  /** Editor API endpoint (`/api/people`). */
   saveUrl: string;
   onSaved: (person: ViewPerson, newGroup?: SavedGroup) => void;
   onCancel: () => void;

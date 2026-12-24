@@ -23,11 +23,23 @@ Deno.test("RateLimiter resets after the window and isolates keys", () => {
   assertEquals(limiter.check("a", t0 + 1000).allowed, true);
 });
 
-Deno.test("clientKey prefers the first X-Forwarded-For hop", () => {
+Deno.test("clientKey believes only the header the operator named", () => {
+  const saved = Deno.env.get("TRUSTED_IP_HEADER");
+  const socket = { remoteAddr: { transport: "tcp" as const, hostname: "127.0.0.1", port: 5 } };
   const req = new Request("http://x/", {
-    headers: { "x-forwarded-for": "203.0.113.7, 10.0.0.1" },
+    headers: { "x-client-ip": "203.0.113.7", "x-forwarded-for": "198.51.100.9" },
   });
-  assertEquals(clientKey(req), "203.0.113.7");
+  try {
+    Deno.env.delete("TRUSTED_IP_HEADER");
+    assertEquals(clientKey(req, socket), "127.0.0.1");
+    Deno.env.set("TRUSTED_IP_HEADER", "X-Client-IP");
+    assertEquals(clientKey(req, socket), "203.0.113.7");
+    // Named but absent, as for a request that didn't come through the proxy.
+    assertEquals(clientKey(new Request("http://x/"), socket), "127.0.0.1");
+  } finally {
+    if (saved === undefined) Deno.env.delete("TRUSTED_IP_HEADER");
+    else Deno.env.set("TRUSTED_IP_HEADER", saved);
+  }
 });
 
 Deno.test("clientKey falls back to the socket address, then unknown", () => {

@@ -5,7 +5,7 @@ import { ValidationError } from "@/lib/people.ts";
 import type { FamilyEvent, Person } from "@/lib/model.ts";
 import { calendarViewData } from "@/lib/view_data.ts";
 import { assert, assertEquals, assertRejects } from "./asserts.ts";
-import { memoryStore } from "./fixtures.ts";
+import { member, memoryStore } from "./fixtures.ts";
 
 const people: Person[] = [
   { id: "solveig", name: "Solveig", born: "1992-05-13", died: null, affiliation: "no", notes: "" },
@@ -92,14 +92,14 @@ Deno.test("calendarViewData subsets events by the viewer's groups", async () => 
     [],
     [wedding],
   );
-  const noView = await calendarViewData(store, ["no"]);
+  const noView = await calendarViewData(store, member("n", "Kari", { follow: ["no"] }));
   assertEquals(noView.events.length, 1);
   assertEquals(noView.events[0].title, "Bryllupsdag");
 
-  const dkView = await calendarViewData(store, ["dk"]);
+  const dkView = await calendarViewData(store, member("d", "Odd", { follow: ["dk"] }));
   assertEquals(dkView.events.length, 0);
 
-  const allView = await calendarViewData(store);
+  const allView = await calendarViewData(store, member("a", "Astrid"));
   assertEquals(allView.events.length, 1);
 });
 
@@ -122,7 +122,7 @@ Deno.test("addEvent validates, stores and audits a new event", async () => {
       groups: ["no"],
       notes: "@solveig",
     },
-    "Editor",
+    member("e", "Editor"),
   );
   assert(event.id.startsWith("wedding-bryllup-"));
   assertEquals((await store.listEvents()).length, 1);
@@ -131,6 +131,10 @@ Deno.test("addEvent validates, stores and audits a new event", async () => {
   );
 
   await assertRejects(() =>
-    addEvent(store, { kind: "wedding", title: "x", date: "nope", groups: ["no"] }, "Editor")
+    addEvent(
+      store,
+      { kind: "wedding", title: "x", date: "nope", groups: ["no"] },
+      member("e", "Editor"),
+    )
   );
 });

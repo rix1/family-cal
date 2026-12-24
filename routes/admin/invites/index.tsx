@@ -56,8 +56,7 @@ export const handlers = define.handlers({
           at: new Date().toISOString(),
           actor: viewer.name,
           action: "expire_invite",
-          targetId: invite.token,
-          detail: `Expired invite ${invite.token}`,
+          detail: "Expired an invite",
         });
       }
       return new Response(null, {
@@ -107,7 +106,7 @@ export default define.page<typeof handlers>(({ data }) => (
         <div>
           <h1 class="text-2xl font-semibold tracking-tight">Invites</h1>
           <p class="mt-1 max-w-2xl text-ink-2">
-            Create a temporary signup link. Each person receives their own private link and can add
+            Create a temporary signup link. Everyone who joins gets their own sign-in, and can add
             and edit people and events right away.
           </p>
         </div>

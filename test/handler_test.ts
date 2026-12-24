@@ -1,9 +1,10 @@
-import { clearCookie, slideSessionCookies } from "../lib/auth_cookies.ts";
 import { closeStoreForTests, getStore } from "../lib/db.ts";
 import { t } from "../lib/i18n.ts";
-import { viewerIsActive } from "../lib/model.ts";
+import { hashToken } from "../lib/tokens.ts";
+import { createPersonalLink } from "../lib/login.ts";
 import { assert, assertEquals, assertRejects, assertStringIncludes } from "./asserts.ts";
-import { populateTestStore, TEST_GROUPS } from "./fixtures.ts";
+import { sessionViewer } from "../lib/viewer_auth.ts";
+import { addMember, member, populateTestStore, TEST_GROUPS } from "./fixtures.ts";
 
 Deno.env.set("KV_PATH", ":memory:");
 
@@ -22,8 +23,8 @@ const adminGroupsRoute = await import("../routes/admin/groups/index.tsx");
 const adminInvitesRoute = await import("../routes/admin/invites/index.tsx");
 const adminPeopleRoute = await import("../routes/admin/people/index.tsx");
 const adminViewersRoute = await import("../routes/admin/viewers/index.tsx");
-const peopleRoute = await import("../routes/api/people/[token].ts");
-const eventsRoute = await import("../routes/api/events/[token].ts");
+const peopleRoute = await import("../routes/api/people.ts");
+const eventsRoute = await import("../routes/api/events.ts");
 const welcomeRoute = await import("../routes/api/welcome.ts");
 const calRoute = await import("../routes/cal/[token].ics.ts");
 const main = await import("../main.ts");
@@ -55,11 +56,7 @@ function responseCookies(response: Response): string {
 routeTest(
   "GET /calendar/print shows only what the viewer follows, for this year or next",
   async () => {
-    const cookie = responseCookies(
-      await viewRoute.handlers.GET(
-        ctx("http://localhost/view/view-dk", {}, { token: "view-dk" }),
-      ) as Response,
-    );
+    const cookie = "family_viewer=view-dk";
     const open = async (query = "") => {
       const res = await printRoute.handlers.GET(
         ctx(`http://localhost/calendar/print${query}`, { headers: { cookie } }),
@@ -85,7 +82,7 @@ routeTest(
 
 routeTest("GET /cal/<token>.ics returns that viewer's calendar", async () => {
   const res = await calRoute.handler.GET(
-    ctx("http://localhost/cal/view-all.ics", {}, { token: "view-all" }),
+    ctx("http://localhost/cal/feed-view-all.ics", {}, { token: "feed-view-all" }),
   );
   assertEquals(res.status, 200);
   assertEquals(res.headers.get("content-type"), "text/calendar; charset=utf-8");
@@ -98,9 +95,9 @@ routeTest("GET /cal serves an ETag, honors If-None-Match and records the fetch",
   const store = await getStore();
   const first = await calRoute.handler.GET(
     ctx(
-      "http://localhost/cal/view-all.ics",
+      "http://localhost/cal/feed-view-all.ics",
       { headers: { "user-agent": "Google-Calendar-Importer" } },
-      { token: "view-all" },
+      { token: "feed-view-all" },
     ),
   );
   assertEquals(first.status, 200);
@@ -108,17 +105,16 @@ routeTest("GET /cal serves an ETag, honors If-None-Match and records the fetch",
   assert(etag?.startsWith('"'), "200 must carry a quoted ETag");
   await first.text();
 
-  // Recorded under the token (this legacy viewer has no feedToken yet).
-  const activity = await store.getFeedActivity("view-all");
+  const activity = await store.getFeedActivity("feed-view-all");
   assert(activity, "fetch must be recorded");
   assertEquals(activity.agents.google?.fetches, 1);
   assertEquals(activity.lastServed.etag, etag);
 
   const second = await calRoute.handler.GET(
     ctx(
-      "http://localhost/cal/view-all.ics",
+      "http://localhost/cal/feed-view-all.ics",
       { headers: { "user-agent": "Google-Calendar-Importer", "if-none-match": etag! } },
-      { token: "view-all" },
+      { token: "feed-view-all" },
     ),
   );
   assertEquals(second.status, 304, "matching If-None-Match yields 304");
@@ -126,28 +122,10 @@ routeTest("GET /cal serves an ETag, honors If-None-Match and records the fetch",
   assertEquals(await second.text(), "", "304 has no body");
 });
 
-routeTest("GET /cal/<feedToken>.ics resolves via the stable feed token", async () => {
-  const store = await getStore();
-  await store.upsertViewer({
-    token: "sess-x",
-    feedToken: "feed-x",
-    name: "Feed User",
-    email: "feed@example.com",
-    groups: [],
-    isAdmin: false,
-  });
-  const res = await calRoute.handler.GET(
-    ctx("http://localhost/cal/feed-x.ics", {}, { token: "feed-x" }),
-  );
-  assertEquals(res.status, 200);
-  assertStringIncludes(res.headers.get("content-type") ?? "", "text/calendar");
-  await res.text();
-});
-
-routeTest("scoped token subsets people; unknown token is 404", async () => {
+routeTest("a calendar address shows what its member follows; an unknown one is 404", async () => {
   const dk = await (
     await calRoute.handler.GET(
-      ctx("http://localhost/cal/view-dk.ics", {}, { token: "view-dk" }),
+      ctx("http://localhost/cal/feed-view-dk.ics", {}, { token: "feed-view-dk" }),
     )
   ).text();
   assertStringIncludes(dk, "🎂 Mette");
@@ -164,27 +142,26 @@ routeTest("scoped token subsets people; unknown token is 404", async () => {
 });
 
 routeTest(
-  "admin token persists and attributes changes, member token cannot bulk-replace",
+  "only admins can replace the whole list, and changes are attributed",
   async () => {
     const denied = await peopleRoute.handler.POST(
       ctx(
-        "http://localhost/api/people/view-all",
+        "http://localhost/api/people",
         {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { cookie: "family_viewer=view-all", "content-type": "application/json" },
           body: JSON.stringify({ people: [] }),
         },
-        { token: "view-all" },
       ),
     );
-    assertEquals(denied.status, 404);
+    assertEquals(denied.status, 403);
 
     const res = await peopleRoute.handler.POST(
       ctx(
-        "http://localhost/api/people/admin",
+        "http://localhost/api/people",
         {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { cookie: "family_viewer=admin", "content-type": "application/json" },
           body: JSON.stringify({
             people: [
               {
@@ -197,7 +174,6 @@ routeTest(
             ],
           }),
         },
-        { token: "admin" },
       ),
     );
     assertEquals(res.status, 200);
@@ -213,15 +189,14 @@ routeTest(
 routeTest("POST /api/people rejects invalid dates with 400", async () => {
   const res = await peopleRoute.handler.POST(
     ctx(
-      "http://localhost/api/people/admin",
+      "http://localhost/api/people",
       {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { cookie: "family_viewer=admin", "content-type": "application/json" },
         body: JSON.stringify({
           people: [{ name: "Bad", born: "13-40-99", affiliation: "no" }],
         }),
       },
-      { token: "admin" },
     ),
   );
   assertEquals(res.status, 400);
@@ -229,13 +204,13 @@ routeTest("POST /api/people rejects invalid dates with 400", async () => {
   assertEquals(body.error, t("validation.date.incomplete"));
 });
 
-routeTest("PATCH /api/people updates one person for admin tokens", async () => {
+routeTest("PATCH /api/people updates one person", async () => {
   const res = await peopleRoute.handler.PATCH(
     ctx(
-      "http://localhost/api/people/admin",
+      "http://localhost/api/people",
       {
         method: "PATCH",
-        headers: { "content-type": "application/json" },
+        headers: { cookie: "family_viewer=admin", "content-type": "application/json" },
         body: JSON.stringify({
           id: "solveig",
           person: {
@@ -247,7 +222,6 @@ routeTest("PATCH /api/people updates one person for admin tokens", async () => {
           },
         }),
       },
-      { token: "admin" },
     ),
   );
   assertEquals(res.status, 200);
@@ -266,18 +240,17 @@ routeTest("/about uses the current viewer session in shared navigation", async (
   assertEquals(result.data.adminUrl, "/admin/");
 });
 
-routeTest("PUT /api/events adds an event for admin tokens", async () => {
+routeTest("PUT /api/events adds an event", async () => {
   const res = await eventsRoute.handler.PUT(
     ctx(
-      "http://localhost/api/events/admin",
+      "http://localhost/api/events",
       {
         method: "PUT",
-        headers: { "content-type": "application/json" },
+        headers: { cookie: "family_viewer=admin", "content-type": "application/json" },
         body: JSON.stringify({
           event: { kind: "wedding", title: "Bryllup", date: "1998-06-04", groups: ["no"] },
         }),
       },
-      { token: "admin" },
     ),
   );
   assertEquals(res.status, 200);
@@ -289,15 +262,14 @@ routeTest("PUT /api/events adds an event for admin tokens", async () => {
 routeTest("PUT /api/events lets any member add an event", async () => {
   const res = await eventsRoute.handler.PUT(
     ctx(
-      "http://localhost/api/events/view-all",
+      "http://localhost/api/events",
       {
         method: "PUT",
-        headers: { "content-type": "application/json" },
+        headers: { cookie: "family_viewer=view-all", "content-type": "application/json" },
         body: JSON.stringify({
           event: { kind: "wedding", title: "Medlemsbryllup", date: "2001-07-12", groups: ["no"] },
         }),
       },
-      { token: "view-all" },
     ),
   );
   assertEquals(res.status, 200);
@@ -310,10 +282,10 @@ routeTest("PUT /api/events lets any member add an event", async () => {
 routeTest("PATCH /api/people lets any member edit a person", async () => {
   const res = await peopleRoute.handler.PATCH(
     ctx(
-      "http://localhost/api/people/view-all",
+      "http://localhost/api/people",
       {
         method: "PATCH",
-        headers: { "content-type": "application/json" },
+        headers: { cookie: "family_viewer=view-all", "content-type": "application/json" },
         body: JSON.stringify({
           id: "solveig",
           person: {
@@ -325,7 +297,6 @@ routeTest("PATCH /api/people lets any member edit a person", async () => {
           },
         }),
       },
-      { token: "view-all" },
     ),
   );
   assertEquals(res.status, 200);
@@ -337,7 +308,7 @@ routeTest("the calendar feed follows the language a member chose on the site", a
     calendarPageRoute.handlers.GET(ctx("http://localhost/calendar/", { headers: { cookie } }));
   const feed = async () =>
     await (await calRoute.handler.GET(
-      ctx("http://localhost/cal/view-dk.ics", {}, { token: "view-dk" }),
+      ctx("http://localhost/cal/feed-view-dk.ics", {}, { token: "feed-view-dk" }),
     )).text();
 
   await visit("family_viewer=view-dk");
@@ -349,16 +320,8 @@ routeTest("the calendar feed follows the language a member chose on the site", a
   assertStringIncludes(await feed(), "In memory of Henrik");
 });
 
-routeTest("private calendar and admin pages enforce viewer capabilities", async () => {
-  const login = await viewRoute.handlers.GET(
-    ctx("http://localhost/view/view-dk", {}, { token: "view-dk" }),
-  );
-  assert(login instanceof Response);
-  assertEquals(login.status, 303);
-  assertEquals(login.headers.get("location"), "/calendar/");
-  const viewerCookies = responseCookies(login);
-  assertStringIncludes(viewerCookies, "family_viewer=view-dk");
-
+routeTest("private calendar and admin pages require a member and an admin", async () => {
+  const viewerCookies = "family_viewer=view-dk";
   const calendar = await calendarPageRoute.handlers.GET(
     ctx("http://localhost/calendar/", { headers: { cookie: viewerCookies } }),
   );
@@ -367,18 +330,10 @@ routeTest("private calendar and admin pages enforce viewer capabilities", async 
   assertEquals(calendar.data.viewerName, "Danish family");
   assertEquals(calendar.data.editUrl, undefined);
   // Members don't get the admin link, but adding people/events is open to them.
-  assertEquals(calendar.data.saveUrl, "/api/people/view-dk");
-  assertEquals(calendar.data.eventsSaveUrl, "/api/events/view-dk");
+  assertEquals(calendar.data.saveUrl, "/api/people");
+  assertEquals(calendar.data.eventsSaveUrl, "/api/events");
 
-  const entry = await adminRoute.handlers.GET(
-    ctx("http://localhost/admin/?token=admin"),
-  );
-  assert(entry instanceof Response);
-  assertEquals(entry.status, 303);
-  const cookie = responseCookies(entry);
-  assertStringIncludes(cookie, "family_admin=admin");
-  assertStringIncludes(cookie, "family_viewer=admin");
-
+  const cookie = "family_viewer=admin";
   const result = await adminPeopleRoute.handlers.GET(
     ctx("http://localhost/admin/people/", { headers: { cookie } }),
   );
@@ -419,7 +374,7 @@ routeTest("private calendar and admin pages enforce viewer capabilities", async 
   assertEquals(groupSave.headers.get("location"), "/admin/groups/?saved=1");
 
   const denied = await adminRoute.handlers.GET(
-    ctx("http://localhost/admin/?token=view-all"),
+    ctx("http://localhost/admin/", { headers: { cookie: viewerCookies } }),
   ).then(
     () => null,
     (error) => error,
@@ -451,9 +406,10 @@ routeTest("remembered viewer sessions redirect home and logout clears access", a
   );
   assert(cleared.some((value) => value.startsWith("family_admin=") && value.includes("Max-Age=0")));
 
-  // The key stays valid for other devices, and the sign-out is on record.
+  // The session is gone, not just the cookie, and the sign-out is on record.
   const store = await getStore();
-  assert(viewerIsActive((await store.getViewer("view-all"))!));
+  const request = new Request("http://localhost/", { headers: { cookie } });
+  assertEquals(await sessionViewer(request, store), null);
   const entry = (await store.listAudit())[0];
   assertEquals([entry.action, entry.detail], ["logout", "Signed out (iPhone)"]);
 });
@@ -462,21 +418,24 @@ routeTest("the audit page can narrow to sign-ins and access", async () => {
   const store = await getStore();
   // One content edit, then a sign-in by access link.
   await store.appendAudit({ at: "2026-06-01T10:00:00Z", actor: "Kari", action: "update" });
-  await viewRoute.handlers.GET(
-    ctx("http://localhost/view/view-all", { headers: { "user-agent": "Mozilla/5.0 (iPad)" } }, {
-      token: "view-all",
+  await store.deleteSession(await hashToken("view-all"));
+  const everyone = (await store.getViewer("view-all"))!;
+  const link = await createPersonalLink(store, everyone, "http://localhost", "Family admin");
+  const signedIn = await viewRoute.handlers.POST(
+    ctx(link, { method: "POST", headers: { "user-agent": "Mozilla/5.0 (iPad)" } }, {
+      token: link.split("/").at(-1)!,
     }),
   );
   const audit = async (query: string) => {
     const response = await adminAuditRoute.handlers.GET(
-      ctx(`http://localhost/admin/audit/${query}`, { headers: { cookie: "family_admin=admin" } }),
+      ctx(`http://localhost/admin/audit/${query}`, { headers: { cookie: "family_viewer=admin" } }),
     ) as { data: { audit: { action: string; detail?: string }[]; accessOnly: boolean } };
     return response.data;
   };
 
   // The person sees it on their own profile.
   const profile = await profileRoute.handlers.GET(
-    ctx("http://localhost/profile/", { headers: { cookie: "family_viewer=view-all" } }),
+    ctx("http://localhost/profile/", { headers: { cookie: responseCookies(signedIn) } }),
   ) as { data: { signIns: { method: string; device: string }[] } };
   assertEquals(
     profile.data.signIns.map(({ method, device }) => [method, device]),
@@ -488,47 +447,12 @@ routeTest("the audit page can narrow to sign-ins and access", async () => {
   const access = await audit("?show=access");
   assert(access.accessOnly);
   assertEquals(access.audit.map((entry) => [entry.action, entry.detail]), [
-    ["login_link", "Signed in with their access link (iPad)"],
+    ["login_link", "Signed in with their personal link (iPad)"],
+    ["personal_link", "Made a new personal link for Everyone"],
   ]);
 });
 
-Deno.test("a page visit slides the session cookies; nothing else does", () => {
-  const visit = (cookie: string, response: Response) => {
-    slideSessionCookies(
-      new Request("http://localhost/calendar/", { headers: { cookie } }),
-      response,
-    );
-    return response.headers.getSetCookie();
-  };
-  const html = (status = 200) =>
-    new Response("<p>hi</p>", { status, headers: { "content-type": "text/html; charset=utf-8" } });
-  const threeMonths = `Max-Age=${60 * 60 * 24 * 90}`;
-
-  const slid = visit("family_lang=nb; family_viewer=view-all; family_admin=view-all", html());
-  assertEquals(slid.length, 2);
-  assert(slid[0].startsWith("family_viewer=view-all;") && slid[0].endsWith(threeMonths));
-  assert(slid[1].startsWith("family_admin=view-all;") && slid[1].endsWith(threeMonths));
-  assertEquals(visit("family_viewer=view-all", html()).length, 1);
-
-  // No session, an error page, a redirect or an API answer: nothing to slide.
-  assertEquals(visit("family_lang=nb", html()), []);
-  assertEquals(visit("family_viewer=view-all", html(404)), []);
-  assertEquals(
-    visit(
-      "family_viewer=view-all",
-      new Response(null, { status: 303, headers: { location: "/" } }),
-    ),
-    [],
-  );
-  assertEquals(visit("family_viewer=view-all", Response.json({ ok: true })), []);
-
-  // A page that signs out keeps the last word.
-  const signingOut = html();
-  signingOut.headers.append("set-cookie", clearCookie("family_viewer"));
-  assertEquals(visit("family_viewer=view-all", signingOut), [clearCookie("family_viewer")]);
-});
-
-routeTest("admin can issue a new viewer link", async () => {
+routeTest("an admin adds a member and makes their personal link, shown once", async () => {
   const form = new FormData();
   form.set("name", "New relative");
   form.set("email", "new.relative@example.com");
@@ -537,54 +461,89 @@ routeTest("admin can issue a new viewer link", async () => {
   const response = await adminViewersRoute.handlers.POST(
     ctx("http://localhost/admin/viewers/", {
       method: "POST",
-      headers: { cookie: "family_admin=admin" },
+      headers: { cookie: "family_viewer=admin" },
       body: form,
     }),
   );
+  assert(response instanceof Response);
   assertEquals(response.status, 303);
   const location = response.headers.get("location") ?? "";
   assertStringIncludes(location, "/admin/viewers/?created=");
-  const token = new URL(location, "http://localhost").searchParams.get("created");
-  assert(token);
+  const id = new URL(location, "http://localhost").searchParams.get("created");
+  assert(id);
 
-  const created = await (await getStore()).getViewer(token);
+  const store = await getStore();
+  const created = await store.getViewer(id);
   assertEquals(created?.name, "New relative");
   assertEquals(created?.email, "new.relative@example.com");
-  assertEquals(created?.groups, ["dk"]);
+  assertEquals(created?.follow, ["dk"]);
   assertEquals(created?.isAdmin, true);
 
   const result = await adminViewersRoute.handlers.GET(
     ctx(`http://localhost${location}`, {
-      headers: { cookie: "family_admin=admin" },
+      headers: { cookie: "family_viewer=admin" },
     }),
   );
   assert(!(result instanceof Response));
-  assertEquals(result.data.created?.viewer.token, token);
-  assertStringIncludes(result.data.created?.urls.calendar ?? "", `/view/${token}`);
-  assertStringIncludes(result.data.created?.urls.admin ?? "", `/admin/?token=${token}`);
+  assertEquals(result.data.created, { id, name: "New relative" });
+  assertEquals(result.data.link, null);
+
+  const linkForm = new FormData();
+  linkForm.set("action", "link");
+  linkForm.set("viewer", id);
+  const answer = await adminViewersRoute.handlers.POST(
+    ctx("http://localhost/admin/viewers/", {
+      method: "POST",
+      headers: { cookie: "family_viewer=admin" },
+      body: linkForm,
+    }),
+  );
+  assert(!(answer instanceof Response));
+  const token = answer.data.link?.url.split("/view/")[1];
+  assert(token);
+
+  // Opening the link asks first; pressing the button signs in.
+  const opened = await viewRoute.handlers.GET(ctx(`http://localhost/view/${token}`, {}, { token }));
+  assert(!(opened instanceof Response));
+  assertEquals(opened.data.name, "New relative");
+  assertEquals((await store.listSessions()).filter((s) => s.viewerId === id), []);
+  const signedIn = await viewRoute.handlers.POST(
+    ctx(`http://localhost/view/${token}`, { method: "POST" }, { token }),
+  );
+  const cookie = responseCookies(signedIn);
+  const request = new Request("http://localhost/", { headers: { cookie } });
+  assertEquals((await sessionViewer(request, store))?.id, id);
+  assert(!cookie.includes(token), "the session is the device's own");
+
+  // While signed in, the same link leads straight to the calendar.
+  const again = await viewRoute.handlers.GET(
+    ctx(`http://localhost/view/${token}`, { headers: { cookie } }, { token }),
+  );
+  assert(again instanceof Response);
+  assertEquals(again.headers.get("location"), "/calendar/");
 });
 
-routeTest("admin can filter viewers and expire an active token", async () => {
+routeTest("admin can filter viewers and expire access", async () => {
   const store = await getStore();
   const filtered = await adminViewersRoute.handlers.GET(
     ctx("http://localhost/admin/viewers/?status=active&permission=view&group=dk&q=danish", {
-      headers: { cookie: "family_admin=admin" },
+      headers: { cookie: "family_viewer=admin" },
     }),
   );
   assert(!(filtered instanceof Response));
-  assertEquals(filtered.data.viewers.map((viewer) => viewer.token), ["view-dk"]);
+  assertEquals(filtered.data.viewers.map((viewer) => viewer.id), ["view-dk"]);
 
   const form = new FormData();
   form.set("action", "expire");
-  form.set("token", "view-dk");
+  form.set("viewer", "view-dk");
   const response = await adminViewersRoute.handlers.POST(
     ctx("http://localhost/admin/viewers/", {
       method: "POST",
-      headers: { cookie: "family_admin=admin" },
+      headers: { cookie: "family_viewer=admin" },
       body: form,
     }),
   );
-  assertEquals(response.status, 303);
+  assert(response instanceof Response);
   assertEquals(response.headers.get("location"), "/admin/viewers/?expired=1");
   assert((await store.getViewer("view-dk"))?.expiredAt);
 });
@@ -617,35 +576,28 @@ routeTest("family members can redeem an active invite and sign in as admins", as
   );
   assertEquals(signup.status, 303);
   const location = signup.headers.get("location") ?? "";
-  assertStringIncludes(location, "/view/");
-  assertStringIncludes(location, "welcome=1");
-  const viewerToken = new URL(location, "http://localhost").pathname.split("/").at(-1);
-  assert(viewerToken);
-  const viewer = await store.getViewer(viewerToken);
+  assertEquals(location, "/calendar/?welcome=1");
+  const request = new Request("http://localhost/", {
+    headers: { cookie: responseCookies(signup) },
+  });
+  const viewer = await sessionViewer(request, store);
   assertEquals(viewer?.name, "New family member");
   assertEquals(viewer?.email, "new.member@example.com");
-  assertEquals(viewer?.groups, ["no"]);
+  assertEquals(viewer?.emailVerifiedAt, undefined);
+  assertEquals(viewer?.follow, ["no"]);
   assertEquals(viewer?.isAdmin, true);
-
-  const login = await viewRoute.handlers.GET(
-    ctx(`http://localhost${location}`, {}, { token: viewerToken }),
-  );
-  assertEquals(login.status, 303);
-  assertEquals(login.headers.get("location"), "/calendar/?welcome=1");
-  const cookies = responseCookies(login);
-  assertStringIncludes(cookies, `family_viewer=${viewerToken}`);
-  assertStringIncludes(cookies, `family_admin=${viewerToken}`);
 });
 
 routeTest("welcome tour shows once and can subscribe to the monthly email", async () => {
   const store = await getStore();
-  await store.upsertViewer({
-    token: "fresh-member",
-    name: "Fresh Member",
-    email: "fresh@example.com",
-    groups: ["no"],
-    isAdmin: false,
-  });
+  await addMember(
+    store,
+    member("fresh-member", "Fresh Member", {
+      email: "fresh@example.com",
+      follow: ["no"],
+      isAdmin: false,
+    }),
+  );
   const cookie = "family_viewer=fresh-member";
 
   // Any first visit shows the tour — invited and admin-issued viewers alike.
@@ -668,7 +620,10 @@ routeTest("welcome tour shows once and can subscribe to the monthly email", asyn
   );
   assertEquals(subscribe.status, 200);
   await subscribe.text();
-  assertEquals((await store.getViewer("fresh-member"))?.newsletter?.email, "fresh@example.com");
+  assertEquals(
+    (await store.getViewer("fresh-member"))?.newsletter?.subscribedAt !== undefined,
+    true,
+  );
 
   // Finishing stamps welcomedAt, so the tour stops auto-showing …
   const done = await welcomeRoute.handler.POST(
@@ -713,7 +668,7 @@ routeTest("welcome tour shows once and can subscribe to the monthly email", asyn
   assertEquals(afterDismiss.data.checklistDismissed, true);
 });
 
-routeTest("invite signup requires a valid email", async () => {
+routeTest("invite signup rejects an email that is not one", async () => {
   const store = await getStore();
   await store.upsertInvite({
     token: "join-family",
@@ -733,31 +688,31 @@ routeTest("invite signup requires a valid email", async () => {
   );
 });
 
-routeTest("invite signup rejects an email already in use", async () => {
+routeTest("an invite works without an email, and a couple can share one", async () => {
   const store = await getStore();
-  await store.upsertViewer({
-    token: "existing",
-    name: "Existing",
-    email: "taken@example.com",
-    groups: ["no"],
-    isAdmin: false,
-  });
   await store.upsertInvite({
     token: "join-family",
     createdAt: "2026-06-08T10:00:00Z",
     expiresAt: "2099-06-15T10:00:00Z",
     isAdmin: false,
   });
-  const form = new FormData();
-  form.set("name", "Duplicate");
-  form.set("email", "Taken@example.com");
-  await assertRejects(() =>
-    inviteRoute.handlers.POST(
+  const join = async (name: string, email: string) => {
+    const form = new FormData();
+    form.set("name", name);
+    form.set("email", email);
+    for (const { key } of TEST_GROUPS) form.append("groups", key);
+    const response = await inviteRoute.handlers.POST(
       ctx("http://localhost/invite/join-family", { method: "POST", body: form }, {
         token: "join-family",
       }),
-    )
-  );
+    );
+    assertEquals(response.status, 303);
+    return (await store.listViewers()).find((viewer) => viewer.name === name)!;
+  };
+  assertEquals((await join("Astrid", "")).email, undefined);
+  // Everything left ticked is the whole family, later branches included.
+  assertEquals((await join("Kari", "berg@example.com")).follow, "all");
+  assertEquals((await join("Odd", "Berg@example.com")).email, "berg@example.com");
 });
 
 routeTest("admin can create a reusable expiring invite", async () => {
@@ -768,7 +723,7 @@ routeTest("admin can create a reusable expiring invite", async () => {
   const response = await adminInvitesRoute.handlers.POST(
     ctx("http://localhost/admin/invites/", {
       method: "POST",
-      headers: { cookie: "family_admin=admin" },
+      headers: { cookie: "family_viewer=admin" },
       body: form,
     }),
   );
@@ -784,7 +739,7 @@ routeTest("admin can create a reusable expiring invite", async () => {
 
   const result = await adminInvitesRoute.handlers.GET(
     ctx(`http://localhost${location}`, {
-      headers: { cookie: "family_admin=admin" },
+      headers: { cookie: "family_viewer=admin" },
     }),
   );
   assert(!(result instanceof Response));
@@ -798,7 +753,7 @@ routeTest("admin can create a view-only invite", async () => {
   const response = await adminInvitesRoute.handlers.POST(
     ctx("http://localhost/admin/invites/", {
       method: "POST",
-      headers: { cookie: "family_admin=admin" },
+      headers: { cookie: "family_viewer=admin" },
       body: form,
     }),
   );
@@ -830,19 +785,20 @@ routeTest("expired family invites cannot be redeemed", async () => {
   assertEquals((error as { status?: number }).status, 410);
 });
 
-routeTest("expired capabilities return a specific expired response", async () => {
+routeTest("expired access returns a specific expired response", async () => {
   const store = await getStore();
-  await store.upsertViewer({
-    token: "expired",
-    name: "Expired viewer",
-    email: "expired@example.com",
-    groups: [],
-    isAdmin: true,
-    expiredAt: "2026-06-06T12:00:00Z",
-  });
+  await addMember(
+    store,
+    member("expired", "Expired viewer", {
+      email: "expired@example.com",
+      follow: [],
+      isAdmin: true,
+      expiredAt: "2026-06-06T12:00:00Z",
+    }),
+  );
 
   const calendar = await calRoute.handler.GET(
-    ctx("http://localhost/cal/expired.ics", {}, { token: "expired" }),
+    ctx("http://localhost/cal/feed-expired.ics", {}, { token: "feed-expired" }),
   );
   assertEquals(calendar.status, 410);
   assertStringIncludes(await calendar.text(), t("feed.error.expired"));
@@ -870,14 +826,15 @@ routeTest("expired capabilities return a specific expired response", async () =>
 
 routeTest("an expired session cookie is signed out, not locked out", async () => {
   const store = await getStore();
-  await store.upsertViewer({
-    token: "stale",
-    name: "Stale viewer",
-    email: "stale@example.com",
-    groups: [],
-    isAdmin: false,
-    expiredAt: "2026-06-06T12:00:00Z",
-  });
+  await addMember(
+    store,
+    member("stale", "Stale viewer", {
+      email: "stale@example.com",
+      follow: [],
+      isAdmin: false,
+      expiredAt: "2026-06-06T12:00:00Z",
+    }),
+  );
 
   // The landing page renders instead of throwing 410, so the holder of a stale
   // cookie can always reach the login form again.

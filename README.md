@@ -115,11 +115,12 @@ deno task seed seed/demo
 deno task dev
 ```
 
-Then open <http://localhost:3000/view/demo-admin> — you're signed in as the
-demo admin, so the calendar, profile, and every `/admin/` page are live. The
+Then open <http://localhost:3000/view/demo-admin> and press the button to sign in
+as the demo admin, so the calendar, profile, and every `/admin/` page are live. The
 data covers the interesting cases: a milestone birthday, an unknown birth
 year, a remembered relative, and notes with `@mention` references.
-`demo-viewer` is a second, non-admin token following only one branch.
+`/view/demo-viewer` signs in a second member, who is no admin and follows only one
+branch.
 
 ## Maintenance scripts and production
 
@@ -135,34 +136,33 @@ nothing while the newsletter is switched off.
 `deno task backup` saves a verified copy of the production database to
 `.data/backups/` while the calendar keeps running.
 
-## Access links
+## Members and personal links
 
-With `--prod`, `issue-link` prints links on `BASE_URL`; without it, links to
-`http://localhost:3000`. Issue a cryptographically random capability:
+Add a member and print a link that signs them in:
 
 ```sh
 deno task issue-link \
   --name "Solveig" \
   --email solveig@example.com \
-  --groups no \
   --prod
 ```
 
-The command prints private calendar and iCal URLs. `--email` is required — it is the
-viewer's magic-link login identity. Use `--groups no,dk` for the groups the viewer
-follows; omitting `--groups` means they follow nothing until they pick groups on
-their profile. Add `--admin` to make the viewer an administrator and print an admin
-URL. On an empty database, create the first admin without `--groups`, then add
-groups at `/admin/groups/`.
+- `--email` is optional, and a couple may share one. It lets the member sign in
+  on a new device themselves.
+- `--groups no,dk` limits what they follow. Without it they follow the whole
+  family, including branches added later.
+- `--admin` makes them an administrator. Use it for the first member of an empty
+  database.
+- `--member ID` makes a new link for someone who is already a member, and
+  `--list` shows every ID.
 
-There is no username/password form. Opening a private capability URL stores the
-token in an HttpOnly cookie and redirects to the clean `/calendar/` URL. The
-session lasts three months from the last visit; **Log out** clears both calendar and admin
-sessions on that device; **Sign out everywhere** on the profile page replaces the
-token, which signs out every device. Share capability URLs privately and replace
-a viewer token if it leaks.
-Issuing a new link with the same viewer name expires that viewer's previous active
-link.
+With `--prod`, links use `BASE_URL`; without it, `http://localhost:3000`. The link
+replaces the member's previous one, so send it privately. The command also
+prints their calendar subscription address.
+
+There are no passwords. Each device stays signed in until a year after its last
+visit. **Log out** ends the session on that device. **Sign out everywhere**, on
+the profile page, ends every session and link of that member.
 
 ## Family invites
 
@@ -175,21 +175,20 @@ limit is reached. Until then, each person who opens it:
 
 1. Enters their name.
 2. Selects the family groups that apply to them.
-3. Receives a new private viewer link and is signed in automatically.
+3. Is signed in on that device.
 
 Everyone who joins through an invite can add and edit people and events. Invites
 only grant administrator access when an admin explicitly checks that option while
-creating them. Each person receives an independent capability, while the invite
-itself can be reused by multiple family members until its expiry.
+creating them. Each person becomes a member of their own, while the invite itself
+can be used by several family members until it expires.
 
 ## Administration
 
-Open the admin URL printed by `issue-link --admin`. It validates the admin token,
-stores it in an HttpOnly session cookie, and redirects to `/admin/`.
+Sign in as an administrator and open `/admin/`.
 
 - `/admin/people/` edits people in a batch table and exports `people.csv`.
 - `/admin/groups/` edits family groups.
-- `/admin/viewers/` lists issued capabilities and their permissions.
+- `/admin/viewers/` lists the members, makes personal links and removes access.
 - `/admin/invites/` creates and lists expiring family signup links.
 - `/admin/features/` switches new features between off, admins only and everyone.
   The newsletter and birthday reminders start with admins only.
@@ -220,27 +219,28 @@ deno task issue-link \
   --prod
 ```
 
-Grant or remove admin access for an existing viewer by updating that property:
+Grant or remove admin access for an existing member (`deno task issue-link --list`
+shows the IDs):
 
 ```sh
 deno task set-permission \
-  --token "the-viewer-token" \
+  --member ID \
   --admin true \
   --prod
 
 deno task set-permission \
-  --token "the-viewer-token" \
+  --member ID \
   --admin false \
   --prod
 ```
 
-An admin can use the admin pages and the bulk-replace people API. Every viewer can
-open their scoped calendar and iCal feed and add or edit people and events.
+Every member can open their own calendar and iCal feed, and add or edit people and
+events in the groups they have access to.
 
 ## Subscribing
 
 In Google, Apple, or Outlook Calendar, choose "Subscribe from URL" and paste the
-iCal URL printed by `issue-link`.
+calendar address from your profile page.
 
 ## Testing / build
 

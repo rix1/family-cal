@@ -1,9 +1,11 @@
+import { accessibleKeys } from "../lib/access.ts";
 import { closeStoreForTests, getStore } from "../lib/db.ts";
 import {
   ensureBranch,
   ensurePersonalGroup,
   NEW_BRANCH_PREFIX,
   PERSONAL_AFFILIATION,
+  resolveAffiliation,
 } from "../lib/groups.ts";
 import { isPersonalGroup } from "../lib/model.ts";
 import { calendarViewData } from "../lib/view_data.ts";
@@ -12,8 +14,8 @@ import { memoryStore, populateTestStore, TEST_GROUPS, TEST_VIEWERS } from "./fix
 
 Deno.env.set("KV_PATH", ":memory:");
 
-const peopleRoute = await import("../routes/api/people/[token].ts");
-const eventsRoute = await import("../routes/api/events/[token].ts");
+const peopleRoute = await import("../routes/api/people.ts");
+const eventsRoute = await import("../routes/api/events.ts");
 const inviteRoute = await import("../routes/invite/[token].tsx");
 const profileRoute = await import("../routes/profile/index.tsx");
 const adminGroupsRoute = await import("../routes/admin/groups/index.tsx");
@@ -38,21 +40,21 @@ function routeTest(name: string, fn: () => void | Promise<void>) {
   });
 }
 
-function putPerson(token: string, person: Record<string, unknown>) {
+/** Save a person as the signed-in member `id`. */
+function putPerson(id: string, person: Record<string, unknown>) {
   return peopleRoute.handler.PUT(
     ctx(
-      `http://localhost/api/people/${token}`,
+      "http://localhost/api/people",
       {
         method: "PUT",
-        headers: { "content-type": "application/json" },
+        headers: { cookie: `family_viewer=${id}`, "content-type": "application/json" },
         body: JSON.stringify({ person }),
       },
-      { token },
     ),
   );
 }
 
-routeTest("first save into 'my people' creates the unlisted list and follows it", async () => {
+routeTest("first save into 'my people' creates the unlisted list", async () => {
   const store = await getStore();
   const res = await putPerson("view-dk", {
     name: "Jonas",
@@ -69,13 +71,14 @@ routeTest("first save into 'my people' creates the unlisted list and follows it"
 
   const group = (await store.listGroups()).find((g) => g.key === body.group.key);
   assert(group && isPersonalGroup(group));
-  assertEquals(group.owner, "dk@example.com");
+  assertEquals(group.ownerId, "view-dk");
   assertEquals(group.listed, false);
   assertStringIncludes(group.label, "folk");
 
-  // Creator follows their own list; the person is filed under it.
-  const viewer = await store.getViewer("view-dk");
-  assert(viewer!.groups.includes(group.key));
+  // Their own list is always theirs to see, without following it.
+  const viewer = (await store.getViewer("view-dk"))!;
+  assertEquals(viewer.follow, ["dk"]);
+  assert(accessibleKeys(viewer, await store.listGroups()).has(group.key));
 
   // Second save reuses the list (no new group in the response).
   const again = await putPerson("view-dk", {
@@ -105,7 +108,7 @@ routeTest("a typed new branch is created once and matched case-insensitively", a
 
   const branch = (await store.listGroups()).find((g) => g.key === "mormors-side");
   assert(branch && !isPersonalGroup(branch));
-  assert((await store.getViewer("view-dk"))!.groups.includes("mormors-side"));
+  assert((await store.getViewer("view-dk"))!.follow.includes("mormors-side"));
 
   // Same label typed again (different case) resolves to the existing branch.
   const again = await putPerson("view-dk", {
@@ -168,15 +171,14 @@ routeTest("events cannot target personal lists", async () => {
 
   const res = await eventsRoute.handler.PUT(
     ctx(
-      "http://localhost/api/events/view-dk",
+      "http://localhost/api/events",
       {
         method: "PUT",
-        headers: { "content-type": "application/json" },
+        headers: { cookie: "family_viewer=view-dk", "content-type": "application/json" },
         body: JSON.stringify({
-          event: { kind: "other", title: "Venne-middag", date: "06-15", groups: [list.key] },
+          event: { kind: "other", title: "Venne-middag", date: "2015-06-15", groups: [list.key] },
         }),
       },
-      { token: "view-dk" },
     ),
   );
   assertEquals(res.status, 400);
@@ -205,10 +207,10 @@ routeTest("unlisted lists stay invisible: invite, others' calendars, follows", a
   assert(!invitePage.data.groups.some((g: { key: string }) => g.key === list.key));
 
   // Another viewer's calendar payload never names the list.
-  const other = await calendarViewData(store, ["no", "dk"]);
+  const other = await calendarViewData(store, (await store.getViewer("view-all"))!);
   assert(!(list.key in other.groups));
   // The owner's does.
-  const own = await calendarViewData(store, (await store.getViewer("view-dk"))!.groups);
+  const own = await calendarViewData(store, (await store.getViewer("view-dk"))!);
   assert(list.key in own.groups);
   assertEquals(own.groups[list.key].kind, "personal");
 
@@ -267,7 +269,7 @@ routeTest("sharing a list makes it followable; unsharing hides it again", async 
     }),
   );
   assertEquals(followed.status, 303);
-  assert((await store.getViewer("view-all"))!.groups.includes(list.key));
+  assert((await store.getViewer("view-all"))!.follow.includes(list.key));
 
   // Unshare puts it back to private.
   const unshare = new FormData();
@@ -304,7 +306,7 @@ routeTest("admin group save keeps personal lists despite full replacement", asyn
   const res = await adminGroupsRoute.handlers.POST(
     ctx("http://localhost/admin/groups/", {
       method: "POST",
-      headers: { cookie: "family_admin=admin" },
+      headers: { cookie: "family_viewer=admin" },
       body: form,
     }),
   );
@@ -335,11 +337,13 @@ Deno.test("branches created at the same time are all kept, and the same one only
     "Svensk gren",
   ]);
   // Following is a read-then-write too: neither new branch was lost.
-  assertEquals((await store.getViewer(everyone.token))?.groups, [
-    "bestemors-side",
-    "dk",
-    "no",
-    "svensk-gren",
+  // Following the whole family already covers the new branches; a list of
+  // branches gets the ones its member had a hand in.
+  await Promise.all([
+    resolveAffiliation(store, danish, "bestemors-side"),
+    resolveAffiliation(store, danish, "svensk-gren"),
+    resolveAffiliation(store, everyone, "svensk-gren"),
   ]);
-  assertEquals((await store.getViewer(danish.token))?.groups.includes("svensk-gren"), true);
+  assertEquals((await store.getViewer(everyone.id))?.follow, "all");
+  assertEquals((await store.getViewer(danish.id))?.follow, ["bestemors-side", "dk", "svensk-gren"]);
 });

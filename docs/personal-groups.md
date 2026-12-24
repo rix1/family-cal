@@ -25,9 +25,10 @@ want to add splits into two different intents:
 The trap we deliberately avoided is a three-level ACL ("private / shared with
 partner / public") that you'd have to explain to your aunt.
 
-The key insight: **feeds are already opt-in by group.** `Viewer.groups` is an
-explicit follow-list (`empty = none`, no magic), enforced on the calendar,
-`/api/data`, and the iCal feed. Nobody is force-fed anything. So the
+The key insight: **feeds are already opt-in by group.** `Viewer.follow` is
+`"all"` branches or an explicit list (`empty = none`), and
+`accessibleGroups` enforces it everywhere, the calendar and the iCal feed
+included. Nobody is force-fed anything. So the
 friends/partner problem is not a visibility problem — it's a *discoverability*
 problem. "Shared" doesn't mean "everyone now sees my friends' birthdays"; it
 means "this group appears in the group picker so my partner can toggle it on."
@@ -53,17 +54,16 @@ export interface GroupInfo {
   description?: string;
   /** "branch" = admin-defined family branch (default); "personal" = viewer-created. */
   kind?: "branch" | "personal";
-  /** Owner's profile email (stable across token rotation). Personal groups only. */
-  owner?: string;
+  /** The owner's member id. Personal groups only. */
+  ownerId?: string;
   /** Personal groups only: shown in everyone's group picker. Default false. */
   listed?: boolean;
 }
 ```
 
 - `kind` absent ⇒ `branch`, so existing records need no migration.
-- **Ownership is keyed by `Viewer.email`**, not token — a token is replaced
-  when its owner signs out everywhere or an admin issues a new link. This was the prerequisite that made email required
-  (`4e3fdcb`, already shipped).
+- **Ownership is keyed by `Viewer.id`**, which never changes. (It was the email
+  address at first; the upgrade in `lib/upgrade.ts` moved it.)
 - `Person.affiliation` is unchanged: a friend is just a Person whose
   affiliation is a personal group key. Calendar filtering, iCal, event
   surfaces all work downstream without modification.
@@ -206,7 +206,7 @@ prose today.
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | `AuditEntry.groups` on all new audit writes | ✅ `d7d8454` |
-| 1 | Model (`kind`/`owner`/`listed`), the two-path affiliation picker in add-person — existing branch / new branch (with near-match suggestion) / "Mine folk" — and owner-only (unlisted) lists end-to-end: calendar, feed, profile | ✅ `d7d8454` |
+| 1 | Model (`kind`/`ownerId`/`listed`), the two-path affiliation picker in add-person — existing branch / new branch (with near-match suggestion) / "Mine folk" — and owner-only (unlisted) lists end-to-end: calendar, feed, profile | ✅ `d7d8454` |
 | 2 | Share toggle + "Delte lister" section in GroupPicker + first-share/first-friend teachable-moment copy + tour sentence & graphic | ✅ `d7d8454` |
 | 3 | Recent-activity list | Not built |
 | — | Per-viewer grants ("only my partner") | Deferred until someone actually asks |
@@ -216,10 +216,10 @@ prose today.
 - **Newsletter**: personal groups participate only in the *follower's own*
   digest content (they follow the list, their digest includes it). They are
   never an admin send-segment. Segment keys already derive from
-  `viewer.groups`, so this mostly falls out — verify `subscriberSegments`
+  the groups a member has access to, so this mostly falls out — verify `subscriberSegments`
   handles unknown-to-admin group keys cleanly.
-- **`empty = none`** follow-list semantics stay exactly as shipped; personal
-  groups are just more keys. (Historical note: the old "empty = everyone"
+- **`empty = none`** for an explicit follow list. `"all"` covers branches only,
+  so nobody follows a shared list without choosing it. (Historical note: the old "empty = everyone"
   magic would have silently subscribed all-groups viewers to every shared
   friends-list — one of the reasons it was removed.)
 - **Admin groups page** shows personal groups read-only (owner, listed,
@@ -230,7 +230,7 @@ prose today.
 
 1. **Owner lifecycle**: personal groups and their people **survive** when the
    owner's viewer records are expired or deleted (data loss is worse than
-   orphaned data). An admin can reassign `owner` by editing the record later.
+   orphaned data). An admin can reassign `ownerId` by editing the record later.
 2. **Events in personal groups**: **out of v1 — personal lists are
    people-only.** The event form never offers personal groups. Rationale:
    events here are recurring reminders / historic records of important family

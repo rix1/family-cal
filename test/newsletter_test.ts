@@ -1,4 +1,4 @@
-import { createViewer, expirePreviousViewerLinks } from "../lib/access_links.ts";
+import { mailAddress } from "../lib/members.ts";
 import type { FamilyEvent, GroupInfo, Person, Viewer } from "../lib/model.ts";
 import {
   addMonths,
@@ -28,7 +28,7 @@ import { deleteDraft, sendDraft, sendTestDraft } from "../lib/newsletter_send.ts
 import type { EmailMessage, EmailSender } from "../lib/email.ts";
 import type { IntroWriter } from "../lib/intro_writer.ts";
 import { assert, assertEquals, assertRejects, assertStringIncludes } from "./asserts.ts";
-import { memoryStore as closedStore } from "./fixtures.ts";
+import { member, memoryStore as closedStore } from "./fixtures.ts";
 
 /** The newsletter as it works once it is open to all; stages are tested in newsletter_gate_test.ts. */
 async function memoryStore(...records: Parameters<typeof closedStore>) {
@@ -102,15 +102,16 @@ const PEOPLE: Person[] = [
 const JUNE = { year: 2026, month: 6 };
 
 // A subscriber follows `groups` (their viewer groups) and has opted into the email.
-function subscriber(token: string, name: string, email: string, groups: string[]): Viewer {
+function subscriber(id: string, name: string, email: string, groups: string[]): Viewer {
   return {
-    token,
+    id,
     name,
     email,
-    groups,
+    emailVerifiedAt: "2026-01-01T00:00:00.000Z",
+    follow: groups,
     isAdmin: false,
+    feedToken: `feed-${id}`,
     newsletter: {
-      email,
       subscribedAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-01T00:00:00.000Z",
     },
@@ -323,12 +324,10 @@ Deno.test("segments derive from active subscribers and their followed groups", (
     ...subscriber("x1", "Gone", "gone@example.com", ["berg-siden"]),
     expiredAt: "2026-01-02T00:00:00.000Z",
   };
-  const plain: Viewer = {
-    token: "p1",
-    name: "No mail",
-    email: "nomail@example.com",
-    groups: ["berg-siden"],
-    isAdmin: false,
+  const plain = member("p1", "No mail", { email: "nomail@example.com" });
+  const unconfirmed: Viewer = {
+    ...subscriber("u1", "Unconfirmed", "typo@example.com", ["berg-siden"]),
+    emailVerifiedAt: undefined,
   };
   const viewers = [
     subscriber("a1", "Anna", "anna@example.com", ["berg-siden"]),
@@ -337,8 +336,9 @@ Deno.test("segments derive from active subscribers and their followed groups", (
     subscriber("d1", "Dag", "dag@example.com", ["dahl-siden", "berg-siden"]),
     expired,
     plain,
+    unconfirmed,
   ];
-  const segments = subscriberSegments(viewers, "everyone");
+  const segments = subscriberSegments(viewers, "everyone", GROUPS);
   assertEquals(segments.map((s) => s.key), ["berg-siden", "berg-siden+dahl-siden", "dahl-siden"]);
   assertEquals(segments[1].subscribers.length, 2);
 });
@@ -494,7 +494,7 @@ Deno.test("recipients stay dynamic until sent; sent drafts are immutable", async
   ]);
   const [draft] = await generateDraftsForMonth(store, JUNE, "Admin");
   assertEquals(
-    draftRecipients(await store.listViewers(), draft, "everyone").map((v) => v.newsletter!.email),
+    draftRecipients(await store.listViewers(), draft, "everyone", GROUPS).map(mailAddress),
     ["anna@example.com"],
   );
 
@@ -514,29 +514,15 @@ Deno.test("recipients stay dynamic until sent; sent drafts are immutable", async
 });
 
 Deno.test("subscribing uses the profile email, toggles, and audits", async () => {
-  const anna: Viewer = {
-    token: "a1",
-    name: "Anna",
-    email: "anna@example.com",
-    groups: ["berg-siden"],
-    isAdmin: false,
-  };
-  // Empty email models a viewer record whose email was lost; the runtime guard
-  // must still reject the subscription.
-  const noEmail: Viewer = {
-    token: "n1",
-    name: "No Email",
-    email: "",
-    groups: ["berg-siden"],
-    isAdmin: false,
-  };
+  const anna = member("a1", "Anna", { email: "anna@example.com" });
+  const noEmail = member("n1", "No Email");
   const store = await memoryStore(PEOPLE, GROUPS, [anna, noEmail]);
 
   // Cannot subscribe without a profile email.
   await assertRejects(() => setNewsletterPreference(store, noEmail));
 
   const subscribed = await setNewsletterPreference(store, anna);
-  assertEquals(subscribed.newsletter?.email, "anna@example.com");
+  assert(subscribed.newsletter);
 
   // Re-subscribing keeps subscribedAt (it's an update, not a fresh opt-in).
   const updated = await setNewsletterPreference(store, subscribed);
@@ -618,14 +604,12 @@ Deno.test("sendTestDraft mails a [Test] preview to the admin without freezing", 
   const [draft] = await generateDraftsForMonth(store, JUNE, "Admin");
   const sender = new FakeEmailSender();
 
-  const admin = createViewer({
-    name: "Halvor",
-    email: "Halvor@Example.com",
-    groups: [],
-    isAdmin: true,
-  });
+  const admin = member("h", "Halvor", { email: "halvor@example.com", isAdmin: true });
+  // Until the address is known to be theirs, not even a test goes there.
+  await assertRejects(() => sendTestDraft(store, draft.id, admin, sender));
+  admin.emailVerifiedAt = "2026-01-01";
   const to = await sendTestDraft(store, draft.id, admin, sender);
-  assertEquals(to, "halvor@example.com"); // normalized (trimmed + lowercased)
+  assertEquals(to, "halvor@example.com");
   assertEquals(sender.messages.length, 1);
   assertEquals(sender.messages[0].to, "halvor@example.com");
   assertStringIncludes(sender.messages[0].subject, "[Test]");
@@ -653,26 +637,4 @@ Deno.test("sendDraft wraps the body in the local HTML template with month-derive
   assert(!html.includes('class="anchor"'), "email should not contain gfm heading anchors");
   // No unfilled placeholders leaked through.
   assert(!html.includes("{{"), "all template placeholders should be filled");
-});
-
-Deno.test("link rotation carries the latest newsletter preference forward", async () => {
-  const older = subscriber("o1", "Anna Berg", "anna@example.com", ["berg-siden"]);
-  const newer = subscriber("n1", "Anna Berg", "anna2@example.com", ["dahl-siden"]);
-  newer.newsletter!.updatedAt = "2026-05-01T00:00:00.000Z";
-  const store = await memoryStore([], GROUPS, [older, newer]);
-
-  const replacement = createViewer({
-    name: "anna berg",
-    email: "anna3@example.com",
-    groups: [],
-    isAdmin: false,
-  });
-  const expired = await expirePreviousViewerLinks(store, replacement);
-  assertEquals(expired.length, 2);
-  assertEquals(replacement.newsletter?.email, "anna2@example.com");
-
-  await store.upsertViewer(replacement);
-  for (const token of ["o1", "n1"]) {
-    assert((await store.getViewer(token))?.expiredAt, "old links must expire");
-  }
 });

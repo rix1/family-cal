@@ -1,5 +1,6 @@
 import { Store } from "../lib/store.ts";
 import { assert, assertEquals } from "./asserts.ts";
+import { member } from "./fixtures.ts";
 
 async function freshStore(): Promise<Store> {
   // ":memory:" gives each test an isolated, ephemeral KV.
@@ -84,25 +85,14 @@ Deno.test("Store audit is most-recent-first", async () => {
   }
 });
 
-Deno.test("Store upsertViewer persists issued capabilities", async () => {
+Deno.test("Store upsertViewer round-trips members", async () => {
   const store = await freshStore();
   try {
-    await store.upsertViewer({
-      token: "issued-token",
-      name: "Issued viewer",
-      email: "issued@example.com",
-      groups: ["no"],
-      isAdmin: false,
-    });
-    assertEquals(await store.getViewer("issued-token"), {
-      token: "issued-token",
-      name: "Issued viewer",
-      email: "issued@example.com",
-      groups: ["no"],
-      isAdmin: false,
-    });
-    await store.deleteViewer("issued-token");
-    assertEquals(await store.getViewer("issued-token"), null);
+    const kari = member("kari", "Kari", { email: "kari@example.com", follow: ["no"] });
+    await store.upsertViewer(kari);
+    assertEquals(await store.getViewer("kari"), kari);
+    await store.deleteViewer("kari");
+    assertEquals(await store.getViewer("kari"), null);
   } finally {
     store.close();
   }
@@ -158,7 +148,7 @@ Deno.test("Store round-trips passkeys", async () => {
   try {
     const passkey = {
       id: "credential-1",
-      email: "kari@example.com",
+      viewerId: "kari",
       userHandle: "handle",
       publicKey: "pQECAyYgASFYIA",
       counter: 0,
@@ -177,19 +167,36 @@ Deno.test("Store round-trips passkeys", async () => {
   }
 });
 
-Deno.test("Store round-trips login tokens", async () => {
+Deno.test("Store round-trips sessions and sign-in links", async () => {
   const store = await freshStore();
   try {
-    const loginToken = {
-      token: "magic",
-      email: "kari@example.com",
-      viewerToken: "kari-token",
+    const session = {
+      id: "hash",
+      viewerId: "kari",
+      epoch: 0,
+      method: "email" as const,
+      device: "Mac",
       createdAt: "2026-06-08T12:00:00Z",
-      expiresAt: "2026-06-08T12:30:00Z",
+      lastSeenAt: "2026-06-08T12:00:00Z",
+      expiresAt: "2099-06-08T12:00:00Z",
     };
-    assertEquals(await store.getLoginToken("magic"), null);
-    await store.upsertLoginToken(loginToken);
-    assertEquals(await store.getLoginToken("magic"), loginToken);
+    await store.upsertSession(session);
+    assertEquals(await store.getSession("hash"), session);
+    assertEquals(await store.listSessions(), [session]);
+    await store.deleteSession("hash");
+    assertEquals(await store.getSession("hash"), null);
+
+    const link = {
+      id: "hash",
+      viewerId: "kari",
+      kind: "personal" as const,
+      epoch: 0,
+      createdAt: "2026-06-08T12:00:00Z",
+    };
+    await store.upsertSignInLink(link);
+    assertEquals(await store.getSignInLink("hash"), link);
+    await store.deleteSignInLink("hash");
+    assertEquals(await store.listSignInLinks(), []);
   } finally {
     store.close();
   }
@@ -217,13 +224,7 @@ Deno.test("an update leaves missing and declined records alone", async () => {
     assertEquals(await store.updateViewer("missing", (viewer) => ({ ...viewer, name: "X" })), null);
     assertEquals(await store.listViewers(), []);
 
-    await store.upsertViewer({
-      token: "kari",
-      name: "Kari",
-      email: "kari@example.com",
-      groups: [],
-      isAdmin: false,
-    });
+    await store.upsertViewer(member("kari", "Kari"));
     assertEquals(await store.updateViewer("kari", () => null), null);
     assertEquals((await store.getViewer("kari"))?.name, "Kari");
   } finally {

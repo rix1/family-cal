@@ -23,7 +23,7 @@ interface Props {
   groups: Record<string, ViewGroup>;
   /** People list, for @-mention suggestions. */
   people: ViewPerson[];
-  /** Editor API endpoint (`/api/events/<token>`). */
+  /** Editor API endpoint (`/api/events`). */
   saveUrl: string;
   onSaved: (event: ViewEvent) => void;
   onCancel: () => void;

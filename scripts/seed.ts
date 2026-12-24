@@ -29,15 +29,16 @@ await runScript(async () => {
       Deno.exit(1);
     }
 
-    const seed = loadSeedData(`${Deno.cwd()}/${seedDir}`);
+    const seed = await loadSeedData(`${Deno.cwd()}/${seedDir}`);
     if (force) {
       for (const person of people) await store.deletePerson(person.id);
-      for (const viewer of viewers) await store.deleteViewer(viewer.token);
+      for (const viewer of viewers) await store.deleteViewer(viewer.id);
       for (const invite of invites) await store.deleteInvite(invite.token);
     }
     await store.setGroups(seed.groups);
     for (const person of seed.people) await store.upsertPerson(person);
     for (const viewer of seed.viewers) await store.upsertViewer(viewer);
+    for (const link of seed.links) await store.upsertSignInLink(link);
 
     console.log(
       `Loaded ${seed.people.length} people, ${seed.groups.length} groups, and ${seed.viewers.length} viewers from ${seedDir}/`,

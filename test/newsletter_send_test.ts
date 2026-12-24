@@ -23,19 +23,25 @@ const JUNE = { year: 2026, month: 6 };
 const START = new Date("2026-05-28T08:00:00Z");
 const later = (ms: number) => () => new Date(START.getTime() + ms);
 
+const GROUPS = [
+  { key: "berg", label: "Berg", color: "blue" },
+  { key: "dahl", label: "Dahl", color: "rose" },
+];
+
 const PEOPLE: Person[] = [
   { id: "emil", name: "Emil", born: "2018-06-04", died: null, affiliation: "berg", notes: "" },
 ];
 
 function member(name: string, options: Partial<Viewer> = {}): Viewer {
-  const email = `${name.toLowerCase()}@example.com`;
   return {
-    token: `token-${name}`,
+    id: `id-${name}`,
     name,
-    email,
-    groups: ["berg"],
+    email: `${name.toLowerCase()}@example.com`,
+    emailVerifiedAt: "2026-01-01",
+    follow: ["berg"],
     isAdmin: false,
-    newsletter: { email, subscribedAt: "2026-01-01", updatedAt: "2026-01-01" },
+    feedToken: `feed-${name}`,
+    newsletter: { subscribedAt: "2026-01-01", updatedAt: "2026-01-01" },
     ...options,
   };
 }
@@ -71,7 +77,7 @@ class Provider implements EmailSender {
 }
 
 async function setup(viewers: Viewer[], stage: Stage = "everyone") {
-  const store = await memoryStore(PEOPLE, [], viewers);
+  const store = await memoryStore(PEOPLE, GROUPS, viewers);
   await setFlagStage(store, "newsletter", "everyone", "Kari");
   const [draft] = await generateDraftsForMonth(store, JUNE, "Kari");
   await setFlagStage(store, "newsletter", stage, "Kari");
@@ -241,7 +247,7 @@ Deno.test("a sent issue can never become a draft again", async () => {
 Deno.test("unsubscribing in the middle of a run takes effect", async () => {
   const { store, draft, provider } = await setup([member("Astrid"), member("Odd")]);
   provider.during = async () => {
-    await store.updateViewer("token-Odd", ({ newsletter: _, ...rest }) => rest);
+    await store.updateViewer("id-Odd", ({ newsletter: _, ...rest }) => rest);
   };
   const issue = await sendDraft(store, draft.id, "Kari", provider);
   assertEquals(provider.to, ["astrid@example.com"]);
@@ -250,9 +256,8 @@ Deno.test("unsubscribing in the middle of a run takes effect", async () => {
 });
 
 Deno.test("people who share an address get one copy", async () => {
-  const shared = member("Odd").newsletter;
   const { store, draft, provider } = await setup([
-    member("Astrid", { newsletter: shared }),
+    member("Astrid", { email: "odd@example.com" }),
     member("Odd"),
   ]);
   await sendDraft(store, draft.id, "Kari", provider);
@@ -291,7 +296,7 @@ Deno.test("switching back to admins in the middle of a run stops the rest", asyn
 
 Deno.test("somebody who stops being an admin is not mailed at admins", async () => {
   const { store, draft, provider } = await setup(FAMILY, "admins");
-  await store.updateViewer("token-Kari", (viewer) => ({ ...viewer, isAdmin: false }));
+  await store.updateViewer("id-Kari", (viewer) => ({ ...viewer, isAdmin: false }));
   await assertRejects(() => sendDraft(store, draft.id, "Kari", provider));
   assertEquals(provider.requests, []);
 });
@@ -323,19 +328,19 @@ Deno.test("the monthly job drafts for and mails only those the stage covers", as
   // Followed branches decide the draft, so Astrid would need one of her own.
   const family = [
     member("Kari", { isAdmin: true }),
-    member("Astrid", { groups: ["berg", "dahl"] }),
+    member("Astrid", { follow: ["berg", "dahl"] }),
   ];
   const prepare = (store: Store, provider: Provider) =>
     prepareNextIssue(store, provider, null, START);
 
-  const off = await memoryStore(PEOPLE, [], family);
+  const off = await memoryStore(PEOPLE, GROUPS, family);
   await setFlagStage(off, "newsletter", "off", "Kari");
   const silent = new Provider();
   assertEquals((await prepare(off, silent)).drafts, 0);
   assertEquals(await off.listNewsletterDrafts(), []);
   assertEquals(silent.requests, []);
 
-  const store = await memoryStore(PEOPLE, [], family);
+  const store = await memoryStore(PEOPLE, GROUPS, family);
   const provider = new Provider();
   assertEquals(await prepare(store, provider), {
     month: "2026-06",

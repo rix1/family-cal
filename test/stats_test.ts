@@ -14,17 +14,18 @@ function person(p: Partial<Person> & { name: string }): Person {
 }
 
 const newsletter: NewsletterPreference = {
-  email: "a@b.no",
   subscribedAt: "2026-01-01",
   updatedAt: "2026-01-01",
 };
 
 function viewer(v: Partial<Viewer> & { name: string }): Viewer {
   return {
-    token: v.token ?? v.name.toLowerCase(),
+    id: v.id ?? v.name.toLowerCase(),
     name: v.name,
     email: v.email ?? `${v.name.toLowerCase().replaceAll(" ", ".")}@example.com`,
-    groups: v.groups ?? [],
+    emailVerifiedAt: "2026-01-01",
+    follow: v.follow ?? [],
+    feedToken: "feed",
     isAdmin: v.isAdmin ?? false,
     expiredAt: v.expiredAt,
     newsletter: v.newsletter,

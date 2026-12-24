@@ -1,5 +1,5 @@
 import { getStore } from "@/lib/db.ts";
-import { json } from "@/lib/http.ts";
+import { json, signedOutJson } from "@/lib/http.ts";
 import { t } from "@/lib/i18n.ts";
 import { registerPasskey, registrationOptions, relyingParty } from "@/lib/passkeys.ts";
 import { ValidationError } from "@/lib/people.ts";
@@ -15,7 +15,7 @@ export const handler = define.handlers({
   async POST(ctx) {
     const store = await getStore();
     const viewer = await sessionViewer(ctx.req, store);
-    if (!viewer) return json({ error: "sign in with a family access link" }, 404);
+    if (!viewer) return signedOutJson();
 
     let payload: Record<string, unknown>;
     try {

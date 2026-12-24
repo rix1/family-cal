@@ -21,8 +21,8 @@ events relevant to them, with reminders applied to their taste.
    live in a structured store, never in a calendar app or a prose document.
 2. **Calendars are render targets.** We emit standard iCal; Google/Apple/Outlook
    just display it. We never depend on a calendar app's data model.
-3. **Access is a capability.** A feed URL carries a per-person token. Sharing =
-   handing out a token; revoking = rotating that one token.
+3. **Members have a stable id.** Everything a person owns refers to it. Names
+   and email addresses can change or be shared, so nothing is matched on them.
 4. **Vendor-neutral.** The design depends only on (a) a structured store, (b) a
    function that emits iCal, (c) a small edit API. Any of D1 / Turso / Postgres /
    SQLite satisfies (a); any serverless runtime satisfies (b)/(c).
@@ -41,7 +41,7 @@ events relevant to them, with reminders applied to their taste.
 ```mermaid
 graph TD
     subgraph Source of truth
-      DB[Structured store<br/>people · events · groups · tokens]:::accent0
+      DB[Structured store<br/>people · events · groups · members]:::accent0
     end
     subgraph Serverless
       GEN[Generator<br/>holidays Computus · ages ·<br/>would-have-turned · reminders]:::accent1
@@ -91,11 +91,10 @@ Turns stored facts into a per-viewer iCal document on request:
 
 ### 3. Per-viewer iCal feeds
 
-- URL shape: `…/cal/<token>.ics`. The token both **authorizes** access and
-  **identifies** the viewer (to pick their subset + reminder prefs).
-- **Subsetting** uses the viewer's selected groups/tags (see data model). This is
-  what solves "irrelevant people/dates": each feed contains only what that person
-  opted into.
+- URL shape: `…/cal/<feed token>.ics`. The feed token gives read-only access to
+  one member's calendar and nothing else. The member can replace it.
+- **Subsetting** uses the groups the member has access to (see Access below), so
+  each feed contains only what that person opted into.
 - Subscribers add the URL once ("Subscribe from URL"). Updates propagate on the
   app's refresh schedule.
 - **Refresh caveat:** Google polls external feeds slowly (often 12–24h+, not
@@ -107,9 +106,8 @@ Turns stored facts into a per-viewer iCal document on request:
 
 - Writes go through a small authenticated endpoint (replacing today's
   download-and-commit flow).
-- **Identity** is captured for attribution ("who changed what"). With a real
-  endpoint, the audit log is a first-class table, not git history.
-- Editor tokens are distinct from / higher-privilege than read (feed) tokens.
+- The member comes from the session cookie. No API path or page carries a token.
+- Every change is recorded with who made it, in the audit log.
 
 ## Data model (sketch, not final)
 
@@ -119,7 +117,7 @@ Person {
   name
   born:  "YYYY-MM-DD" | "MM-DD" | null   // partial/unknown allowed
   died:  "YYYY-MM-DD" | null             // drives "would have turned" + remembrance
-  groups: ["no", "solveig-side", ...]       // many-to-many tags (NOT access control)
+  affiliation: "no"                      // the one group they are filed under
   notes: string                          // free text for informal color
 }
 
@@ -128,17 +126,33 @@ Event {
   kind:   "wedding" | "baptism" | "confirmation" | "other"
   title:  string                          // "Bryllupsdag"
   date:   "YYYY-MM-DD" | "MM-DD"          // every event recurs yearly by nature
-  groups: ["no", "dk", ...]               // visibility tags, like Person.groups (1+)
+  groups: ["no", "dk", ...]               // the groups that see it (1+)
   notes:  string                          // free text; @id mentions link people
   // reminders are NOT stored per-event; see reminder policy
 }
 
-Viewer {
-  token                                   // capability: access + identity
-  name                                    // for attribution
-  groups: ["no", "danish", "holidays-no"] // which tags this feed includes
-  isAdmin: bool                           // may load admin pages, bulk-replace, audit
-  reminderPref: "off" | "morning" | "day-before" | "week+day"
+Viewer {                                  // a member
+  id                                      // random, never changes
+  name
+  email?, emailVerifiedAt?                // optional; a couple may share one
+  follow: "all" | ["no", "dk", ...]       // see Access
+  isAdmin: bool
+  signInEpoch?                            // raised to end every session and link
+  feedToken                               // the secret in the calendar address
+  locale?, newsletter?, expiredAt?
+}
+
+Session {                                 // one per device
+  id                                      // SHA-256 of the cookie's token
+  viewerId, epoch, method, device, createdAt, lastSeenAt, expiresAt
+}
+
+SignInLink {
+  id                                      // SHA-256 of the link's token
+  viewerId, epoch, createdAt
+  kind: "email" | "verify" | "personal"   // the first two work once
+  email?, expiresAt?, usedAt?
+}
 }
 ```
 
@@ -149,37 +163,81 @@ Notes:
   reference people informally via `@id` mentions in `notes`; visibility comes
   from the event's own `groups`, which may overlap with or be distinct from
   any person's groups.
-- `groups` on a person are **soft visibility tags**, deliberately *not* an access
-  control list. Everyone with a valid token can technically be given any subset;
-  relevance is a per-viewer preference, not a permission. This avoids the
-  "who's in/out of the family" governance trap.
+- A database from an older version is brought up to date by the server, once, at
+  start (`lib/upgrade.ts`). Each step is one atomic commit together with the new
+  format number, so an interrupted upgrade is simply run again. Scripts never
+  upgrade: they stop with a message when the format is not the current one.
 
-## Access / security model
+## Members, sign-in and access
 
-- **Access** = possession of a valid feed token (capability URL, ideally an
-  unguessable random token). Rotatable per person → real per-person revocation.
-- **Identity** = derived from the token (or a one-time "who are you?" prompt for
-  the editor). Used for personalization and audit, never as a security boundary
-  on its own.
-- **Audit** = an append-only log written by the edit API, keyed by identity.
-- Honest threat model: this protects against *casual/public discovery and
-  indexing*, and supports *per-person revocation*. A trusted family member with a
-  token can still read everything in their subset — acceptable for this data.
-- **Signing in on another device** proves the profile email, either with an
-  emailed single-use link (`lib/login.ts`) or with a passkey added from the
-  profile page (`lib/passkeys.ts`, WebAuthn handled by SimpleWebAuthn).
-  Both hand the new device the person's existing token, so all their devices
-  share one viewer record and stay signed in side by side. A passkey is useless
-  once its owner's links are expired. Passkeys are stored per email and are
-  bound to the hostname of `BASE_URL`.
-  Someone with no passkey is offered one in the welcome tour, and again on the
-  way to the calendar after an emailed sign-in (`/login/passkey`); "not now"
-  there is remembered on the viewer.
-- **Signing out everywhere** (profile page) is the person's own revocation: it
-  replaces their token with one no device holds and expires the old one. The
-  iCal feed token is separate and keeps working.
-- Graduation path if true SSO/login is ever wanted: Cloudflare Access or Netlify
-  Identity (magic-link, no password), without building auth ourselves.
+**One session per device.** The browser holds a random token in one HttpOnly
+cookie; the database holds its hash. A session lasts a year from the last visit.
+Admins have no separate sign-in: `viewer.isAdmin` decides.
+
+**Ways in.** All of them end in `startSession`:
+
+- An invite, which creates the member.
+- A link mailed on request. It works once, for 30 minutes. When several members
+  share the address, the mail has one button for each.
+- A personal link from an admin (`/view/…`), for someone who doesn't use email.
+  It works until a new one is made or the member signs out everywhere.
+- A passkey, handled by SimpleWebAuthn and bound to the hostname of `BASE_URL`.
+
+Opening a link only shows a page with a button. The button uses the link up, so
+mail scanners and chat previews can't.
+
+**Email addresses.** An address counts as confirmed once a link mailed to it has
+been used. Until then it gets only sign-in and confirmation mail: use
+`mailAddress(viewer)` for everything else.
+
+**Signing out everywhere** ends every session and link of the member in one
+write. The calendar subscription keeps working; its address is replaced
+separately. Passkeys stay, since they open only with the owner's face, finger or
+screen lock and are the easiest way back in. A checkbox removes them too, for
+someone who has lost a device that others can unlock.
+
+**Access.** `accessibleGroups(viewer, groups)` in `lib/access.ts` is the one
+rule, used by every read and every write:
+
+| Group                  | The member has access when                    |
+| ---------------------- | --------------------------------------------- |
+| Branch                 | they follow it, or follow `"all"`             |
+| Their own list         | always                                        |
+| Someone else's list    | it is shared and they follow it by name       |
+
+`"all"` is every branch, including ones added later, and never someone's list.
+New members start there. Any member may choose to follow any branch, so this is
+about relevance for branches and about privacy for lists. Admins get no extra
+access to private lists.
+
+**Limits.** Requests that need no session are limited per client address. Behind
+a proxy, `TRUSTED_IP_HEADER` names the header the proxy puts it in.
+
+### Functions to build on
+
+| Need                                   | Function                                                      | In                   |
+| -------------------------------------- | ------------------------------------------------------------- | -------------------- |
+| Who is asking                          | `sessionViewer(req, store)`, `adminViewer(req, store)`        | `lib/viewer_auth.ts`, `lib/admin_auth.ts` |
+| What they have access to               | `accessibleGroups`, `accessibleKeys(viewer, groups)`          | `lib/access.ts`      |
+| What they can choose to follow         | `visibleGroups(groups, viewer?)`                              | `lib/access.ts`      |
+| Create a member                        | `createMember(store, input, actor)`                           | `lib/members.ts`     |
+| Join through an invite                 | `joinThroughInvite(store, inviteToken, input)`                | `lib/members.ts`     |
+| Change what they follow                | `setFollow(store, viewer, follow)`, `followFromKeys`          | `lib/members.ts`     |
+| Take access away                       | `removeAccess(store, id, actor)`                              | `lib/members.ts`     |
+| Where to mail them                     | `mailAddress(viewer)`                                         | `lib/members.ts`     |
+| Calendar address                       | `feedUrl(viewer, baseUrl)`, `replaceFeedToken(store, viewer)` | `lib/members.ts`     |
+| Sign a device in or out                | `startSession(store, viewer, method, req)`, `signOut`         | `lib/viewer_auth.ts` |
+| List a member's devices                | `sessionsOf(store, viewer)`                                   | `lib/viewer_auth.ts` |
+| Mail a sign-in link                    | `requestLogin(store, email, mailOptions(ctx))`                | `lib/login.ts`       |
+| Mail a confirmation link               | `requestEmailVerification(store, viewer, mailOptions(ctx))`   | `lib/login.ts`       |
+| Look at a link without using it        | `findSignInLink(store, token)`                                | `lib/login.ts`       |
+| Use a link                             | `redeemSignInLink(store, token, req)`, `verifyEmail`          | `lib/login.ts`       |
+| Make a personal link                   | `createPersonalLink(store, viewer, baseUrl, actor)`           | `lib/login.ts`       |
+| Sign out everywhere                    | `signOutEverywhere(store, viewer, { removePasskeys })`        | `lib/login.ts`       |
+
+`startSession` and `redeemSignInLink` return `{ viewer, cookie }`; the route sets
+`cookie` as `Set-Cookie`. Change a stored member with `store.updateViewer(id, …)`,
+never by writing back a copy read earlier.
 
 ## Vendor neutrality — the abstract contract
 
@@ -188,7 +246,7 @@ Everything else is an implementation detail behind these three seams:
 | Seam            | Contract                                                   | Candidate impls                                  |
 | --------------- | ---------------------------------------------------------- | ------------------------------------------------ |
 | Store           | CRUD over Person/Event/Viewer + audit append               | Deno KV, D1, Turso, Postgres, SQLite, libSQL     |
-| Feed generator  | `(token) → text/calendar` (iCal)                           | **Deno Deploy** (preferred), CF Workers, Netlify |
+| Feed generator  | `(feed token) → text/calendar`                           | **Deno Deploy** (preferred), CF Workers, Netlify |
 | Edit API        | authenticated writes + audit                               | same runtime as generator                        |
 
 Preferred default stack: **TypeScript on Deno Deploy**, with the store behind a
@@ -203,19 +261,18 @@ Completed:
 1. Deno server serves the web app and JSON API.
 2. Deno KV is the runtime source of truth, with optional explicit seeding from
    `seed/*.csv`.
-3. Per-viewer iCal feeds exist at `/cal/<token>.ics` and subset by viewer groups.
+3. Per-member iCal feeds exist at `/cal/<feed token>.ics`.
 4. Holidays are computed with Computus instead of stored.
 5. Edit API writes to KV and records audit entries.
-6. Capability issuance is available through `deno task issue-link`; admins use
-   `/admin/*` and can manage people and groups.
-7. Admins can create reusable expiring invite capabilities. Each redemption
-   creates an independent member viewer with user-selected groups and establishes
-   the normal viewer session.
+6. `deno task issue-link` adds a member and makes their personal link; admins do
+   the same, and manage people and groups, under `/admin/*`.
+7. Admins can create reusable expiring invites. Each person who joins becomes a
+   member of their own.
+8. Members have stable ids, and sessions are per device and can be ended.
 
 Next:
 
-1. Add token rotation and revocation tooling.
-2. Enrich the model (`Event.kind`, recurring flag).
+1. Enrich the model (`Event.kind`, recurring flag).
 
 ## Deferred / out of scope (YAGNI for now)
 
@@ -223,8 +280,7 @@ Next:
   this becomes a family wiki).
 - **Per-event/per-person reminder overrides** (per-kind default + per-viewer lead
   time covers real needs).
-- **Hard per-person access control** beyond token possession (relevance stays a
-  soft preference).
+- **Per-person permissions** on branches (any member may follow any branch).
 - Markdown-per-person / wiki-link data model and **Reflect-as-store** (rejected:
   single-admin bottleneck + lock-in).
 

@@ -2,21 +2,21 @@ import { AppHeader } from "@/components/AppHeader.tsx";
 import { GroupPicker } from "@/components/GroupPicker.tsx";
 import { CopyButton } from "@/islands/CopyButton.tsx";
 import { PasskeyButton } from "@/islands/PasskeyButton.tsx";
-import { ensureFeedToken, setViewerGroups } from "@/lib/access_links.ts";
-import { recentSignIns } from "@/lib/audit.ts";
-import { ADMIN_COOKIE, clearCookie, VIEWER_COOKIE } from "@/lib/auth_cookies.ts";
+import { accessibleKeys, visibleGroups } from "@/lib/access.ts";
 import { relativeTime } from "@/lib/dates.ts";
 import { getStore } from "@/lib/db.ts";
 import { feedEtag, feedOptionsForViewer } from "@/lib/feed.ts";
 import { type FeedSyncState, feedSyncState } from "@/lib/feed_activity.ts";
 import { featureEnabled } from "@/lib/flags.ts";
-import { ownPersonalGroup, visibleGroups } from "@/lib/groups.ts";
+import { ownPersonalGroup } from "@/lib/groups.ts";
 import { dateLocale, t } from "@/lib/i18n.ts";
-import { signOutEverywhere } from "@/lib/login.ts";
+import { mailOptions, requestEmailVerification, signOutEverywhere } from "@/lib/login.ts";
+import { feedUrl, followFromKeys, replaceFeedToken, setFollow } from "@/lib/members.ts";
 import { clearNewsletterPreference, setNewsletterPreference } from "@/lib/newsletter.ts";
 import { MAX_PASSKEYS, passkeysFor, removePasskey } from "@/lib/passkeys.ts";
 import { memberNamesByGroup, ValidationError, validationMessage } from "@/lib/people.ts";
-import { sessionViewer } from "@/lib/viewer_auth.ts";
+import { publicOrigin } from "@/lib/env.ts";
+import { sessionsOf, sessionViewer, signedOutCookies } from "@/lib/viewer_auth.ts";
 import { define } from "@/utils.ts";
 import { HttpError, page } from "fresh";
 
@@ -25,33 +25,35 @@ export const handlers = define.handlers({
     const store = await getStore();
     const viewer = await sessionViewer(ctx.req, store);
     if (!viewer) throw new HttpError(404, t("error.requiresLink"));
-    const baseUrl = Deno.env.get("BASE_URL") ?? ctx.url.origin;
-    const feedToken = await ensureFeedToken(store, viewer);
-    const feedUrl = `${baseUrl}/cal/${feedToken}.ics`;
-    const [groups, people, feedActivity, currentEtag, passkeys, signIns] = await Promise.all([
-      store.listGroups(),
+    const groups = await store.listGroups();
+    const [people, feedActivity, currentEtag, passkeys, sessions] = await Promise.all([
       store.listPeople(),
-      store.getFeedActivity(feedToken),
-      feedEtag(store, feedOptionsForViewer(viewer)),
+      store.getFeedActivity(viewer.feedToken),
+      feedEtag(store, feedOptionsForViewer(viewer, groups)),
       passkeysFor(store, viewer),
-      recentSignIns(store, viewer),
+      sessionsOf(store, viewer),
     ]);
     const newsletter = await featureEnabled(store, "newsletter", viewer);
-    const members = memberNamesByGroup(people);
-    const ownList = ownPersonalGroup(groups, viewer.email);
+    const ownList = ownPersonalGroup(groups, viewer);
+    // Your own list isn't something you choose to follow; you always have it.
+    const followable = visibleGroups(groups, viewer).filter((group) => group !== ownList);
+    const followableKeys = new Set(followable.map((group) => group.key));
     return page({
       viewerName: viewer.name,
-      email: viewer.email,
+      email: viewer.email ?? "",
+      emailVerified: Boolean(viewer.emailVerifiedAt),
       adminUrl: viewer.isAdmin ? "/admin/" : undefined,
-      groups: visibleGroups(groups, viewer.email),
+      groups: followable,
       ownList: ownList
         ? { key: ownList.key, label: ownList.label, listed: Boolean(ownList.listed) }
         : null,
-      members,
-      followedGroups: viewer.groups,
+      members: memberNamesByGroup(
+        people.filter((person) => followableKeys.has(person.affiliation)),
+      ),
+      followedGroups: [...accessibleKeys(viewer, groups)],
       // Undefined where the newsletter is not launched for this member.
       subscribed: newsletter ? Boolean(viewer.newsletter) : undefined,
-      feedUrl,
+      feedUrl: feedUrl(viewer, publicOrigin(ctx.url)),
       sync: feedSyncState(feedActivity, currentEtag),
       passkeys: passkeys.map(({ id, label, createdAt, lastUsedAt }) => ({
         id,
@@ -59,7 +61,7 @@ export const handlers = define.handlers({
         createdAt,
         lastUsedAt,
       })),
-      signIns,
+      signIns: sessions.map(({ createdAt, method, device }) => ({ at: createdAt, method, device })),
       saved: ctx.url.searchParams.get("saved"),
     });
   },
@@ -71,7 +73,8 @@ export const handlers = define.handlers({
     const action = form.get("action");
     try {
       if (action === "groups") {
-        await setViewerGroups(store, viewer, form.getAll("groups").map(String));
+        const keys = form.getAll("groups").map(String);
+        await setFollow(store, viewer, followFromKeys(keys, await store.listGroups()));
         return redirect("groups");
       }
       const newsletter = await featureEnabled(store, "newsletter", viewer);
@@ -81,10 +84,19 @@ export const handlers = define.handlers({
       }
       if (newsletter && action === "subscribe") {
         await setNewsletterPreference(store, viewer);
+        await requestEmailVerification(store, viewer, mailOptions(ctx));
         return redirect("subscribed");
       }
+      if (action === "verify-email") {
+        await requestEmailVerification(store, viewer, mailOptions(ctx));
+        return redirect("verify-sent");
+      }
+      if (action === "replace-calendar-link") {
+        await replaceFeedToken(store, viewer);
+        return redirect("calendar-link");
+      }
       if (action === "share-list" || action === "unshare-list") {
-        const ownList = ownPersonalGroup(await store.listGroups(), viewer.email);
+        const ownList = ownPersonalGroup(await store.listGroups(), viewer);
         if (!ownList) throw new HttpError(400, t("profile.error.unknownAction"));
         const listed = action === "share-list";
         await store.updateGroups((groups) =>
@@ -104,11 +116,13 @@ export const handlers = define.handlers({
         return redirect("passkey-removed");
       }
       if (action === "sign-out-everywhere") {
-        await signOutEverywhere(store, viewer, ctx.req.headers.get("user-agent"));
-        // This device goes too: nothing holds the replacement token until a new sign-in.
+        await signOutEverywhere(store, viewer, {
+          removePasskeys: form.get("removePasskeys") === "on",
+          userAgent: ctx.req.headers.get("user-agent"),
+        });
+        // This device goes too.
         const headers = new Headers({ location: "/" });
-        headers.append("set-cookie", clearCookie(VIEWER_COOKIE));
-        headers.append("set-cookie", clearCookie(ADMIN_COOKIE));
+        for (const cookie of signedOutCookies()) headers.append("set-cookie", cookie);
         return new Response(null, { status: 303, headers });
       }
     } catch (error) {
@@ -133,6 +147,8 @@ const FLASH: Record<string, string> = {
   unsubscribed: "profile.flash.unsubscribed",
   shared: "profile.flash.shared",
   unshared: "profile.flash.unshared",
+  "verify-sent": "profile.flash.verifySent",
+  "calendar-link": "profile.flash.feedReplaced",
   "passkey-added": "profile.flash.passkeyAdded",
   "passkey-removed": "profile.flash.passkeyRemoved",
 };
@@ -228,6 +244,17 @@ export default define.page<typeof handlers>(({ data }) => {
                     {t("profile.email")}
                   </dt>
                   <dd class="mt-0.5">{data.email}</dd>
+                  {data.email && !data.emailVerified && (
+                    <dd class="mt-1 text-ink-2">
+                      {t("profile.emailVerify.notYet")}
+                      <form method="post" class="mt-2">
+                        <input type="hidden" name="action" value="verify-email" />
+                        <button type="submit" class="btn btn-ghost btn-sm">
+                          {t("profile.emailVerify.send")}
+                        </button>
+                      </form>
+                    </dd>
+                  )}
                 </div>
               </dl>
               <p class="mt-2 text-sm text-ink-3">
@@ -247,7 +274,6 @@ export default define.page<typeof handlers>(({ data }) => {
                 groups={data.groups}
                 members={data.members}
                 selected={data.followedGroups}
-                ownKeys={data.ownList ? [data.ownList.key] : []}
               />
               <button type="submit" class="btn btn-primary justify-self-start">
                 {t("profile.groups.save")}
@@ -291,7 +317,7 @@ export default define.page<typeof handlers>(({ data }) => {
                 <h2 class="font-semibold">{t("profile.newsletter.title")}</h2>
                 <p class="mt-1 leading-relaxed text-ink-2">
                   {t("profile.newsletter.body")}{" "}
-                  {t("profile.newsletter.sentTo", { email: data.email })}
+                  {data.email && t("profile.newsletter.sentTo", { email: data.email })}
                 </p>
                 <p class="mt-2">
                   <a
@@ -369,6 +395,18 @@ export default define.page<typeof handlers>(({ data }) => {
             <p class="text-sm text-ink-3">
               {t("profile.feed.private")}
             </p>
+
+            <div class="grid gap-3 border-t border-line pt-5">
+              <p class="text-sm leading-relaxed text-ink-2">
+                {t("profile.feed.replace.body")}
+              </p>
+              <form method="post" class="justify-self-start">
+                <input type="hidden" name="action" value="replace-calendar-link" />
+                <button type="submit" class="btn btn-ghost btn-sm">
+                  {t("profile.feed.replace.button")}
+                </button>
+              </form>
+            </div>
           </section>
 
           {/* Passkeys */}
@@ -457,15 +495,21 @@ export default define.page<typeof handlers>(({ data }) => {
               )
               : <p class="text-sm text-ink-3">{t("profile.signIns.empty")}</p>}
 
-            {/* Needs an email, or there'd be no way back in */}
-            {data.email && (
+            {/* Needs an email or a passkey, or there'd be no way back in */}
+            {(data.email || data.passkeys.length > 0) && (
               <div class="grid gap-3 border-t border-line pt-5">
                 <p class="leading-relaxed text-ink-2">
                   {t("profile.signOutAll.body")}
                 </p>
-                <form method="post" class="justify-self-start">
+                <form method="post" class="grid justify-items-start gap-3">
                   <input type="hidden" name="action" value="sign-out-everywhere" />
-                  <button type="submit" class="btn btn-ghost">
+                  {data.email && data.passkeys.length > 0 && (
+                    <label class="flex items-start gap-3 text-sm leading-relaxed text-ink-2">
+                      <input type="checkbox" name="removePasskeys" class="mt-1 accent-accent" />
+                      {t("profile.signOutAll.removePasskeys")}
+                    </label>
+                  )}
+                  <button type="submit" class="btn btn-ghost btn-sm">
                     {t("profile.signOutAll.button")}
                   </button>
                 </form>

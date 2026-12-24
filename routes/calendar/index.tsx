@@ -1,11 +1,13 @@
 import { Calendar } from "@/islands/Calendar.tsx";
 import { WelcomeTour } from "@/islands/WelcomeTour.tsx";
-import { ensureFeedToken } from "@/lib/access_links.ts";
+import { accessibleKeys } from "@/lib/access.ts";
 import { cookieValue } from "@/lib/auth_cookies.ts";
 import { getStore } from "@/lib/db.ts";
 import { featureEnabled } from "@/lib/flags.ts";
 import { ownPersonalGroup } from "@/lib/groups.ts";
+import { publicOrigin } from "@/lib/env.ts";
 import { LANG_COOKIE, parseLocale, t } from "@/lib/i18n.ts";
+import { feedUrl } from "@/lib/members.ts";
 import { passkeysFor } from "@/lib/passkeys.ts";
 import { sessionViewer } from "@/lib/viewer_auth.ts";
 import { calendarViewData } from "@/lib/view_data.ts";
@@ -22,34 +24,33 @@ export const handlers = define.handlers({
     const chosen = cookieValue(ctx.req, LANG_COOKIE);
     const locale = chosen ? parseLocale(chosen) : viewer.locale;
     if (locale !== viewer.locale) {
-      await store.updateViewer(viewer.token, (current) => ({ ...current, locale }));
+      await store.updateViewer(viewer.id, (current) => ({ ...current, locale }));
     }
-    const calendar = await calendarViewData(store, viewer.groups);
-    const ownList = ownPersonalGroup(await store.listGroups(), viewer.email);
-    // The welcome tour shows on the first visit — however the viewer got their
-    // link (invite or admin-issued) — until finishing/skipping stamps
+    const calendar = await calendarViewData(store, viewer);
+    const groups = await store.listGroups();
+    const ownList = ownPersonalGroup(groups, viewer);
+    // The welcome tour shows on the first visit — however the viewer got in
+    // (invite or personal link) — until finishing/skipping stamps
     // `welcomedAt`. ?welcome=1 (the "Show welcome tour" menu item) replays it.
     const showWelcome = !viewer.welcomedAt || ctx.url.searchParams.get("welcome") === "1";
-    const baseUrl = Deno.env.get("BASE_URL") ?? ctx.url.origin;
     return page({
       calendar,
       viewerName: viewer.name,
       editUrl: viewer.isAdmin ? "/admin/" : undefined,
-      saveUrl: `/api/people/${viewer.token}`,
-      eventsSaveUrl: `/api/events/${viewer.token}`,
+      saveUrl: "/api/people",
+      eventsSaveUrl: "/api/events",
       // Undefined where the newsletter is not launched for this member.
       subscribed: await featureEnabled(store, "newsletter", viewer)
         ? Boolean(viewer.newsletter)
         : undefined,
-      followedGroups: viewer.groups,
+      followedGroups: [...accessibleKeys(viewer, groups)],
       personalKey: ownList?.key ?? null,
       checklistDismissed: Boolean(viewer.checklistDismissedAt),
       welcome: showWelcome
         ? {
-          feedUrl: `${baseUrl}/cal/${await ensureFeedToken(store, viewer)}.ics`,
+          feedUrl: feedUrl(viewer, publicOrigin(ctx.url)),
           hasEmail: Boolean(viewer.email),
-          // A passkey belongs to the email, so there is none to offer without one.
-          offerPasskey: Boolean(viewer.email) && (await passkeysFor(store, viewer)).length === 0,
+          offerPasskey: (await passkeysFor(store, viewer)).length === 0,
         }
         : null,
     });

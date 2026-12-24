@@ -12,9 +12,13 @@ export const handlers = define.handlers({
     const store = await getStore();
     const viewer = await adminViewer(ctx.req, store);
     if (!viewer) return adminDenied();
+    const names = new Map((await store.listViewers()).map((member) => [member.id, member.name]));
     return page({
       viewer,
-      groups: await store.listGroups(),
+      groups: (await store.listGroups()).map((group) => ({
+        ...group,
+        ownerName: names.get(group.ownerId ?? "") ?? "",
+      })),
       saved: ctx.url.searchParams.get("saved") === "1",
     });
   },
@@ -53,7 +57,7 @@ export const handlers = define.handlers({
 export default define.page<typeof handlers>(({ data }) => {
   const branches = data.groups.filter((group) => !isPersonalGroup(group));
   const personal = data.groups.filter(isPersonalGroup);
-  const rows = [...branches, { key: "", label: "", color: DEFAULT_GROUP_COLOR }];
+  const rows: GroupInfo[] = [...branches, { key: "", label: "", color: DEFAULT_GROUP_COLOR }];
   return (
     <>
       <title>Groups | Family Calendar Admin</title>
@@ -128,8 +132,7 @@ export default define.page<typeof handlers>(({ data }) => {
           <section class="mt-10">
             <h2 class="text-lg font-semibold tracking-tight">Personal lists</h2>
             <p class="mt-1 text-ink-2">
-              Created and managed by their owners; shown here for reference only. Reassign an owner
-              by editing the record if someone loses access.
+              Created and managed by their owners; shown here for reference only.
             </p>
             <div class="card mt-4 overflow-hidden">
               <table class="data-table">
@@ -146,7 +149,7 @@ export default define.page<typeof handlers>(({ data }) => {
                     <tr>
                       <td class="font-mono text-sm text-ink-2">{group.key}</td>
                       <td class="font-medium">{group.label}</td>
-                      <td class="text-ink-2">{group.owner}</td>
+                      <td class="text-ink-2">{group.ownerName || "Nobody"}</td>
                       <td>
                         {group.listed
                           ? <span class="badge bg-accent-soft text-accent-2">Shared</span>

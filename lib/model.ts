@@ -52,8 +52,8 @@ export interface GroupInfo {
    * See docs/personal-groups.md.
    */
   kind?: "branch" | "personal";
-  /** Owner's profile email (stable across token rotation). Personal groups only. */
-  owner?: string;
+  /** The member whose list it is. Personal groups only. */
+  ownerId?: string;
   /** Personal groups only: shown in everyone's group picker. Default false. */
   listed?: boolean;
 }
@@ -88,48 +88,52 @@ export interface FamilyEvent {
 
 /**
  * A viewer's opt-in to the monthly birthday email. Absence on the viewer means
- * unsubscribed. The digest's content follows the viewer's followed `groups` — it
- * is no longer chosen independently — so this only records the address and timing.
+ * unsubscribed. It goes to the viewer's own verified address and covers the
+ * groups they have access to, so this only records the timing.
  */
 export interface NewsletterPreference {
-  email: string;
   subscribedAt: string;
   updatedAt: string;
 }
 
 /**
- * A subscriber. The `token` is a capability: it both authorizes access to a feed
- * and identifies the viewer (for subsetting and, later, attribution). Rotating a
- * token revokes exactly one person.
+ * "all" is every family branch, including ones created later, and never
+ * someone's personal list. Otherwise an explicit list of group keys; empty
+ * follows nothing.
+ */
+export type Follow = "all" | string[];
+
+/**
+ * A family member with access. Everything that belongs to them refers to `id`,
+ * which never changes; names and email addresses can change and be shared.
  */
 export interface Viewer {
-  token: string;
+  id: string;
   name: string;
-  /** When this capability was issued. Absent only on seeded/test records. */
+  /** Absent only on seeded/test records. */
   createdAt?: string;
+  /** Normalized. Optional, and a couple may share one. */
+  email?: string;
+  /** Set when a link mailed to `email` was used. Cleared when the address changes. */
+  emailVerifiedAt?: string;
+  follow: Follow;
   /**
-   * Profile email, collected at onboarding. Identifies the viewer for magic-link
-   * login and seeds the newsletter. Distinct from `newsletter.email`, which is an
-   * opt-in and whose absence means unsubscribed.
-   */
-  email: string;
-  /** Explicit follow list of group tags. Empty = follows nothing. */
-  groups: string[];
-  /**
-   * Whether this capability may administer the family: manage members and
-   * invites, delete events, send the newsletter, read the audit log. Adding
-   * and editing people/events is open to every active viewer.
+   * Whether this member may administer the family: manage members and invites,
+   * delete events, send the newsletter, read the audit log. Adding and editing
+   * people/events is open to every active member.
    */
   isAdmin: boolean;
-  /** Set when a newer capability is issued for the same named viewer. */
+  /** Set when an admin removed this member's access. */
   expiredAt?: string;
   /**
-   * Long-lived, read-only token for the iCal subscription feed. Kept separate
-   * from `token` so it survives a replaced token (signing out everywhere) — a calendar
-   * the family subscribed once keeps updating. Absent on legacy viewers until
-   * first needed; `ensureFeedToken` backfills it.
+   * Counts how many times every session and sign-in link was cut off. Those made
+   * under an earlier number no longer work. Absent = 0.
    */
-  feedToken?: string;
+  signInEpoch?: number;
+  /** The secret part of the calendar subscription address. Read-only access, replaceable. */
+  feedToken: string;
+  /** Hashes of older calendar addresses that still work, until the address is replaced. */
+  oldFeedTokenHashes?: string[];
   /**
    * The language this member chose, for what reaches them outside the site (the
    * calendar feed). Absent until they pick one = Norwegian.
@@ -149,38 +153,59 @@ export function viewerIsActive(viewer: Viewer): boolean {
   return !viewer.expiredAt;
 }
 
-/**
- * A short-lived, single-use credential emailed for cross-device sign-in. Clicking
- * the link signs that device in as the named viewer; once used or expired, the
- * link itself grants nothing.
- */
-export interface LoginToken {
-  token: string;
-  /** Normalized email this link authenticates. */
-  email: string;
-  /** The viewer the link signs in as when clicked. */
-  viewerToken: string;
+export type SignInMethod = "email" | "passkey" | "link" | "invite";
+
+/** One signed-in device. The device holds the token; only its hash is stored. */
+export interface Session {
+  /** Hash of the token in the session cookie. */
+  id: string;
+  viewerId: string;
+  /** The viewer's `signInEpoch` when this session started. */
+  epoch: number;
+  method: SignInMethod;
+  /** Coarse device name ("iPhone"), or "" when unrecognized. */
+  device: string;
   createdAt: string;
+  lastSeenAt: string;
+  /** Moves forward with each visit. */
   expiresAt: string;
-  /** Set the moment the link is redeemed; a used token can't be redeemed again. */
-  usedAt?: string;
+  /**
+   * Stands in for the one token a person's devices shared before each device
+   * had its own session. A device that visits with it is given its own.
+   */
+  carriedOver?: true;
 }
 
-export function loginTokenIsActive(token: LoginToken, now = new Date()): boolean {
-  if (token.usedAt) return false;
-  return new Date(token.expiresAt).getTime() > now.getTime();
+/**
+ * A link that proves who opens it. Only the hash of its token is stored.
+ * - "personal": handed out by an admin; signs in, any number of times, until it
+ *   is replaced or the member signs out everywhere.
+ * - "email": mailed on request; signs in once.
+ * - "verify": mailed to confirm an address; confirms it once, signs nobody in.
+ */
+export interface SignInLink {
+  /** Hash of the token in the link. */
+  id: string;
+  viewerId: string;
+  kind: "personal" | "email" | "verify";
+  /** The address it was mailed to. Dead once the member has another one. */
+  email?: string;
+  /** The viewer's `signInEpoch` when this link was made. */
+  epoch: number;
+  createdAt: string;
+  expiresAt?: string;
+  /** Set the moment a mailed link is used; it can't be used again. */
+  usedAt?: string;
 }
 
 /**
  * A WebAuthn credential (passkey) that signs its owner in without the email
- * round-trip. Bound to the profile email rather than a viewer token, so it
- * survives the token being replaced.
+ * round-trip.
  */
 export interface Passkey {
   /** Credential ID, base64url. */
   id: string;
-  /** Owner's profile email (stable across token rotation). */
-  email: string;
+  viewerId: string;
   /**
    * WebAuthn user handle, base64url. Random, and shared by all of one person's
    * passkeys so an authenticator replaces its entry instead of piling up copies.
@@ -198,7 +223,7 @@ export interface Passkey {
   lastUsedAt?: string;
 }
 
-/** A reusable signup capability that creates viewer links until it expires. */
+/** A reusable link that lets people join as members until it expires. */
 export interface Invite {
   token: string;
   createdAt: string;
@@ -293,8 +318,8 @@ export type FeedAgent = "google" | "apple" | "outlook" | "browser" | "other";
 /**
  * Rolling sync record for one feed token — who fetches the iCal feed and what
  * they last got. One fixed-size record per token (the agent key set is closed),
- * so it never grows and needs no pruning. Keyed by `Viewer.feedToken`, which
- * survives session rotation, so the history follows the subscription.
+ * so it never grows and needs no pruning. Keyed by `Viewer.feedToken`, so a
+ * replaced calendar address starts a new record.
  */
 export interface FeedActivity {
   feedToken: string;

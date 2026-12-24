@@ -7,6 +7,18 @@
  */
 
 import { isDev } from "@/lib/env.ts";
+import { ValidationError } from "@/lib/people.ts";
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Trimmed and lower-cased. Throws `ValidationError` when it isn't an address. */
+export function normalizeEmail(value: unknown): string {
+  const email = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (!EMAIL.test(email)) {
+    throw new ValidationError(`invalid email "${String(value)}"`, { key: "validation.email" });
+  }
+  return email;
+}
 
 export interface EmailMessage {
   to: string;

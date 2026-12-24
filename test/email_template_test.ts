@@ -5,7 +5,7 @@ const SAMPLE = {
   subject: "Innloggingslenken din",
   greeting: "Hei Kari,",
   paragraphs: ["Bruk lenken under for å logge inn:"],
-  cta: { label: "Logg inn", url: "https://fam.example/auth/login/abc123" },
+  actions: [{ label: "Logg inn", url: "https://fam.example/auth/login/abc123" }],
   outro: ["Lenken virker én gang."],
   footnote: "Hvis du ikke ba om dette, kan du se bort fra e-posten.",
 };

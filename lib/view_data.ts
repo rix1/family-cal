@@ -1,6 +1,13 @@
 import { dateKey, osloToday } from "@/lib/dates.ts";
 import { holidayNameKey, holidaysForYears } from "@/lib/holidays.ts";
-import { type FamilyEvent, type GroupInfo, isPersonalGroup, type Person } from "@/lib/model.ts";
+import { accessibleKeys, visibleGroups } from "@/lib/access.ts";
+import {
+  type FamilyEvent,
+  type GroupInfo,
+  isPersonalGroup,
+  type Person,
+  type Viewer,
+} from "@/lib/model.ts";
 import type { Store } from "@/lib/store.ts";
 
 export interface ViewGroup {
@@ -88,36 +95,21 @@ function eventsToView(events: FamilyEvent[]): ViewEvent[] {
   }));
 }
 
-export async function calendarViewData(
-  store: Store,
-  viewerGroups?: string[],
-): Promise<CalendarViewData> {
+/** What `viewer` sees: people and events in the groups they have access to. */
+export async function calendarViewData(store: Store, viewer: Viewer): Promise<CalendarViewData> {
   const [groups, people, events] = await Promise.all([
     store.listGroups(),
     store.listPeople(),
     store.listEvents(),
   ]);
-  // Groups are an explicit follow-list now. Undefined = no subsetting (full
-  // view); an empty array = follows nothing, so you see nobody. A person belongs
-  // to one group; an event can surface to several.
-  const followed = viewerGroups ? new Set(viewerGroups) : null;
-  const visiblePeople = followed
-    ? people.filter((person) => followed.has(person.affiliation))
-    : people;
-  const visibleEvents = followed
-    ? events.filter((event) => event.groups.some((group) => followed.has(group)))
-    : events;
-  // The group map names every group the client may mention: branches and
-  // shared lists always (the filter shows unfollowed ones disabled), but other
-  // people's unlisted lists must not leak — owners follow their own, so
-  // "followed" covers those.
-  const visibleGroups = groups.filter(
-    (group) => !isPersonalGroup(group) || group.listed || !followed || followed.has(group.key),
-  );
+  const accessible = accessibleKeys(viewer, groups);
   return {
-    groups: groupsToMap(visibleGroups),
-    people: peopleToView(visiblePeople),
+    // The filter names branches and shared lists the viewer doesn't follow too,
+    // disabled; other people's private lists aren't mentioned at all.
+    groups: groupsToMap(visibleGroups(groups, viewer)),
+    // A person belongs to one group; an event can surface to several.
+    people: peopleToView(people.filter((person) => accessible.has(person.affiliation))),
     holidays: holidayWindow(),
-    events: eventsToView(visibleEvents),
+    events: eventsToView(events.filter((event) => event.groups.some((g) => accessible.has(g)))),
   };
 }

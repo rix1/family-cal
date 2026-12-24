@@ -1,42 +1,28 @@
 import { AdminShell } from "@/components/AdminShell.tsx";
-import { adminCookie, adminDenied, adminViewer } from "@/lib/admin_auth.ts";
+import { othersPrivateKeys } from "@/lib/access.ts";
+import { adminDenied, adminViewer } from "@/lib/admin_auth.ts";
 import { MONTH_NAMES, pad2 } from "@/lib/dates.ts";
 import { getStore } from "@/lib/db.ts";
 import { flagStage } from "@/lib/flags.ts";
-import { recordLinkSignIn } from "@/lib/login.ts";
-import { viewerIsActive } from "@/lib/model.ts";
 import { osloToday } from "@/lib/newsletter.ts";
 import { familyStats } from "@/lib/stats.ts";
-import { viewerCookie } from "@/lib/viewer_auth.ts";
 import { define } from "@/utils.ts";
-import { HttpError, page } from "fresh";
+import { page } from "fresh";
 
 export const handlers = define.handlers({
   async GET(ctx) {
     const store = await getStore();
-    const token = ctx.url.searchParams.get("token");
-    if (token) {
-      const viewer = await store.getViewer(token);
-      if (viewer && !viewerIsActive(viewer)) {
-        throw new HttpError(410, "This family access link has expired. Ask for a new one.");
-      }
-      if (!viewer?.isAdmin) return adminDenied();
-      await recordLinkSignIn(store, viewer, ctx.req.headers.get("user-agent"));
-      const headers = new Headers({ location: "/admin/" });
-      headers.append("set-cookie", adminCookie(token));
-      headers.append("set-cookie", viewerCookie(token));
-      return new Response(null, { status: 303, headers });
-    }
-
     const viewer = await adminViewer(ctx.req, store);
     if (!viewer) return adminDenied();
-    const [people, groups, viewers, invites, feedActivities] = await Promise.all([
+    const [allPeople, groups, viewers, invites, feedActivities] = await Promise.all([
       store.listPeople(),
       store.listGroups(),
       store.listViewers(),
       store.listInvites(),
       store.listFeedActivities(),
     ]);
+    const hidden = othersPrivateKeys(viewer, groups);
+    const people = allPeople.filter((person) => !hidden.has(person.affiliation));
     const t = osloToday();
     // "Family roots": people whose notes @-mention no one else yet. While the
     // tree is being filled in this is a to-do list; once it is, the remainder

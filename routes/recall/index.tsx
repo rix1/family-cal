@@ -12,7 +12,7 @@ export const handlers = define.handlers({
     const store = await getStore();
     const viewer = await sessionViewer(ctx.req, store);
     if (!viewer) throw new HttpError(404, t("error.requiresLink"));
-    const data = await calendarViewData(store, viewer.groups);
+    const data = await calendarViewData(store, viewer);
     return page({
       people: data.people,
       viewerName: viewer.name,

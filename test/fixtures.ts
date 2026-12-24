@@ -1,5 +1,6 @@
 import type { FamilyEvent, GroupInfo, Invite, Person, Viewer } from "../lib/model.ts";
 import { Store } from "../lib/store.ts";
+import { hashToken } from "../lib/tokens.ts";
 
 // Fully synthetic, hermetic test data. Tests must never read from seed/ —
 // that directory holds the operator's real (untracked) family data, so a
@@ -31,37 +32,47 @@ export const TEST_PEOPLE: Person[] = [
   },
   { id: "ukjent-aar", name: "Ukjent År", born: "06-20", died: null, affiliation: "no", notes: "" },
 ];
-// Groups are an explicit follow-list now (empty = see nobody), so the all-access
-// viewers follow every seeded group.
-const ALL_GROUPS = TEST_GROUPS.map((group) => group.key);
+/** A member with the given id. Their calendar address is `feed-<id>`. */
+export function member(id: string, name: string, fields: Partial<Viewer> = {}): Viewer {
+  return { id, name, follow: "all", isAdmin: false, feedToken: `feed-${id}`, ...fields };
+}
+
+/** Their addresses are known to reach them. */
+const SEEN = "2026-01-01T00:00:00.000Z";
 export const TEST_VIEWERS: Viewer[] = [
-  {
-    token: "view-all",
-    name: "Everyone",
-    email: "everyone@example.com",
-    groups: ALL_GROUPS,
-    isAdmin: false,
-  },
-  {
-    token: "view-dk",
-    name: "Danish family",
+  member("view-all", "Everyone", { email: "everyone@example.com", emailVerifiedAt: SEEN }),
+  member("view-dk", "Danish family", {
     email: "dk@example.com",
-    groups: ["dk"],
-    isAdmin: false,
-  },
-  {
-    token: "admin",
-    name: "Family admin",
+    emailVerifiedAt: SEEN,
+    follow: ["dk"],
+  }),
+  member("admin", "Family admin", {
     email: "admin@example.com",
-    groups: ALL_GROUPS,
+    emailVerifiedAt: SEEN,
     isAdmin: true,
-  },
+  }),
 ];
+
+/** Store a member who is signed in on one device, with their id as the cookie's token. */
+export async function addMember(store: Store, viewer: Viewer): Promise<void> {
+  await store.upsertViewer(viewer);
+  const at = "2026-01-01T00:00:00.000Z";
+  await store.upsertSession({
+    id: await hashToken(viewer.id),
+    viewerId: viewer.id,
+    epoch: viewer.signInEpoch ?? 0,
+    method: "invite",
+    device: "",
+    createdAt: at,
+    lastSeenAt: at,
+    expiresAt: "2099-01-01T00:00:00.000Z",
+  });
+}
 
 export async function populateTestStore(store: Store): Promise<void> {
   await store.setGroups(TEST_GROUPS);
   for (const person of TEST_PEOPLE) await store.upsertPerson(person);
-  for (const viewer of TEST_VIEWERS) await store.upsertViewer(viewer);
+  for (const viewer of TEST_VIEWERS) await addMember(store, viewer);
 }
 
 /** An isolated in-memory store holding the given records. */
@@ -75,8 +86,13 @@ export async function memoryStore(
   const store = await Store.open(":memory:");
   await store.setGroups(groups);
   for (const person of people) await store.upsertPerson(person);
-  for (const viewer of viewers) await store.upsertViewer(viewer);
+  for (const viewer of viewers) await addMember(store, viewer);
   for (const invite of invites) await store.upsertInvite(invite);
   for (const event of events) await store.upsertEvent(event);
   return store;
+}
+
+/** A page request carrying a `Set-Cookie` value the way a browser sends it back. */
+export function withCookie(setCookie: string): Request {
+  return new Request("http://localhost/", { headers: { cookie: setCookie.split(";")[0] } });
 }

@@ -1,7 +1,7 @@
 /**
  * Shared shell for transactional emails — sign-in links today, welcome/invite
  * mail tomorrow. Callers describe the message as structured, localized plain
- * text (greeting, paragraphs, one action link, small print) and get back both
+ * text (greeting, paragraphs, action links, small print) and get back both
  * bodies for `EmailMessage`: readable plain text and an HTML version styled to
  * match the newsletter shell in `newsletter_email.ts`.
  *
@@ -17,11 +17,14 @@ export interface TransactionalEmail {
   subject: string;
   /** Optional salutation, e.g. "Hei Kari,". */
   greeting?: string;
-  /** Body paragraphs shown before the action link. */
+  /** Body paragraphs shown before the action links. */
   paragraphs: string[];
-  /** The one thing this email asks the reader to do: a button in HTML, a bare URL in text. */
-  cta?: { label: string; url: string };
-  /** Paragraphs after the action link, e.g. expiry caveats. */
+  /**
+   * What this email asks the reader to do: a button in HTML, a URL in text.
+   * Give several only when the reader picks one, and label them apart.
+   */
+  actions?: { label: string; url: string }[];
+  /** Paragraphs after the action links, e.g. expiry caveats. */
   outro?: string[];
   /** Small print under a divider, e.g. "if you didn't ask for this, ignore it". */
   footnote?: string;
@@ -62,10 +65,11 @@ export function renderTransactionalEmail(
 }
 
 function renderText(email: TransactionalEmail): string {
+  const { actions = [] } = email;
   const blocks = [
     email.greeting,
     ...email.paragraphs,
-    email.cta?.url,
+    ...actions.map(({ label, url }) => actions.length > 1 ? `${label}:\n${url}` : url),
     ...(email.outro ?? []),
     email.footnote,
   ].filter((block): block is string => Boolean(block));
@@ -78,16 +82,16 @@ function renderHtml(email: TransactionalEmail, locale: Locale): string {
   const body = [
     email.greeting ? paragraph(email.greeting) : "",
     ...email.paragraphs.map(paragraph),
-    email.cta
-      ? `<p style="margin:1.5em 0;text-align:center"><a href="${
-        escapeHtml(email.cta.url)
+    ...(email.actions ?? []).map(({ label, url }) =>
+      `<p style="margin:1.5em 0;text-align:center"><a href="${
+        escapeHtml(url)
       }" target="_blank" style="display:inline-block;background-color:#b8663a;color:#ffffff;font-size:14px;font-weight:600;text-decoration:none;padding:12px 28px;border-radius:8px">${
-        escapeHtml(email.cta.label)
+        escapeHtml(label)
       }</a></p>
 <p style="margin:0 0 1em;font-size:12px;color:#8a7867;line-height:165%;text-align:center;word-break:break-all">${
-        escapeHtml(email.cta.url)
+        escapeHtml(url)
       }</p>`
-      : "",
+    ),
     ...(email.outro ?? []).map(paragraph),
     email.footnote
       ? `<hr style="${DIVIDER}"/>

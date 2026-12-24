@@ -5,11 +5,10 @@
  * email round-trip. The WebAuthn protocol itself is SimpleWebAuthn's; this
  * module decides whose passkey it is and what a valid one grants.
  *
- * Passkeys belong to the profile email, not to a viewer token, so they outlive
- * a token that gets replaced (signing out everywhere, or an admin issuing a new
- * link). A passkey sign-in grants what a magic link does: the session of the
- * active viewer with that email. A viewer whose links have all been expired
- * can't get back in with a passkey.
+ * Passkeys belong to the member, whatever their name or address. Signing out
+ * everywhere leaves them in place unless asked to remove them (see
+ * `signOutEverywhere`). A member whose access was removed can't get back in with
+ * one.
  */
 
 import {
@@ -19,14 +18,14 @@ import {
   verifyRegistrationResponse,
 } from "@simplewebauthn/server";
 import { isoBase64URL } from "@simplewebauthn/server/helpers";
-import { randomToken } from "./access_links.ts";
-import { deviceLabel, onDevice } from "./audit.ts";
+import { deviceLabel } from "./audit.ts";
 import { isDev } from "./env.ts";
 import { t } from "./i18n.ts";
-import { findViewerByEmail, viewerEmail } from "./login.ts";
-import type { Passkey, Viewer } from "./model.ts";
+import { type Passkey, type Viewer, viewerIsActive } from "./model.ts";
 import { ValidationError } from "./people.ts";
 import type { Store } from "./store.ts";
+import { randomToken } from "./tokens.ts";
+import { type SignedIn, startSession } from "./viewer_auth.ts";
 
 /** How long the browser has to finish a ceremony we started. */
 const CHALLENGE_TTL_MS = 5 * 60_000;
@@ -52,7 +51,7 @@ export function relyingParty(requestUrl: URL): RelyingParty {
 
 type Ceremony =
   | { kind: "login" }
-  | { kind: "register"; email: string; userHandle: string };
+  | { kind: "register"; viewerId: string; userHandle: string };
 
 /**
  * Challenges we have issued and not yet seen back. In memory, like the rate
@@ -83,10 +82,8 @@ const pendingChallenges = new ChallengeStore();
 
 /** A viewer's passkeys, oldest first. */
 export async function passkeysFor(store: Store, viewer: Viewer): Promise<Passkey[]> {
-  const email = viewerEmail(viewer);
-  if (!email) return [];
   return (await store.listPasskeys())
-    .filter((passkey) => passkey.email === email)
+    .filter((passkey) => passkey.viewerId === viewer.id)
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
@@ -96,7 +93,7 @@ export async function passkeysFor(store: Store, viewer: Viewer): Promise<Passkey
  * email by choice, and the profile page is where they add more.
  */
 export async function passkeyOfferDue(store: Store, viewer: Viewer): Promise<boolean> {
-  if (!viewerEmail(viewer) || viewer.passkeyOfferDeclinedAt) return false;
+  if (viewer.passkeyOfferDeclinedAt) return false;
   return (await passkeysFor(store, viewer)).length === 0;
 }
 
@@ -107,7 +104,7 @@ export async function declinePasskeyOffer(
   now = new Date(),
 ): Promise<void> {
   if (viewer.passkeyOfferDeclinedAt) return;
-  await store.updateViewer(viewer.token, (current) => ({
+  await store.updateViewer(viewer.id, (current) => ({
     ...current,
     passkeyOfferDeclinedAt: now.toISOString(),
   }));
@@ -137,8 +134,6 @@ export async function registrationOptions(
   challenges = pendingChallenges,
   now = new Date(),
 ) {
-  const email = viewerEmail(viewer);
-  if (!email) throw new ValidationError("a profile email is required to add a passkey");
   const existing = await passkeysFor(store, viewer);
   if (existing.length >= MAX_PASSKEYS) throw new ValidationError("too many passkeys");
   const userHandle = existing[0]?.userHandle ?? randomToken();
@@ -146,7 +141,7 @@ export async function registrationOptions(
     rpName: t("app.name"),
     rpID: rp.id,
     userID: isoBase64URL.toBuffer(userHandle),
-    userName: email,
+    userName: viewer.email ?? viewer.name,
     userDisplayName: viewer.name,
     timeout: CHALLENGE_TTL_MS,
     attestationType: "none",
@@ -155,7 +150,11 @@ export async function registrationOptions(
     // Lets the browser say "this device already has one" instead of adding a twin.
     excludeCredentials: existing.map(({ id, transports }) => ({ id, transports })),
   });
-  challenges.remember(options.challenge, { kind: "register", email, userHandle }, now.getTime());
+  challenges.remember(
+    options.challenge,
+    { kind: "register", viewerId: viewer.id, userHandle },
+    now.getTime(),
+  );
   return options;
 }
 
@@ -173,7 +172,6 @@ export async function registerPasskey(
   challenges = pendingChallenges,
   now = new Date(),
 ): Promise<Passkey> {
-  const email = viewerEmail(viewer);
   let userHandle = "";
   const { registrationInfo } = await verified(() =>
     verifyRegistrationResponse({
@@ -183,7 +181,7 @@ export async function registerPasskey(
       requireUserVerification: false,
       expectedChallenge: (challenge) => {
         const ceremony = challenges.consume(challenge, now.getTime());
-        if (ceremony?.kind !== "register" || ceremony.email !== email) return false;
+        if (ceremony?.kind !== "register" || ceremony.viewerId !== viewer.id) return false;
         userHandle = ceremony.userHandle;
         return true;
       },
@@ -200,7 +198,7 @@ export async function registerPasskey(
 
   const passkey: Passkey = {
     id: credential.id,
-    email,
+    viewerId: viewer.id,
     userHandle,
     publicKey: isoBase64URL.fromBuffer(credential.publicKey),
     counter: credential.counter,
@@ -213,7 +211,7 @@ export async function registerPasskey(
     at: passkey.createdAt,
     actor: viewer.name,
     action: "passkey_add",
-    targetId: viewer.token,
+    targetId: viewer.id,
     detail: `Added a passkey (${passkey.label || "unknown device"})`,
   });
   return passkey;
@@ -222,7 +220,7 @@ export async function registerPasskey(
 /** Remove one of the viewer's own passkeys. */
 export async function removePasskey(store: Store, viewer: Viewer, id: string): Promise<void> {
   const passkey = await store.getPasskey(id);
-  if (!passkey || passkey.email !== viewerEmail(viewer)) {
+  if (!passkey || passkey.viewerId !== viewer.id) {
     throw new ValidationError("unknown passkey");
   }
   await store.deletePasskey(id);
@@ -230,7 +228,7 @@ export async function removePasskey(store: Store, viewer: Viewer, id: string): P
     at: new Date().toISOString(),
     actor: viewer.name,
     action: "passkey_remove",
-    targetId: viewer.token,
+    targetId: viewer.id,
     detail: `Removed a passkey (${passkey.label || "unknown device"})`,
   });
 }
@@ -257,19 +255,18 @@ export async function loginOptions(
 
 /**
  * Sign in with the JSON body from `startAuthentication()`: verify it against
- * the stored public key, then return the owner's active viewer, exactly as a
- * magic link does, so the route can set its cookies on this device. Throws
- * `ValidationError` when the passkey is unknown, the assertion doesn't verify,
- * or the owner no longer has an active link.
+ * the stored public key, then start a session for its owner, as a sign-in link
+ * does. Throws `ValidationError` when the passkey is unknown, the assertion
+ * doesn't verify, or the owner no longer has access.
  */
 export async function loginWithPasskey(
   store: Store,
   rp: RelyingParty,
   response: unknown,
-  userAgent: string | null,
+  request: Request,
   challenges = pendingChallenges,
   now = new Date(),
-): Promise<Viewer> {
+): Promise<SignedIn> {
   const id = (response as { id?: unknown } | null)?.id;
   const passkey = typeof id === "string" ? await store.getPasskey(id) : null;
   if (!passkey) throw new ValidationError("unknown passkey");
@@ -289,21 +286,15 @@ export async function loginWithPasskey(
       },
     })
   );
-  const target = await findViewerByEmail(store, passkey.email);
-  if (!target) throw new ValidationError("this passkey's owner no longer has access");
+  const owner = await store.getViewer(passkey.viewerId);
+  if (!owner || !viewerIsActive(owner)) {
+    throw new ValidationError("this passkey's owner no longer has access");
+  }
 
-  const nowIso = now.toISOString();
   await store.updatePasskey(passkey.id, (current) => ({
     ...current,
     counter: authenticationInfo.newCounter,
-    lastUsedAt: nowIso,
+    lastUsedAt: now.toISOString(),
   }));
-  await store.appendAudit({
-    at: nowIso,
-    actor: target.name,
-    action: "login_passkey",
-    targetId: target.token,
-    ...onDevice("Signed in with a passkey", userAgent),
-  });
-  return target;
+  return await startSession(store, owner, "passkey", request);
 }

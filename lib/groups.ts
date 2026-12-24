@@ -5,8 +5,7 @@
  * one of two sentinels resolved here, server-side, before the person is
  * validated: `__personal__` files the person under the viewer's own list
  * ("Mine folk", created unlisted on first use), and `__new__:<label>` creates
- * a new branch anyone can follow. Creating either auto-follows the creator —
- * you should always see what you just added.
+ * a new branch anyone can follow.
  */
 
 import { slug } from "./dates.ts";
@@ -18,9 +17,9 @@ import type { Store } from "./store.ts";
 export const PERSONAL_AFFILIATION = "__personal__";
 export const NEW_BRANCH_PREFIX = "__new__:";
 
-/** The viewer's own list, if they created one. Ownership is by profile email. */
-export function ownPersonalGroup(groups: GroupInfo[], email: string): GroupInfo | undefined {
-  return groups.find((group) => isPersonalGroup(group) && group.owner === email);
+/** The viewer's own list, if they created one. */
+export function ownPersonalGroup(groups: GroupInfo[], viewer: Viewer): GroupInfo | undefined {
+  return groups.find((group) => isPersonalGroup(group) && group.ownerId === viewer.id);
 }
 
 /** "Halvor" → "Halvors folk"; names already ending in s get an apostrophe. */
@@ -29,12 +28,16 @@ function personalLabel(viewerName: string): string {
   return /s$/i.test(first) ? `${first}' folk` : `${first}s folk`;
 }
 
-async function followGroup(store: Store, viewer: Viewer, key: string): Promise<void> {
-  await store.updateViewer(
-    viewer.token,
+/** Follow a branch as well, if the viewer doesn't already. Returns them as they are now. */
+async function followBranch(store: Store, viewer: Viewer, key: string): Promise<Viewer> {
+  const updated = await store.updateViewer(
+    viewer.id,
     (current) =>
-      current.groups.includes(key) ? null : { ...current, groups: [...current.groups, key].sort() },
+      current.follow === "all" || current.follow.includes(key)
+        ? null
+        : { ...current, follow: [...current.follow, key].sort() },
   );
+  return updated ?? viewer;
 }
 
 /**
@@ -68,18 +71,17 @@ async function findOrAddGroup(
 export async function ensurePersonalGroup(store: Store, viewer: Viewer): Promise<GroupInfo> {
   const { group, created } = await findOrAddGroup(
     store,
-    (groups) => ownPersonalGroup(groups, viewer.email),
+    (groups) => ownPersonalGroup(groups, viewer),
     () => ({
-      key: `list-${slug(viewer.email)}`,
+      key: `list-${crypto.randomUUID().slice(0, 8)}`,
       label: personalLabel(viewer.name),
       color: PERSONAL_GROUP_COLOR.key,
       kind: "personal",
-      owner: viewer.email,
+      ownerId: viewer.id,
       listed: false,
     }),
   );
   if (!created) return group;
-  await followGroup(store, viewer, group.key);
   await store.appendAudit({
     at: new Date().toISOString(),
     actor: viewer.name,
@@ -121,7 +123,6 @@ export async function ensureBranch(
       };
     },
   );
-  await followGroup(store, viewer, group.key);
   if (!created) return group;
   await store.appendAudit({
     at: new Date().toISOString(),
@@ -133,31 +134,36 @@ export async function ensureBranch(
   return group;
 }
 
+/** Where a person or event is about to be filed. */
+export interface Target {
+  /** A real group key, or undefined when the form didn't say. */
+  key: string | undefined;
+  /** The viewer as they are now; they may have started following the group. */
+  viewer: Viewer;
+  /** The viewer didn't have the group before, so their page doesn't know it either. */
+  isNew: boolean;
+}
+
 /**
- * Turn the add-person form's affiliation into a real group key, creating the
- * personal list or a new branch when a sentinel asks for it.
+ * Turn a form's affiliation into a real group key, creating the personal list
+ * or a new branch when a sentinel asks for it. Filing someone under a branch
+ * makes the viewer follow it: you should always see what you just added.
+ * Whether they may write to the group is for `accessibleGroups` to say.
  */
 export async function resolveAffiliation(
   store: Store,
   viewer: Viewer,
   affiliation: string | undefined,
-): Promise<string | undefined> {
+): Promise<Target> {
   if (affiliation === PERSONAL_AFFILIATION) {
-    return (await ensurePersonalGroup(store, viewer)).key;
+    return { key: (await ensurePersonalGroup(store, viewer)).key, viewer, isNew: true };
   }
+  let key = affiliation;
   if (affiliation?.startsWith(NEW_BRANCH_PREFIX)) {
-    return (await ensureBranch(store, viewer, affiliation.slice(NEW_BRANCH_PREFIX.length))).key;
+    key = (await ensureBranch(store, viewer, affiliation.slice(NEW_BRANCH_PREFIX.length))).key;
   }
-  return affiliation;
-}
-
-/**
- * The groups a viewer may see named anywhere (pickers, calendar filter):
- * branches, their own lists, and lists others have shared. Other people's
- * unlisted lists stay invisible even if a stale follow-list references one.
- */
-export function visibleGroups(groups: GroupInfo[], viewerEmail: string): GroupInfo[] {
-  return groups.filter(
-    (group) => !isPersonalGroup(group) || group.listed || group.owner === viewerEmail,
-  );
+  const group = (await store.listGroups()).find((candidate) => candidate.key === key);
+  if (!group || isPersonalGroup(group)) return { key, viewer, isNew: false };
+  const follower = await followBranch(store, viewer, group.key);
+  return { key, viewer: follower, isNew: key !== affiliation || follower !== viewer };
 }

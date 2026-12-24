@@ -81,7 +81,7 @@ Deno.test("the feed is Norwegian unless the member chose English; UIDs never dif
   const viewer = { ...TEST_VIEWERS[1], name: "Kari" };
   const feed = (locale?: "nb" | "en") =>
     buildFeed(store, {
-      ...feedOptionsForViewer({ ...viewer, locale }),
+      ...feedOptionsForViewer({ ...viewer, locale }, TEST_GROUPS),
       now: fixedNow,
       dtstamp: fixedStamp,
     });

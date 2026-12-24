@@ -41,8 +41,18 @@ export async function resolveKvPath(options: { createIfMissing?: boolean } = {})
   return path;
 }
 
+/**
+ * The shared store. Refuses a database in an older format, so scripts can use
+ * it as it is; the server calls `openServerStore` first.
+ */
 export function getStore(): Promise<Store> {
   storePromise ??= resolveKvPath().then((path) => Store.open(path));
+  return storePromise;
+}
+
+/** Open the shared store for the server, upgrading an older database on the way. */
+export function openServerStore(): Promise<Store> {
+  storePromise ??= resolveKvPath().then((path) => Store.open(path, { upgrade: true }));
   return storePromise;
 }
 

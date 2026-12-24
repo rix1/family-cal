@@ -4,8 +4,7 @@
  * helpers keep the auth entries consistent and let the admin page pick them out.
  */
 
-import type { AuditEntry, Viewer } from "./model.ts";
-import type { Store } from "./store.ts";
+import type { AuditEntry } from "./model.ts";
 
 /** How far back the access views read; auth entries are a minority among content edits. */
 export const AUDIT_LOOKBACK = 1000;
@@ -38,11 +37,16 @@ export function onDevice(
 /** Actions about getting, using or losing access, as opposed to editing content. */
 const ACCESS_ACTIONS = new Set([
   "accept_invite",
+  "create_viewer",
   "expire_viewer",
+  "feed_replace",
   "login_complete",
   "login_link",
   "login_passkey",
   "login_request",
+  "personal_link",
+  "verify_email",
+  "verify_request",
   "logout",
   "logout_everywhere",
   "passkey_add",
@@ -51,35 +55,4 @@ const ACCESS_ACTIONS = new Set([
 
 export function isAccessEntry(entry: AuditEntry): boolean {
   return ACCESS_ACTIONS.has(entry.action);
-}
-
-/** One sign-in as the profile page lists it. */
-export interface SignIn {
-  at: string;
-  method: "email" | "passkey" | "link";
-  /** "" when the device wasn't recognized or the entry predates device logging. */
-  device: string;
-}
-
-const SIGN_IN_METHODS = new Map<string, SignIn["method"]>([
-  ["login_complete", "email"],
-  ["login_passkey", "passkey"],
-  ["login_link", "link"],
-]);
-
-/**
- * The latest sign-ins on `viewer`'s current key, newest first. Entries are
- * matched by token, so the list starts over when the key is replaced: it shows
- * which devices have picked up the key that is valid now, which is what
- * "sign out everywhere" would cut off.
- */
-export async function recentSignIns(store: Store, viewer: Viewer, limit = 5): Promise<SignIn[]> {
-  const out: SignIn[] = [];
-  for (const entry of await store.listAudit(AUDIT_LOOKBACK)) {
-    const method = SIGN_IN_METHODS.get(entry.action);
-    if (!method || entry.targetId !== viewer.token) continue;
-    out.push({ at: entry.at, method, device: entry.device ?? "" });
-    if (out.length === limit) break;
-  }
-  return out;
 }

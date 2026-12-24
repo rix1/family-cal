@@ -21,7 +21,8 @@ import {
 } from "./email.ts";
 import { featureEnabled, flagStage, type Stage, stageCovers } from "./flags.ts";
 import type { IntroWriter } from "./intro_writer.ts";
-import type { NewsletterDelivery, NewsletterDraft, Viewer } from "./model.ts";
+import { mailAddress } from "./members.ts";
+import type { GroupInfo, NewsletterDelivery, NewsletterDraft, Viewer } from "./model.ts";
 import { viewerIsActive } from "./model.ts";
 import {
   addMonths,
@@ -30,10 +31,9 @@ import {
   generateMissingDrafts,
   monthKey,
   newsletterProfileUrl,
-  normalizeEmail,
   osloToday,
   renderNewsletterEmail,
-  segmentKey,
+  viewerSegment,
 } from "./newsletter.ts";
 import { ValidationError } from "./people.ts";
 import type { Store } from "./store.ts";
@@ -57,13 +57,18 @@ export async function sendDraft(
   const draft = await editableDraft(store, id);
   const stage = await flagStage(store, "newsletter");
   if (stage === "off") throw new ValidationError(SWITCHED_OFF);
-  const recipients = draftRecipients(await store.listViewers(), draft, stage);
+  const recipients = draftRecipients(
+    await store.listViewers(),
+    draft,
+    stage,
+    await store.listGroups(),
+  );
   if (!recipients.length) throw new ValidationError("nobody would receive this newsletter");
 
   // One entry per address: two people who share one get one copy.
   const deliveries = new Map<string, NewsletterDelivery>();
   for (const recipient of recipients) {
-    const email = address(recipient);
+    const email = mailAddress(recipient)!;
     if (deliveries.has(email)) continue;
     deliveries.set(email, { name: recipient.name, email, status: "pending" });
   }
@@ -107,11 +112,12 @@ async function deliver(
   for (const { email } of issue.deliveries ?? []) {
     // Asked again for every mail: a stage switched back, or somebody
     // unsubscribing, takes effect in the middle of a run.
-    const [viewers, stage] = await Promise.all([
+    const [viewers, groups, stage] = await Promise.all([
       store.listViewers(),
+      store.listGroups(),
       flagStage(store, "newsletter"),
     ]);
-    const wanting = viewers.filter((viewer) => wants(viewer, issue, email));
+    const wanting = viewers.filter((viewer) => wants(viewer, groups, issue, email));
     const covered = wanting.some((viewer) => stageCovers(stage, viewer));
     // Outside the stage for now, so they wait: the issue can be continued later.
     if (wanting.length && !covered) continue;
@@ -160,14 +166,15 @@ async function deliver(
   return await finish(store, issue.id, actor, clock);
 }
 
-function address(viewer: Viewer): string {
-  return viewer.newsletter?.email.trim().toLowerCase() ?? "";
-}
-
 /** Still a member, still signed up with this address, still in the issue's audience. */
-function wants(viewer: Viewer, issue: NewsletterDraft, email: string): boolean {
-  return viewerIsActive(viewer) && address(viewer) === email &&
-    segmentKey(viewer.groups) === issue.segment;
+function wants(
+  viewer: Viewer,
+  groups: GroupInfo[],
+  issue: NewsletterDraft,
+  email: string,
+): boolean {
+  return viewerIsActive(viewer) && Boolean(viewer.newsletter) && mailAddress(viewer) === email &&
+    viewerSegment(viewer, groups) === issue.segment;
 }
 
 /** Whether a mail to this recipient may go out now without risking a second copy. */
@@ -274,7 +281,8 @@ export async function sendTestDraft(
 ): Promise<string> {
   if (!await featureEnabled(store, "newsletter", admin)) throw new ValidationError(SWITCHED_OFF);
   const draft = await editableDraft(store, id);
-  const email = normalizeEmail(admin.email);
+  const email = mailAddress(admin);
+  if (!email) throw new ValidationError("confirm your own email address on your profile first");
   await sender.send(newsletterMessage(draft, email, `[Test] ${draft.subject}`));
   await store.appendAudit({
     at: new Date().toISOString(),
@@ -357,12 +365,12 @@ export async function prepareNextIssue(
 
   const baseUrl = (Deno.env.get("BASE_URL") ?? "").replace(/\/+$/, "");
   const admins = (await store.listViewers())
-    .filter((viewer) => viewer.isAdmin && viewer.email && viewerIsActive(viewer));
+    .filter((viewer) => viewer.isAdmin && mailAddress(viewer) && viewerIsActive(viewer));
   let notified = 0;
   for (const admin of admins) {
     try {
       await sender.send({
-        to: admin.email,
+        to: mailAddress(admin)!,
         subject: `Nyhetsbrev klart til gjennomgang (${month})`,
         text: [
           `Hei ${admin.name.split(" ")[0] || admin.name},`,

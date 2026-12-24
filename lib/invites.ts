@@ -1,6 +1,5 @@
-import { randomToken } from "./access_links.ts";
-import { type Invite, inviteIsActive, type Viewer } from "./model.ts";
-import type { Store } from "./store.ts";
+import type { Invite } from "./model.ts";
+import { randomToken } from "./tokens.ts";
 
 export function createInvite(
   expiresAt: string,
@@ -39,23 +38,4 @@ function normalizeMaxUses(value: number | null | undefined): number | null {
 
 export function inviteUrl(invite: Invite, baseUrl: string): string {
   return `${baseUrl.replace(/\/+$/, "")}/invite/${invite.token}`;
-}
-
-/**
- * Let `viewer` in through the invite: count the signup and store the viewer in
- * one step, so a signup limit holds however many people join at once. False
- * when the invite is unknown, expired or used up; nothing is stored then.
- */
-export async function redeemInvite(
-  store: Store,
-  token: string,
-  viewer: Viewer,
-  now = new Date(),
-): Promise<boolean> {
-  const counted = await store.updateInvite(
-    token,
-    (invite) => inviteIsActive(invite, now) ? { ...invite, uses: (invite.uses ?? 0) + 1 } : null,
-    viewer,
-  );
-  return counted !== null;
 }

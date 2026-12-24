@@ -1,5 +1,6 @@
 import type { Store } from "./store.ts";
-import type { CalEvent, Viewer } from "./model.ts";
+import type { CalEvent, GroupInfo, Viewer } from "./model.ts";
+import { accessibleKeys } from "./access.ts";
 import { osloToday } from "./dates.ts";
 import { DEFAULT_LOCALE, type Locale, translate } from "./i18n.ts";
 import { toICalendar } from "./ical.ts";
@@ -29,13 +30,13 @@ export interface FeedOptions {
   dtstamp?: Date;
 }
 
-/** The feed a viewer gets: their followed groups under their personal name. */
-export function feedOptionsForViewer(viewer: Viewer): FeedOptions {
+/** The feed a viewer gets: the groups they have access to, under their personal name. */
+export function feedOptionsForViewer(viewer: Viewer, allGroups: GroupInfo[]): FeedOptions {
   const locale = viewer.locale ?? DEFAULT_LOCALE;
   const appName = translate(locale, "app.name");
   return {
-    groups: viewer.groups,
-    calName: viewer.name === "Everyone" ? appName : `${appName} — ${viewer.name}`,
+    groups: [...accessibleKeys(viewer, allGroups)],
+    calName: `${appName} — ${viewer.name}`,
     locale,
   };
 }

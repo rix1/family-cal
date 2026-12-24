@@ -1,16 +1,16 @@
 import { getStore } from "@/lib/db.ts";
 import { addEvent, type FamilyEventInput } from "@/lib/family_events.ts";
-import { json } from "@/lib/http.ts";
-import { viewerIsActive } from "@/lib/model.ts";
+import { resolveAffiliation } from "@/lib/groups.ts";
+import { json, signedOutJson } from "@/lib/http.ts";
 import { ValidationError, validationMessage } from "@/lib/people.ts";
+import { sessionViewer } from "@/lib/viewer_auth.ts";
 import { define } from "@/utils.ts";
 
 export const handler = define.handlers({
   async PUT(ctx) {
     const store = await getStore();
-    const viewer = await store.getViewer(ctx.params.token);
-    if (!viewer) return json({ error: "unknown link" }, 404);
-    if (!viewerIsActive(viewer)) return json({ error: "link expired" }, 410);
+    let viewer = await sessionViewer(ctx.req, store);
+    if (!viewer) return signedOutJson();
 
     let payload: { event?: FamilyEventInput };
     try {
@@ -20,7 +20,11 @@ export const handler = define.handlers({
     }
 
     try {
-      return json({ event: await addEvent(store, payload.event ?? {}, viewer.name) });
+      const event = payload.event ?? {};
+      for (const group of Array.isArray(event.groups) ? event.groups : []) {
+        viewer = (await resolveAffiliation(store, viewer, group)).viewer;
+      }
+      return json({ event: await addEvent(store, event, viewer) });
     } catch (err) {
       if (err instanceof ValidationError) {
         return json({ error: validationMessage(err, ctx.state.locale) }, 400);

@@ -135,6 +135,12 @@ Then `cloudflared service install`. Any other HTTPS front (Tailscale Funnel, a
 VPS reverse proxy, Caddy on a home IP) works too — the app only needs to be
 reached over HTTPS at `BASE_URL`.
 
+Set `TRUSTED_IP_HEADER` in `.env` to the header in which your proxy reports the
+visitor's address: `cf-connecting-ip` behind Cloudflare. Without it everyone
+behind the proxy shares one rate limit for signing in and joining. Leave it
+unset when nothing sits in front of the app, and never name a header your proxy
+passes on from the visitor.
+
 ## 5. Email (Resend)
 
 1. In Resend: Domains → Add Domain — use a subdomain like `updates.example.com`
@@ -176,8 +182,16 @@ live logs) is in `deploy/grafana-dashboard-family-cal.json`.
 `seed/people.csv` is gitignored — your real family data stays local. Place your
 CSVs under `seed/` (see the tracked `seed/groups.csv` / `seed/viewers.csv` for
 the format, or `seed/demo/` for a complete fictional example) and run
-`deno task seed --prod` once. Issue access links with
-`deno task issue-link --prod`.
+`deno task seed --prod` once. Add yourself as the first admin with
+`deno task issue-link --name "Your name" --email you@example.com --admin --prod`
+and open the link it prints.
+
+## Upgrading
+
+A new version may change the database format. The server does that itself the
+first time it starts; scripts refuse to run until it has. The older version can't
+read the new format, so going back means restoring a backup: keep the one that
+`deno task deploy` takes, or run `deno task backup` first.
 
 ## 8. Resilience checklist
 

@@ -1,5 +1,5 @@
-import { createViewer } from "../lib/access_links.ts";
-import { createInvite, inviteUrl, redeemInvite } from "../lib/invites.ts";
+import { createInvite, inviteUrl } from "../lib/invites.ts";
+import { joinThroughInvite } from "../lib/members.ts";
 import { inviteIsActive, inviteUsesRemaining } from "../lib/model.ts";
 import { assertEquals, assertThrows } from "./asserts.ts";
 import { memoryStore } from "./fixtures.ts";
@@ -42,17 +42,15 @@ Deno.test("createInvite rejects an invalid signup limit", () => {
 Deno.test("a signup limit holds when everyone joins at once", async () => {
   const invite = createInvite("2099-01-01T00:00:00Z", { token: "limited", maxUses: 2 });
   const store = await memoryStore([], [], [], [invite]);
-  const joining = ["Astrid", "Odd", "Kari", "Emil", "Åse"].map((name, index) =>
-    createViewer({ name, email: `member${index}@example.com`, groups: [], isAdmin: false })
-  );
+  const joining = ["Astrid", "Odd", "Kari", "Emil", "Åse"];
 
   const admitted = await Promise.all(
-    joining.map((viewer) => redeemInvite(store, "limited", viewer)),
+    joining.map((name) => joinThroughInvite(store, "limited", { name })),
   );
 
   assertEquals(admitted.filter(Boolean).length, 2);
   assertEquals((await store.getInvite("limited"))?.uses, 2);
   // Whoever was turned away left nothing behind.
   assertEquals((await store.listViewers()).length, 2);
-  assertEquals(await redeemInvite(store, "unknown", joining[0]), false);
+  assertEquals(await joinThroughInvite(store, "unknown", { name: "Halvor" }), null);
 });

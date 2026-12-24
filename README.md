@@ -129,7 +129,8 @@ asked. A job that runs with nobody there passes `--prod --confirm=production`.
 Anything that deletes or replaces records takes a backup first.
 
 `prepare-newsletter` is the exception: a scheduled job runs it, so it follows
-`ENVIRONMENT`. It only ever adds drafts and tells admins about them.
+`ENVIRONMENT`. It only ever adds drafts and tells admins about them, and does
+nothing while the newsletter is switched off.
 
 `deno task backup` saves a verified copy of the production database to
 `.data/backups/` while the calendar keeps running.
@@ -190,6 +191,8 @@ stores it in an HttpOnly session cookie, and redirects to `/admin/`.
 - `/admin/groups/` edits family groups.
 - `/admin/viewers/` lists issued capabilities and their permissions.
 - `/admin/invites/` creates and lists expiring family signup links.
+- `/admin/features/` switches new features between off, admins only and everyone.
+  The newsletter and birthday reminders start with admins only.
 - `/admin/audit/` shows changes attributed to the member who made them, and can
   narrow to sign-ins, sign-outs, passkeys and access links.
 

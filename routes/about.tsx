@@ -1,6 +1,7 @@
 import { AppHeader } from "@/components/AppHeader.tsx";
 import { HowItWorksGraphic } from "@/components/HowItWorks.tsx";
 import { getStore } from "@/lib/db.ts";
+import { featureEnabled } from "@/lib/flags.ts";
 import { t } from "@/lib/i18n.ts";
 import { sessionViewer } from "@/lib/viewer_auth.ts";
 import { define } from "@/utils.ts";
@@ -9,8 +10,10 @@ import { page } from "fresh";
 
 export const handlers = define.handlers({
   async GET(ctx) {
-    const viewer = await sessionViewer(ctx.req, await getStore());
+    const store = await getStore();
+    const viewer = await sessionViewer(ctx.req, store);
     return page({
+      newsletter: await featureEnabled(store, "newsletter", viewer),
       viewerName: viewer?.name,
       adminUrl: viewer?.isAdmin ? "/admin/" : undefined,
     });
@@ -93,24 +96,26 @@ export default define.page<typeof handlers>(function About({ data }) {
                 {t("about.ways.browser.body")}
               </p>
             </li>
+            {data.newsletter && (
+              <li class="flex gap-3">
+                <span
+                  class="grid size-7 shrink-0 place-items-center rounded-md bg-accent-soft font-semibold text-accent-2"
+                  aria-hidden="true"
+                >
+                  2
+                </span>
+                <p>
+                  <span class="font-medium text-ink">{t("about.ways.email.title")}</span>{" "}
+                  {t("about.ways.email.before")} <ProfileLink signedIn={signedIn} />.
+                </p>
+              </li>
+            )}
             <li class="flex gap-3">
               <span
                 class="grid size-7 shrink-0 place-items-center rounded-md bg-accent-soft font-semibold text-accent-2"
                 aria-hidden="true"
               >
-                2
-              </span>
-              <p>
-                <span class="font-medium text-ink">{t("about.ways.email.title")}</span>{" "}
-                {t("about.ways.email.before")} <ProfileLink signedIn={signedIn} />.
-              </p>
-            </li>
-            <li class="flex gap-3">
-              <span
-                class="grid size-7 shrink-0 place-items-center rounded-md bg-accent-soft font-semibold text-accent-2"
-                aria-hidden="true"
-              >
-                3
+                {data.newsletter ? 3 : 2}
               </span>
               <p>
                 <span class="font-medium text-ink">{t("about.ways.feed.title")}</span>{" "}
@@ -136,7 +141,9 @@ export default define.page<typeof handlers>(function About({ data }) {
             </Faq>
             <Faq question={t("about.faq.groups.q")}>
               {t("about.faq.groups.a.before")} <ProfileLink signedIn={signedIn} />
-              {t("about.faq.groups.a.after")}
+              {data.newsletter
+                ? t("about.faq.groups.a.after.newsletter")
+                : t("about.faq.groups.a.after")}
               <div class="mt-3">
                 <HowItWorksGraphic />
               </div>
@@ -145,10 +152,12 @@ export default define.page<typeof handlers>(function About({ data }) {
               {t("about.faq.calFeed.a.before")} <ProfileLink signedIn={signedIn} />{" "}
               {t("about.faq.calFeed.a.after")}
             </Faq>
-            <Faq question={t("about.faq.monthlyEmail.q")}>
-              {t("about.faq.monthlyEmail.a.before")} <ProfileLink signedIn={signedIn} />
-              {t("about.faq.monthlyEmail.a.after")}
-            </Faq>
+            {data.newsletter && (
+              <Faq question={t("about.faq.monthlyEmail.q")}>
+                {t("about.faq.monthlyEmail.a.before")} <ProfileLink signedIn={signedIn} />
+                {t("about.faq.monthlyEmail.a.after")}
+              </Faq>
+            )}
             <Faq question={t("about.faq.edit.q")}>
               {t("about.faq.edit.a.before")} <span class="font-medium text-ink">@</span>{" "}
               {t("about.faq.edit.a.after")}

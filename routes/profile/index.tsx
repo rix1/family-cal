@@ -9,12 +9,13 @@ import { relativeTime } from "@/lib/dates.ts";
 import { getStore } from "@/lib/db.ts";
 import { feedEtag, feedOptionsForViewer } from "@/lib/feed.ts";
 import { type FeedSyncState, feedSyncState } from "@/lib/feed_activity.ts";
+import { featureEnabled } from "@/lib/flags.ts";
 import { ownPersonalGroup, visibleGroups } from "@/lib/groups.ts";
 import { dateLocale, t } from "@/lib/i18n.ts";
 import { signOutEverywhere } from "@/lib/login.ts";
 import { clearNewsletterPreference, setNewsletterPreference } from "@/lib/newsletter.ts";
 import { MAX_PASSKEYS, passkeysFor, removePasskey } from "@/lib/passkeys.ts";
-import { memberNamesByGroup, ValidationError } from "@/lib/people.ts";
+import { memberNamesByGroup, ValidationError, validationMessage } from "@/lib/people.ts";
 import { sessionViewer } from "@/lib/viewer_auth.ts";
 import { define } from "@/utils.ts";
 import { HttpError, page } from "fresh";
@@ -35,6 +36,7 @@ export const handlers = define.handlers({
       passkeysFor(store, viewer),
       recentSignIns(store, viewer),
     ]);
+    const newsletter = await featureEnabled(store, "newsletter", viewer);
     const members = memberNamesByGroup(people);
     const ownList = ownPersonalGroup(groups, viewer.email);
     return page({
@@ -47,7 +49,8 @@ export const handlers = define.handlers({
         : null,
       members,
       followedGroups: viewer.groups,
-      subscribed: Boolean(viewer.newsletter),
+      // Undefined where the newsletter is not launched for this member.
+      subscribed: newsletter ? Boolean(viewer.newsletter) : undefined,
       feedUrl,
       sync: feedSyncState(feedActivity, currentEtag),
       passkeys: passkeys.map(({ id, label, createdAt, lastUsedAt }) => ({
@@ -71,11 +74,12 @@ export const handlers = define.handlers({
         await setViewerGroups(store, viewer, form.getAll("groups").map(String));
         return redirect("groups");
       }
-      if (action === "unsubscribe") {
+      const newsletter = await featureEnabled(store, "newsletter", viewer);
+      if (newsletter && action === "unsubscribe") {
         await clearNewsletterPreference(store, viewer);
         return redirect("unsubscribed");
       }
-      if (action === "subscribe") {
+      if (newsletter && action === "subscribe") {
         await setNewsletterPreference(store, viewer);
         return redirect("subscribed");
       }
@@ -108,7 +112,9 @@ export const handlers = define.handlers({
         return new Response(null, { status: 303, headers });
       }
     } catch (error) {
-      if (error instanceof ValidationError) throw new HttpError(400, error.message);
+      if (error instanceof ValidationError) {
+        throw new HttpError(400, validationMessage(error, ctx.state.locale));
+      }
       throw error;
     }
     throw new HttpError(400, t("profile.error.unknownAction"));
@@ -178,7 +184,10 @@ export default define.page<typeof handlers>(({ data }) => {
   const googleUrl = `https://calendar.google.com/calendar/r?cid=${
     encodeURIComponent(data.feedUrl)
   }`;
-  const flashKey = data.saved ? FLASH[data.saved] : undefined;
+  const newsletter = data.subscribed !== undefined;
+  const flashKey = !data.saved || (!newsletter && data.saved.endsWith("subscribed"))
+    ? undefined
+    : FLASH[data.saved];
   const flash = flashKey ? t(flashKey) : "";
   return (
     <>
@@ -231,7 +240,7 @@ export default define.page<typeof handlers>(({ data }) => {
               <div>
                 <h3 class="font-medium">{t("profile.groups.title")}</h3>
                 <p class="mt-1 text-sm text-ink-3">
-                  {t("profile.groups.hint")}
+                  {newsletter ? t("profile.groups.hint.newsletter") : t("profile.groups.hint")}
                 </p>
               </div>
               <GroupPicker
@@ -276,39 +285,41 @@ export default define.page<typeof handlers>(({ data }) => {
           </section>
 
           {/* Monthly email */}
-          <section class="card mt-4 flex items-center justify-between gap-4 p-6">
-            <div class="min-w-0">
-              <h2 class="font-semibold">{t("profile.newsletter.title")}</h2>
-              <p class="mt-1 leading-relaxed text-ink-2">
-                {t("profile.newsletter.body")}{" "}
-                {t("profile.newsletter.sentTo", { email: data.email })}
-              </p>
-              <p class="mt-2">
-                <a
-                  href="/newsletter/example"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="font-medium text-accent-2 underline underline-offset-2"
-                >
-                  {t("newsletter.example.link")}
-                </a>
-              </p>
-            </div>
-            <form method="post" class="shrink-0">
-              <input
-                type="hidden"
-                name="action"
-                value={data.subscribed ? "unsubscribe" : "subscribe"}
-              />
-              <button
-                type="submit"
-                role="switch"
-                aria-checked={data.subscribed ? "true" : "false"}
-                aria-label={t("profile.newsletter.switchLabel")}
-                class="switch"
-              />
-            </form>
-          </section>
+          {newsletter && (
+            <section class="card mt-4 flex items-center justify-between gap-4 p-6">
+              <div class="min-w-0">
+                <h2 class="font-semibold">{t("profile.newsletter.title")}</h2>
+                <p class="mt-1 leading-relaxed text-ink-2">
+                  {t("profile.newsletter.body")}{" "}
+                  {t("profile.newsletter.sentTo", { email: data.email })}
+                </p>
+                <p class="mt-2">
+                  <a
+                    href="/newsletter/example"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="font-medium text-accent-2 underline underline-offset-2"
+                  >
+                    {t("newsletter.example.link")}
+                  </a>
+                </p>
+              </div>
+              <form method="post" class="shrink-0">
+                <input
+                  type="hidden"
+                  name="action"
+                  value={data.subscribed ? "unsubscribe" : "subscribe"}
+                />
+                <button
+                  type="submit"
+                  role="switch"
+                  aria-checked={data.subscribed ? "true" : "false"}
+                  aria-label={t("profile.newsletter.switchLabel")}
+                  class="switch"
+                />
+              </form>
+            </section>
+          )}
 
           {/* Calendar subscription */}
           <section class="card mt-4 grid gap-5 p-6">

@@ -215,12 +215,41 @@ export function inviteIsActive(invite: Invite, now = new Date()): boolean {
   return remaining === null || remaining > 0;
 }
 
-export type NewsletterDraftStatus = "draft" | "sent";
+/**
+ * "draft" can be edited. "sending" is claimed: content and recipients are
+ * frozen, and some may still be waiting or need another try. "sent" is done.
+ * The status only ever moves in that direction.
+ */
+export type NewsletterDraftStatus = "draft" | "sending" | "sent";
+
+/** What happened to one recipient's copy of an issue. */
+export interface NewsletterDelivery {
+  name: string;
+  /** Normalized address, unique within the issue. */
+  email: string;
+  /**
+   * - `pending`: not tried yet.
+   * - `sending`: claimed by a run that is about to mail it, or that died doing so.
+   * - `sent`: accepted by the mail provider.
+   * - `failed`: refused by the mail provider, so certainly not delivered.
+   * - `unclear`: no answer, so it may or may not have gone out.
+   * - `skipped`: left the calendar or unsubscribed before it went out.
+   */
+  status: "pending" | "sending" | "sent" | "failed" | "unclear" | "skipped";
+  /** First try with the current key. The provider's protection against duplicates counts from here. */
+  firstTriedAt?: string;
+  /** The latest try. */
+  triedAt?: string;
+  /** Times the provider refused it. Each refusal starts over with a new key. */
+  refusals?: number;
+  /** Why it failed, for the admin page. */
+  error?: string;
+}
 
 /**
  * One newsletter issue for one audience segment. Drafts are editable and their
- * recipient list stays dynamic; once `status` is "sent" the draft is an
- * immutable record of what went out and to how many people.
+ * recipient list stays dynamic; sending freezes both and records what happened
+ * to each recipient.
  */
 export interface NewsletterDraft {
   id: string;
@@ -245,7 +274,10 @@ export interface NewsletterDraft {
   status: NewsletterDraftStatus;
   sentAt?: string;
   sentBy?: string;
+  /** How many the mail provider accepted. */
   recipientCount?: number;
+  /** Set when sending starts. Absent on issues sent before this was recorded. */
+  deliveries?: NewsletterDelivery[];
 }
 
 /** Client families that fetch the iCal feed, inferred from the User-Agent. */

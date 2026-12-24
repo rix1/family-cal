@@ -16,7 +16,21 @@ export interface EmailMessage {
   html?: string;
   /** Extra MIME headers, e.g. `List-Unsubscribe`. */
   headers?: Record<string, string>;
+  /**
+   * Two sends with the same key within `IDEMPOTENCY_WINDOW_MS` deliver one
+   * mail, so a send with an unknown outcome can be repeated safely.
+   */
+  idempotencyKey?: string;
 }
+
+/** How long the provider remembers a key. Resend says 24 hours; stay well inside it. */
+export const IDEMPOTENCY_WINDOW_MS = 23 * 60 * 60 * 1000;
+
+/** How long a send can take before it is given up. */
+export const SEND_TIMEOUT_MS = 30_000;
+
+/** The provider refused the mail, so it certainly did not go out. Any other error leaves it open. */
+export class EmailRefusedError extends Error {}
 
 export interface EmailSender {
   send(message: EmailMessage): Promise<void>;
@@ -54,6 +68,9 @@ export interface ResendConfig {
 
 const RESEND_DEFAULT_BASE_URL = "https://api.resend.com";
 
+/** Resend allows a few mails per second; a family-sized run has to wait its turn. */
+const RATE_LIMIT_TRIES = 6;
+
 /** Sends through the Resend HTTP API (`POST /emails`). */
 export class ResendEmailSender implements EmailSender {
   #config: ResendConfig;
@@ -63,12 +80,34 @@ export class ResendEmailSender implements EmailSender {
   }
 
   async send(message: EmailMessage): Promise<void> {
+    for (let tries = 1;; tries++) {
+      const res = await this.#post(message);
+      if (res.ok) {
+        await res.body?.cancel();
+        return;
+      }
+      const reason = `Resend send failed (${res.status}): ${await res.text()}`;
+      if (res.status === 429 && tries < RATE_LIMIT_TRIES) {
+        const seconds = Number(res.headers.get("retry-after") ?? 1);
+        const wait = Number.isFinite(seconds) ? Math.min(Math.max(seconds, 0), 5) : 1;
+        await new Promise((resolve) => setTimeout(resolve, wait * 1000));
+        continue;
+      }
+      // 409 is about an earlier request with the same key, which may well have
+      // been accepted. 408 and 5xx say nothing about what happened to the mail.
+      const refused = res.status >= 400 && res.status < 500 && ![408, 409].includes(res.status);
+      throw refused ? new EmailRefusedError(reason) : new Error(reason);
+    }
+  }
+
+  #post(message: EmailMessage): Promise<Response> {
     const baseUrl = (this.#config.baseUrl ?? RESEND_DEFAULT_BASE_URL).replace(/\/+$/, "");
-    const res = await fetch(`${baseUrl}/emails`, {
+    return fetch(`${baseUrl}/emails`, {
       method: "POST",
       headers: {
         authorization: `Bearer ${this.#config.apiKey}`,
         "content-type": "application/json",
+        ...(message.idempotencyKey ? { "idempotency-key": message.idempotencyKey } : {}),
       },
       body: JSON.stringify({
         from: this.#config.from,
@@ -79,10 +118,8 @@ export class ResendEmailSender implements EmailSender {
         ...(message.html ? { html: message.html } : {}),
         ...(message.headers ? { headers: message.headers } : {}),
       }),
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     });
-    if (!res.ok) {
-      throw new Error(`Resend send failed (${res.status}): ${await res.text()}`);
-    }
   }
 }
 

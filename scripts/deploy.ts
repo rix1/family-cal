@@ -2,10 +2,11 @@
  * Puts the checked-out version into production: `deno task deploy`.
  *
  * Everything that can fail without touching the running calendar comes first:
- * dependencies, tests, the build (into a folder of its own) and the backup. Then
- * the new build takes the place of the old one, which is kept in
- * `_prod_previous`, and the service restarts. The new version upgrades the
- * database before it answers, so an answer from it means that worked.
+ * dependencies, tests, the build (into a folder of its own), trying that build
+ * with made-up people (`smoke.ts`) and the backup. Then the new build takes the
+ * place of the old one, which is kept in `_prod_previous`, and the service
+ * restarts. The new version upgrades the database before it answers, so an
+ * answer from it means that worked.
  *
  * It ends well only when the server reports the commit that was just built.
  * Otherwise it prints the commands for going back (also in docs/self-hosting.md).
@@ -46,6 +47,13 @@ async function health(): Promise<string | null> {
 /** The commit in a health answer, or null when that isn't what it says. */
 export function runningCommit(answer: string | null): string | null {
   return answer?.match(/^ok ([\w.-]+)$/)?.[1] ?? null;
+}
+
+/** Builds `commit` into `_next`, and throws unless that build works. */
+export async function buildAndTry(commit: string, runCommand = run): Promise<void> {
+  await runCommand("deno", ["task", "build", "--outDir", "_next"], { DEPLOY_COMMIT: commit });
+  // On a server and a database of its own, so the running calendar doesn't notice.
+  await runCommand("deno", ["task", "smoke", "_next"]);
 }
 
 /**
@@ -135,7 +143,7 @@ async function deploy(label: string): Promise<void> {
     await run("deno", ["install", "--frozen"]);
     await run("deno", ["task", "check"]);
     commit = await output("git", ["describe", "--always", "--dirty"]) ?? "unknown";
-    await run("deno", ["task", "build", "--outDir", "_next"], { DEPLOY_COMMIT: commit });
+    await buildAndTry(commit);
 
     const running = runningCommit(await health());
     const wrote = running ?? await output("git", ["rev-parse", "--short", "deployed"]) ?? "unknown";

@@ -1,4 +1,10 @@
-import { failureMessage, runningCommit, swapBuilds, waitFor } from "../scripts/deploy.ts";
+import {
+  buildAndTry,
+  failureMessage,
+  runningCommit,
+  swapBuilds,
+  waitFor,
+} from "../scripts/deploy.ts";
 import { assert, assertEquals, assertRejects, assertStringIncludes } from "./asserts.ts";
 
 /** A folder with a build in each of the given places, named after what is in it. */
@@ -52,6 +58,18 @@ Deno.test("deploy leaves the running build alone when there is no new one", asyn
     await assertRejects(() => swapBuilds(dir, true));
     assertEquals(await now(), { _prod: "2", _prod_previous: "1" });
   });
+});
+
+Deno.test("deploy tries the build it just made, and stops when that doesn't work", async () => {
+  const ran: string[] = [];
+  const runner = (failing: string) => (command: string, args: string[]) => {
+    const line = [command, ...args].join(" ");
+    ran.push(line);
+    return line.includes(failing) ? Promise.reject(new Error("failed")) : Promise.resolve();
+  };
+  await buildAndTry("new", runner("nothing"));
+  assertEquals(ran, ["deno task build --outDir _next", "deno task smoke _next"]);
+  await assertRejects(() => buildAndTry("new", runner("smoke")));
 });
 
 Deno.test("deploy waits through the old version's last answers and the upgrade", async () => {

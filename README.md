@@ -18,22 +18,30 @@ This app is that overview. In various shapes — a calendar dashboard, iCal
 subscription feeds, a monthly email newsletter, and person pages — it answers
 questions like:
 
-- **Whose birthday is coming up — and what did we just celebrate?** The
-  dashboard always shows what's next, alongside a recently-celebrated list
-  and a birthdays-this-year counter.
+- **Whose birthday is it today, and who is next?** The front page starts with
+  today, then what is coming up, and the last ones in case you missed any.
 - **When was that birthday again?** Round birthdays
-  are called out so nobody misses a 50th or a 90th, and search plus group and
-  event-type filters find any date without scrolling twelve months.
+  are called out so nobody misses a 50th or a 90th, and search and filters find
+  any date without scrolling twelve months. A birthday without a year works too.
 - **When was grandpa born, and when did he pass away?** Deceased relatives
   keep their dates, with "would have turned" wording and a yearly remembrance.
-- **What's happening in *my* branch of the family?** Every member follows the
-  family groups relevant to them and sees a calendar scoped to those.
+- **What's happening in *my* branch of the family?** Members follow the whole
+  family unless they pick branches, and can keep a private list of their own.
 - **Can I get this in the calendar I already use?** Every member gets a
-  personal iCal feed for Google, Apple, or Outlook Calendar.
+  personal iCal feed, in Norwegian or English, for Google, Apple, or Outlook Calendar.
+- **Can I have it on the fridge?** The whole year can be printed on
+  paper, month by month.
+- **Can someone remind me?** A mail the day before a birthday, and one newsletter a
+  month with each reader's own list. Both are optional, with one click to unsubscribe.
+- **How do I congratulate them?** A person can have a photo and a phone number, with
+  buttons to call or send a message.
 - **Do I actually know these dates by now?** A low-stakes recall quiz —
   questions drawn from the family's real birthdays — helps them stick.
-- **Who is this person, again?** Notes with `@mentions` connect people, so
-  context doesn't stay locked in one relative's memory.
+- **Who is this person, again?** Parents and partners are linked, so once you have
+  said who you are, the calendar can tell how you are related. Notes with `@mentions`
+  hold the rest.
+- **What if I get it wrong?** Every change to people and events is kept in a history
+  and can be undone.
 
 The app is a **Fresh 2 / Vite** app on Deno, backed by Deno KV. Fresh serves the
 web pages, admin pages, JSON API, and per-viewer iCal subscription feeds.
@@ -72,6 +80,7 @@ the ones you'll most likely set:
 | `BASE_URL` | Public origin for emailed links, iCal feed URLs and passkeys. |
 | `KV_PATH` | Maintenance-only override of the DB path (e.g. booting a backup copy). |
 | `RESEND_API_KEY`, `RESEND_FROM` | Send real email via Resend (PROD only — DEV always logs to the console). |
+| `TRUSTED_IP_HEADER` | The header your proxy puts the visitor's address in, so sign-in attempts are limited per visitor. `cf-connecting-ip` behind Cloudflare; leave it out without a proxy. |
 | `LINK_SECRET` | Signs the unsubscribe link in the newsletter and the birthday reminders. Needed to send them, and for nothing else. At least 32 characters: `openssl rand -base64 32`. |
 | `OLLAMA_HOST`, `INTRO_MODEL`, `OLLAMA_KEEP_ALIVE` | Local newsletter-prose model (built-in defaults work as-is). |
 | `INTRO_DISABLED`, `INTRO_CMD` | Turn prose off, or shell out to a different local model command. |
@@ -137,6 +146,10 @@ nothing while the newsletter is switched off.
 `deno task backup` saves a verified copy of the production database to
 `.data/backups/` while the calendar keeps running.
 
+`deno task rehearse-upgrade --prod` tries a new version's database upgrade on a
+temporary copy and says whether it is ready to deploy. `deno task deploy` then puts
+it into production. See "Upgrading" and "Going back" in `docs/self-hosting.md`.
+
 ## Members and personal links
 
 Add a member and print a link that signs them in:
@@ -167,7 +180,7 @@ the profile page, ends every session and link of that member.
 
 ## Family invites
 
-Editors can create reusable, expiring signup links at `/admin/invites/`. Choose a
+Administrators can create reusable, expiring signup links at `/admin/invites/`. Choose a
 30-minute, 4-hour, 1-day, or 7-day expiry, optionally cap how many people may join
 (a signup limit), decide whether signups receive administrator access
 (**view-only by default** — only grant admin deliberately), and share the
@@ -256,4 +269,5 @@ deno task build
 GitHub Actions runs the same four on every pull request.
 
 Generated Fresh output lives in `_fresh/` (scratch builds) and `_prod/` (what
-production serves; written only by `deno task deploy`) — both git-ignored.
+production serves; written only by `deno task deploy`, which keeps the build before
+it in `_prod_previous/`). All are git-ignored.

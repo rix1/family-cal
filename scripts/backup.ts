@@ -6,7 +6,8 @@
  * `deno task deploy` runs this right before the new version starts, and the
  * maintenance scripts run it before anything destructive. The server can keep
  * running: SQLite's own backup copies a consistent snapshot, including writes
- * that only exist in the -wal file, which a plain file copy would miss.
+ * that only exist in the -wal file, which a plain file copy would miss. The
+ * database is opened for reading only.
  */
 
 /** How many backups to keep per label. */
@@ -40,8 +41,13 @@ export async function backupDatabase(source: string, options: BackupOptions): Pr
   const partial = `${target}.partial`;
   if (/['"\n]/.test(partial)) throw new Error(`Cannot back up to a path with quotes: ${partial}`);
   try {
-    const before = await countRecords(source);
-    await sqlite(source, `.backup '${partial}'`);
+    const inUse = await exists(`${source}-wal`);
+    const readable = readOnly(source, inUse);
+    const before = await countRecords(readable);
+    await sqlite(readable, `.backup '${partial}'`);
+    if (!inUse && await exists(`${source}-wal`)) {
+      throw new Error("The database was opened while it was being copied. Try again.");
+    }
     await Deno.chmod(partial, 0o600);
     // One self-contained file, without -wal and -shm beside it. Deno KV turns
     // the write-ahead log back on when it opens the database.
@@ -69,6 +75,23 @@ export async function backupDatabase(source: string, options: BackupOptions): Pr
   return target;
 }
 
+/**
+ * The database as a read-only address for sqlite3. While something has it open
+ * there is a -wal file, and the usual locking applies. Without one, sqlite3 would
+ * have to create it, so it is told that the file stands still.
+ */
+function readOnly(path: string, inUse: boolean): string {
+  const encoded = path.split("/").map(encodeURIComponent).join("/");
+  return `file:${encoded}?${inUse ? "mode=ro" : "immutable=1"}`;
+}
+
+async function exists(path: string): Promise<boolean> {
+  return await Deno.stat(path).then(() => true, (error) => {
+    if (error instanceof Deno.errors.NotFound) return false;
+    throw error;
+  });
+}
+
 async function countRecords(path: string): Promise<number> {
   return Number(await sqlite(path, "SELECT count(*) FROM kv"));
 }
@@ -90,11 +113,7 @@ function option(name: string): string | undefined {
 
 if (import.meta.main) {
   const source = Deno.args.find((arg) => !arg.startsWith("--")) ?? `${Deno.cwd()}/.data/kv.sqlite3`;
-  const exists = await Deno.stat(source).then(() => true, (error) => {
-    if (error instanceof Deno.errors.NotFound) return false;
-    throw error;
-  });
-  if (exists) {
+  if (await exists(source)) {
     const label = option("label") ?? "manual";
     console.log(`Backup: ${await backupDatabase(source, { label, note: option("note") })}`);
   } else {

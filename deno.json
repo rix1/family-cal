@@ -14,7 +14,8 @@
     "prepare-newsletter": "deno run --env-file --allow-net --allow-env --allow-read --allow-write scripts/prepare_newsletter.ts",
     "test": "deno test --allow-net --allow-env --allow-read --allow-write --allow-run",
     "check": "deno check main.ts client.ts routes islands components lib scripts test && deno test --allow-net --allow-env --allow-read --allow-write --allow-run",
-    "deploy": "deno task check && git describe --always --dirty > .deploy-commit && DEPLOY_COMMIT=$(cat .deploy-commit) deno task build --outDir _prod && deno task backup --label=deploy --note=from-$(git rev-parse --short deployed 2>/dev/null || echo unknown) && git tag -f deployed && launchctl kickstart -k gui/$(id -u)/dev.rix1.family-cal && deno run --allow-read=.deploy-commit --allow-net=localhost:8000 scripts/verify_deploy.ts"
+    "rehearse-upgrade": "deno run --allow-env --allow-read --allow-write --allow-run=sqlite3 scripts/rehearse_upgrade.ts",
+    "deploy": "deno run --allow-read --allow-write --allow-run --allow-sys=uid --allow-net=localhost:8000 scripts/deploy.ts --service=dev.rix1.family-cal"
   },
   "imports": {
     "@/": "./",
@@ -63,9 +64,9 @@
   "fmt": {
     "useTabs": false,
     "lineWidth": 100,
-    "exclude": ["**/*.md", "_fresh", "_prod", "node_modules"]
+    "exclude": ["**/*.md", "_fresh", "_next", "_prod*", "node_modules"]
   },
   "lint": {
-    "exclude": ["_fresh", "_prod", "node_modules"]
+    "exclude": ["_fresh", "_next", "_prod*", "node_modules"]
   }
 }

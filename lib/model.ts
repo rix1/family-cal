@@ -32,6 +32,10 @@ export interface Person {
   affiliation: string;
   /** Free text for informal color ("praktikant for Sigurd"). */
   notes: string;
+  /** `+` and digits, see lib/phone.ts. Only for the pages: never in a feed, mail or print. */
+  phone?: string;
+  /** Id of their current `Photo`. Same rule as `phone`. */
+  photo?: string;
   /**
    * Ids of their parents: two at most, unless people with different access
    * entered different ones. Change relations through lib/relations.ts, and
@@ -41,6 +45,17 @@ export interface Person {
   parents?: string[];
   /** Ids of their partner, stored on both. One, with the same exception. */
   partners?: string[];
+}
+
+/**
+ * A small picture of a person, stored beside them under their id. A new upload
+ * gets a new id and leaves the earlier ones, so an older version of the person
+ * still finds its photo.
+ */
+export interface Photo {
+  id: string;
+  type: "image/jpeg" | "image/webp";
+  bytes: Uint8Array;
 }
 
 export interface GroupInfo {

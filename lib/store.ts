@@ -21,6 +21,7 @@ import type {
   OldNewsletterDraft,
   Passkey,
   Person,
+  Photo,
   Session,
   SignInLink,
   Viewer,
@@ -30,6 +31,7 @@ import { requireCurrentSchema, upgradeSchema } from "./upgrade.ts";
 const PEOPLE = "people";
 /** Counts joint changes of people, so two of them can't be made at once. */
 const PEOPLE_TURN = "people_turn";
+const PHOTOS = "photos";
 const GROUPS = "groups";
 const MEMBERS = "members";
 const SESSIONS = "sessions";
@@ -174,10 +176,12 @@ export class Store {
    * Change people who depend on each other, all of them or none. `change` gets
    * everyone and returns the records to write, or null to leave them all. Every
    * change of parents or partners goes through here: these changes are made one
-   * at a time, so what `change` checked still holds when it is stored.
+   * at a time, so what `change` checked still holds when it is stored. `photo`
+   * is stored along with the person who refers to it.
    */
   async updatePeople(
     change: (people: Map<string, Person>) => Person[] | null,
+    photo?: Photo,
   ): Promise<Person[] | null> {
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       const turn = await this.#kv.get<number>([PEOPLE_TURN]);
@@ -193,6 +197,7 @@ export class Store {
         operation
           .check({ key, versionstamp: entries.get(person.id)?.versionstamp ?? null })
           .set(key, person);
+        if (photo && person.photo === photo.id) operation.set([PHOTOS, person.id, photo.id], photo);
       }
       if ((await operation.commit()).ok) return next;
       await new Promise((resolve) => setTimeout(resolve, Math.random() * Math.min(attempt, 20)));
@@ -202,6 +207,20 @@ export class Store {
 
   async deletePerson(id: string): Promise<void> {
     await this.#kv.delete([PEOPLE, id]);
+  }
+
+  getPhoto(personId: string, photoId: string): Promise<Photo | null> {
+    return this.#get([PHOTOS, personId, photoId]);
+  }
+
+  /**
+   * Delete every photo a person has had. Only for erasing them for good: until
+   * then an undo may need an earlier one.
+   */
+  async deletePhotosOf(personId: string): Promise<void> {
+    for await (const { key } of this.#kv.list({ prefix: [PHOTOS, personId] })) {
+      await this.#kv.delete(key);
+    }
   }
 
   async listGroups(): Promise<GroupInfo[]> {

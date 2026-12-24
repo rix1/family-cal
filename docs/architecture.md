@@ -119,6 +119,8 @@ Person {
   died:  "YYYY-MM-DD" | null             // drives "would have turned" + remembrance
   affiliation: "no"                      // the one group they are filed under
   notes: string                          // free text for informal color
+  phone?: "+4791234567"                  // see Photo and phone
+  photo?: photo id
   parents?: [person ids]                 // see Relations
   partners?: [person ids]                // stored on both
 }
@@ -248,6 +250,23 @@ and "how are we related" are worked out from those (`lib/calendar/family.ts`).
   returns in the same commit.
 - Deleting a person leaves their id with their relatives, where it is ignored. If
   the person is restored, the relations are back.
+
+### Photo and phone
+
+- Both follow the access to the person, and are only for the pages: never in the
+  calendar feed, on the printed calendar or in mail.
+- A photo is shrunk and drawn anew in the browser, which leaves out where it was
+  taken. The server takes JPEG and WebP up to 60 KB and checks the bytes
+  (`readPhoto`). It is stored under its own key, `photos / person id / photo id`,
+  and the person holds only the id.
+- Each upload gets a new id. Photos that were replaced or removed are no longer
+  served, but stay stored so that an undo can point back to them.
+  `store.deletePhotosOf(personId)` deletes them all and belongs in erasing a
+  person for good.
+- `/photos/<person id>/<photo id>` checks access on every request. The browser may
+  keep a copy, but has to ask before using it.
+- Phone numbers are stored as `+` and digits (`lib/phone.ts`). Eight digits
+  without a country code count as Norwegian, and the form says so while typing.
 
 ### Functions to build on
 

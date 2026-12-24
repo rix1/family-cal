@@ -8,6 +8,10 @@ import type { Ref } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import { relativeLabel } from "@/lib/calendar/dates.ts";
 import type { PersonDetail } from "@/lib/calendar/people.ts";
+import { Avatar } from "@/components/Avatar.tsx";
+import { ContactButtons } from "@/components/calendar/ContactButtons.tsx";
+import { readablePhone } from "@/lib/phone.ts";
+import { photoUrl } from "@/lib/photos.ts";
 import { FamilySection, KinshipLine } from "@/components/calendar/FamilySection.tsx";
 import { LinkedNotes, PersonDate, plainNotes } from "@/components/calendar/text.tsx";
 import { useFocusTrap } from "@/components/useFocusTrap.ts";
@@ -112,7 +116,10 @@ export function PersonSheet({
       >
         <div class="mx-auto mb-4 h-1 w-10 rounded-full bg-line-2 sm:hidden" />
         <div class="flex items-start justify-between gap-4">
-          <div class="min-w-0">
+          {view.kind === "person" && person && (
+            <Avatar name={person.name} src={photoUrl(person)} class="size-16 text-xl" />
+          )}
+          <div class="min-w-0 flex-1">
             <p class="kicker">{heading.kicker}</p>
             <h2
               ref={titleRef}
@@ -187,6 +194,12 @@ export function PersonSheet({
           : person && detail
           ? (
             <>
+              {person.phone && !person.died && (
+                <div class="mt-5">
+                  <p class="mb-2 text-lg tabular-nums">{readablePhone(person.phone)}</p>
+                  <ContactButtons name={person.name} phone={person.phone} />
+                </div>
+              )}
               <dl class="mt-6 grid grid-cols-2 gap-2">
                 <div class="rounded-lg bg-inset p-3">
                   <dt class="kicker">{t("personForm.born")}</dt>

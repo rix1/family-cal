@@ -2,6 +2,9 @@ import { t } from "@/lib/i18n.ts";
 import type { ViewPerson } from "@/lib/view_data.ts";
 import { longDateFormat, parseDate } from "@/lib/calendar/dates.ts";
 import type { BirthdayEvent, CalendarEvent } from "@/lib/calendar/events.ts";
+import { Avatar } from "@/components/Avatar.tsx";
+import { ContactButtons } from "@/components/calendar/ContactButtons.tsx";
+import { photoUrl } from "@/lib/photos.ts";
 import { PersonRow } from "@/components/calendar/PersonRow.tsx";
 import { TypeIcon } from "@/components/calendar/icons.tsx";
 
@@ -68,35 +71,50 @@ function TodayBirthday({ event, onOpen }: {
   const { person, age } = event;
   const gone = Boolean(person.died);
   return (
-    <button
-      type="button"
-      onClick={() => onOpen(person)}
-      class={`flex w-full items-center gap-3.5 rounded-xl px-4 py-4 text-left ${
+    <div
+      class={`rounded-xl ${
         gone ? "border border-line bg-inset" : "bg-accent text-on-accent shadow-card"
       }`}
     >
-      <span
-        class={`grid size-12 shrink-0 place-items-center rounded-full ${
-          gone ? "bg-surface text-ink-2" : "bg-on-accent text-accent"
-        }`}
+      <button
+        type="button"
+        onClick={() => onOpen(person)}
+        class="flex w-full items-center gap-3.5 rounded-xl px-4 py-4 text-left"
       >
-        <TypeIcon type={gone ? "memorial" : "birthday"} class="size-6" />
-      </span>
-      <span class="min-w-0 flex-1">
-        <span class="block text-lg font-semibold leading-snug">
-          {gone
-            ? t("calendar.inMemoryOf", { name: person.name })
-            : t("calendar.todayBirthday", { name: person.name })}
+        {person.photo ? <Avatar name={person.name} src={photoUrl(person)} class="size-14" /> : (
+          <span
+            class={`grid size-12 shrink-0 place-items-center rounded-full ${
+              gone ? "bg-surface text-ink-2" : "bg-on-accent text-accent"
+            }`}
+          >
+            <TypeIcon type={gone ? "memorial" : "birthday"} class="size-6" />
+          </span>
+        )}
+        <span class="min-w-0 flex-1">
+          <span class="block text-lg font-semibold leading-snug">
+            {gone
+              ? t("calendar.inMemoryOf", { name: person.name })
+              : t("calendar.todayBirthday", { name: person.name })}
+          </span>
+          <span class={`mt-0.5 block ${gone ? "text-ink-2" : ""}`}>
+            {gone
+              ? age ? t("calendar.todayWouldHaveTurned", { age }) : t("calendar.todayTheirBirthday")
+              : age
+              ? t("calendar.age.turns", { age })
+              : null}
+          </span>
         </span>
-        <span class={`mt-0.5 block ${gone ? "text-ink-2" : ""}`}>
-          {gone
-            ? age ? t("calendar.todayWouldHaveTurned", { age }) : t("calendar.todayTheirBirthday")
-            : age
-            ? t("calendar.age.turns", { age })
-            : null}
-        </span>
-      </span>
-    </button>
+      </button>
+      {person.phone && !gone && (
+        <div class="px-4 pb-4">
+          <ContactButtons
+            name={person.name}
+            phone={person.phone}
+            class="bg-on-accent text-accent focus-visible:outline-on-accent"
+          />
+        </div>
+      )}
+    </div>
   );
 }
 

@@ -12,6 +12,8 @@ export function toViewPerson(person: Person): ViewPerson {
     affiliation: person.affiliation,
     notes: person.notes || "",
     died: person.died || "",
+    ...(person.phone ? { phone: person.phone } : {}),
+    ...(person.photo ? { photo: person.photo } : {}),
     ...(person.parents ? { parents: person.parents } : {}),
     ...(person.partners ? { partners: person.partners } : {}),
   };

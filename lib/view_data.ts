@@ -28,6 +28,9 @@ export interface ViewPerson {
   affiliation: string;
   notes: string;
   died: string;
+  phone?: string;
+  /** Id of their photo; `photoUrl` makes the address. */
+  photo?: string;
   /** Ids of relatives the viewer has access to as well; absent when there are none. */
   parents?: string[];
   partners?: string[];

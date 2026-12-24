@@ -1,6 +1,8 @@
 import { accessibleKeys, othersPrivateKeys } from "./access.ts";
 import type { Person, Viewer } from "./model.ts";
 import { type DateKind, dateProblem, diedBeforeBorn, osloTodayKey, slug } from "./dates.ts";
+import { normalizePhone } from "./phone.ts";
+import { readPhoto } from "./photos.ts";
 import { relationWrites, visiblePeople, withRelations, withVisibleRelations } from "./relations.ts";
 import type { Store } from "./store.ts";
 import { ValidationError } from "./validation.ts";
@@ -15,6 +17,10 @@ export interface PersonInput {
   died?: string | null;
   affiliation?: string;
   notes?: string;
+  /** As written; stored by `normalizePhone`. */
+  phone?: string | null;
+  /** From an editor: a new photo as a `data:` URL, or null to remove it. */
+  photo?: string | null;
   /**
    * Ids, or the name of someone to add along with them. Everyone the editor
    * should see as a parent or partner afterwards; left out means no change.
@@ -49,7 +55,8 @@ function relativeIds(value: unknown): string[] {
 /**
  * Validate and normalize one input into a Person. The id is the caller's to
  * decide: an existing person's, or a fresh one by default. `input.id` is ignored.
- * How relatives fit with everyone else is checked by `relationWrites`.
+ * How relatives fit with everyone else is checked by `relationWrites`. `photo`
+ * is the id of one that `readPhoto` has checked.
  */
 export function normalizePerson(
   input: PersonInput,
@@ -79,6 +86,11 @@ export function normalizePerson(
     });
   }
 
+  const phone = normalizePhone(String(input.phone ?? ""));
+  if (phone === undefined) {
+    throw new ValidationError("invalid phone number", { key: "validation.phone" });
+  }
+
   return withRelations(
     {
       id: id ?? `${slug(name)}-${crypto.randomUUID().slice(0, 8)}`,
@@ -87,6 +99,8 @@ export function normalizePerson(
       died,
       affiliation,
       notes: (input.notes ?? "").trim(),
+      ...(phone ? { phone } : {}),
+      ...(input.photo ? { photo: input.photo } : {}),
     },
     relativeIds(input.parents),
     relativeIds(input.partners),
@@ -114,9 +128,13 @@ export async function applyPeople(
   const currentById = new Map(current.map((p) => [p.id, p]));
   const next = inputs.map((input) => {
     const prev = input.id ? currentById.get(input.id) : undefined;
-    // The table doesn't show relations, so it doesn't change them either.
+    // The table doesn't show relations, phone or photo, so it doesn't change them either.
     return withRelations(
-      normalizePerson(input, knownGroups, prev?.id),
+      normalizePerson(
+        { ...input, phone: prev?.phone, photo: prev?.photo },
+        knownGroups,
+        prev?.id,
+      ),
       prev?.parents,
       prev?.partners,
     );
@@ -212,6 +230,9 @@ async function savePerson(
   const given = Object.fromEntries(
     Object.entries(input).filter(([, value]) => value !== undefined),
   );
+  // Only a photo sent along is accepted, never the id of one that exists.
+  const photo = input.photo ? readPhoto(input.photo) : undefined;
+  if (photo) given.photo = photo.id;
   let before = new Map<string, Person>();
   let everyone = before;
   const sees = (other: string) => accessible.has(everyone.get(other)?.affiliation ?? "");
@@ -248,7 +269,7 @@ async function savePerson(
     const writes = relationWrites(everyone, current, next, sees);
     const covered = new Set(writes.map((person) => person.id));
     return [...writes, ...added.filter((person) => !covered.has(person.id))];
-  });
+  }, photo);
   if (!written) return null;
 
   const at = new Date().toISOString();

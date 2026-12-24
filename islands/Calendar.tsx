@@ -1,6 +1,6 @@
 import { AppHeader, MenuIcon } from "@/components/AppHeader.tsx";
 import type { SavedGroup } from "@/islands/PersonForm.tsx";
-import { localizedMonthNames } from "@/lib/dates.ts";
+import { localizedMonthNames, nextOccurrence, occurrenceInYear } from "@/lib/dates.ts";
 import { retainAvailable, toggleSelection } from "@/lib/filter_selection.ts";
 import { dateLocale, t } from "@/lib/i18n.ts";
 import type { CalendarViewData, ViewEvent, ViewPerson } from "@/lib/view_data.ts";
@@ -10,15 +10,10 @@ import {
   firstOfMonthOffset,
   longDateFormat,
   monthFormat,
+  todayDate,
   toKey,
 } from "@/lib/calendar/dates.ts";
-import {
-  ageOn,
-  hasYear,
-  monthDayOf,
-  nextBirthdayDate,
-  personDetail,
-} from "@/lib/calendar/people.ts";
+import { ageOn, hasYear, personDetail } from "@/lib/calendar/people.ts";
 import {
   type BirthdayEvent,
   buildRawEvents,
@@ -140,7 +135,7 @@ export function Calendar({
   const restoreScroll = useRef<{ y: number; height: number } | null>(null);
   const closePersonTimer = useRef<number | null>(null);
 
-  const today = useMemo(() => new Date(), []);
+  const today = useMemo(() => todayDate(), []);
   const todayKey = toKey(today);
   const currentYear = today.getFullYear();
 
@@ -315,20 +310,19 @@ export function Calendar({
     .reverse()
     .slice(0, 5) as BirthdayEvent[];
   // Whose birthday is today — a gentle prompt for reflection, not an action.
-  const todayMonthDay = todayKey.slice(5);
   const birthdaysToday = people.filter(
-    (p) => p.date && activeGroups.has(p.affiliation) && monthDayOf(p) === todayMonthDay,
+    (p) => activeGroups.has(p.affiliation) && occurrenceInYear(p.date, currentYear) === todayKey,
   );
   // Incomplete birth dates: no date at all, or a month-day with the year still unknown.
   const missing = people.filter((p) => !hasYear(p) && activeGroups.has(p.affiliation));
-  const birthdayPeopleThisYear = people.filter((person) => {
-    if (!person.date || person.died || !activeGroups.has(person.affiliation)) return false;
-    const date = `${currentYear}-${monthDayOf(person)}`;
-    return !hasYear(person) || date >= person.date;
-  });
+  const birthdayPeopleThisYear = people.filter((person) =>
+    !person.died && activeGroups.has(person.affiliation) &&
+    occurrenceInYear(person.date, currentYear)
+  );
   const birthdaysCelebratedThisYear =
-    birthdayPeopleThisYear.filter((person) => `${currentYear}-${monthDayOf(person)}` <= todayKey)
-      .length;
+    birthdayPeopleThisYear.filter((person) =>
+      occurrenceInYear(person.date, currentYear)! <= todayKey
+    ).length;
   const birthdaysRemainingThisYear = Math.max(
     birthdayPeopleThisYear.length - birthdaysCelebratedThisYear,
     0,
@@ -346,24 +340,15 @@ export function Calendar({
     };
     for (const person of people) {
       if (!activeGroups.has(person.affiliation)) continue;
-      if (person.date && !person.died) {
-        const md = monthDayOf(person);
-        const date = `${currentYear}-${md}`;
-        if (!hasYear(person) || date >= person.date) add(date, `🎂 ${person.name}`);
-      }
-      if (person.died) {
-        const diedMd = person.died.slice(5);
-        const date = `${currentYear}-${diedMd}`;
-        if (date >= person.died) add(date, t("calendar.inMemoryOf", { name: person.name }));
-      }
+      const birthday = occurrenceInYear(person.date, currentYear);
+      if (birthday && !person.died) add(birthday, `🎂 ${person.name}`);
+      const remembrance = occurrenceInYear(person.died, currentYear);
+      if (remembrance) add(remembrance, t("calendar.inMemoryOf", { name: person.name }));
     }
     for (const occasion of occasions) {
       if (!occasion.groups.some((group) => activeGroups.has(group))) continue;
-      const hasYr = occasion.date.length === 10;
-      const md = hasYr ? occasion.date.slice(5) : occasion.date;
-      const date = `${currentYear}-${md}`;
-      if (hasYr && date < occasion.date) continue;
-      add(date, occasion.title);
+      const date = occurrenceInYear(occasion.date, currentYear);
+      if (date) add(date, occasion.title);
     }
     return map;
   }, [people, occasions, activeGroups, currentYear]);
@@ -483,7 +468,7 @@ export function Calendar({
   }
 
   function showPersonInTimeline(person: ViewPerson) {
-    const next = nextBirthdayDate(person, currentYear, todayKey);
+    const next = nextOccurrence(person.date, todayKey);
     if (!next) return;
     const targetYear = Number(next.slice(0, 4));
     const targetMonth = Number(next.slice(5, 7)) - 1;
@@ -498,7 +483,7 @@ export function Calendar({
   useEffect(() => {
     const person = pendingScrollToPerson.current;
     if (!person || selectedPerson) return;
-    const next = nextBirthdayDate(person, currentYear, todayKey);
+    const next = nextOccurrence(person.date, todayKey);
     if (!next) return;
     const target = document.querySelector(`#event-${person.id}-${next}`) ||
       document.querySelector(`#day-${next}`);

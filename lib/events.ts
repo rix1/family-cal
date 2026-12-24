@@ -1,5 +1,5 @@
-import type { CalEvent, Country, EventKind, FamilyEvent, Person } from "./model.ts";
-import { slug, splitDate } from "./dates.ts";
+import type { CalEvent, Country, EventKind, FamilyEvent, PartialDate, Person } from "./model.ts";
+import { compactDate, occurrenceInYear, osloToday, slug, splitDate } from "./dates.ts";
 import { eventKindLabels } from "./family_events.ts";
 import { holidaysForYears } from "./holidays.ts";
 
@@ -23,29 +23,80 @@ export const reminderDefaults: Record<string, string[]> = {
 /** Anchor year for recurring events whose real year is unknown. */
 const UNKNOWN_YEAR_ANCHOR = 1900;
 
+/** Inclusive range of years that explicitly dated entries are written out for. */
+export interface YearWindow {
+  startYear: number;
+  endYear: number;
+}
+
+const LEAP_DAY_YEARS_BACK = 1;
+const LEAP_DAY_YEARS_AHEAD = 10;
+
+/** The years 29 February entries are written out for, around `now`. */
+export function leapDayWindow(now = new Date()): YearWindow {
+  const { year } = osloToday(now);
+  return { startYear: year - LEAP_DAY_YEARS_BACK, endYear: year + LEAP_DAY_YEARS_AHEAD };
+}
+
 /**
- * Birthday events (recurring yearly). Summaries deliberately omit the age: a
+ * The entries for one yearly date: normally a single recurring event.
+ *
+ * 29 February can't be one. By the standard a plain yearly rule skips ordinary
+ * years, and what could say "28 February then" (`BYMONTHDAY=-1`, or a list of
+ * `RDATE`s) is a corner of it that calendar apps support unevenly. So each year
+ * becomes an ordinary dated entry, the way holidays already are, over
+ * a window that moves along as the app refreshes its subscription. The entry on
+ * the original date keeps the UID the recurring event had.
+ */
+function yearlyEntries(
+  id: string,
+  date: PartialDate | null,
+  entry: Omit<CalEvent, "uid" | "start" | "recurring">,
+  leapDays: YearWindow,
+): CalEvent[] {
+  const parts = splitDate(date);
+  if (!parts) return [];
+  const { year, month, day } = parts;
+  const uid = `${id}@family-cal`;
+  if (month !== 2 || day !== 29) {
+    const start = { year: year ?? UNKNOWN_YEAR_ANCHOR, month, day };
+    return [{ uid, ...entry, start, recurring: true }];
+  }
+
+  const out: CalEvent[] = [];
+  if (year !== null) {
+    out.push({ uid, ...entry, start: { year, month, day }, recurring: false });
+  }
+  for (let y = leapDays.startYear; y <= leapDays.endYear; y++) {
+    const occurrence = splitDate(occurrenceInYear(date, y));
+    if (!occurrence || y === year) continue;
+    // A "." never occurs in a generated id, so this can't match another entry's UID.
+    out.push({
+      uid: `${id}.${y}@family-cal`,
+      ...entry,
+      start: { year: y, month: occurrence.month, day: occurrence.day },
+      recurring: false,
+    });
+  }
+  return out;
+}
+
+/**
+ * Birthday events (yearly). Summaries deliberately omit the age: a
  * single RRULE event has one title for all years, and age changes annually —
  * the rich web view computes age/"would have turned". Deceased people get a
  * memorial-flavored title instead of being dropped.
  */
-export function birthdayEvents(people: Person[]): CalEvent[] {
-  const events: CalEvent[] = [];
-  for (const person of people) {
-    const parts = splitDate(person.born);
-    if (!parts) continue;
+export function birthdayEvents(people: Person[], leapDays = leapDayWindow()): CalEvent[] {
+  return people.flatMap((person) => {
     const deceased = Boolean(person.died);
-    events.push({
-      uid: `bday-${person.id}@family-cal`,
+    return yearlyEntries(`bday-${person.id}`, person.born, {
       summary: deceased ? `🕯️ ${person.name} (birthday)` : `🎂 ${person.name}`,
       description: person.notes || undefined,
-      start: { year: parts.year ?? UNKNOWN_YEAR_ANCHOR, month: parts.month, day: parts.day },
-      recurring: true,
       reminders: deceased ? [] : reminderDefaults.birthday,
       categories: ["Birthday"],
-    });
-  }
-  return events;
+    }, leapDays);
+  });
 }
 
 /* Feed/export titles keep a type prefix so events stay recognizable inside
@@ -57,43 +108,29 @@ const OCCASION_ICONS: Record<EventKind, string> = {
   other: "🎉",
 };
 
-/** Explicit life events (weddings, baptisms, ...), all recurring yearly. */
-export function occasionEvents(events: FamilyEvent[]): CalEvent[] {
-  const out: CalEvent[] = [];
-  for (const event of events) {
-    const parts = splitDate(event.date);
-    if (!parts) continue;
-    out.push({
-      uid: `event-${event.id}@family-cal`,
+/** Explicit life events (weddings, baptisms, ...), all yearly. */
+export function occasionEvents(events: FamilyEvent[], leapDays = leapDayWindow()): CalEvent[] {
+  return events.flatMap((event) =>
+    yearlyEntries(`event-${event.id}`, event.date, {
       summary: `${OCCASION_ICONS[event.kind]} ${event.title} (${
         eventKindLabels[event.kind].toLowerCase()
       })`,
       description: event.notes || undefined,
-      start: { year: parts.year ?? UNKNOWN_YEAR_ANCHOR, month: parts.month, day: parts.day },
-      recurring: true,
       reminders: reminderDefaults.occasion,
       categories: [eventKindLabels[event.kind]],
-    });
-  }
-  return out;
+    }, leapDays)
+  );
 }
 
-/** Death-anniversary remembrances (recurring yearly), one per person with a death date. */
-export function memorialEvents(people: Person[]): CalEvent[] {
-  const events: CalEvent[] = [];
-  for (const person of people) {
-    const parts = splitDate(person.died);
-    if (!parts) continue;
-    events.push({
-      uid: `memorial-${person.id}@family-cal`,
+/** Death-anniversary remembrances (yearly), one per person with a death date. */
+export function memorialEvents(people: Person[], leapDays = leapDayWindow()): CalEvent[] {
+  return people.flatMap((person) =>
+    yearlyEntries(`memorial-${person.id}`, person.died, {
       summary: `🕯️ In memory of ${person.name}`,
-      start: { year: parts.year ?? UNKNOWN_YEAR_ANCHOR, month: parts.month, day: parts.day },
-      recurring: true,
       reminders: reminderDefaults.memorial,
       categories: ["Remembrance"],
-    });
-  }
-  return events;
+    }, leapDays)
+  );
 }
 
 /**
@@ -107,11 +144,8 @@ export function holidayEvents(
 ): CalEvent[] {
   return holidaysForYears(startYear, endYear, countries).map((h) => {
     const flags = h.countries.map((c) => FLAGS[c]).join("");
-    const date = `${h.date.year}${String(h.date.month).padStart(2, "0")}${
-      String(h.date.day).padStart(2, "0")
-    }`;
     return {
-      uid: `holiday-${date}-${slug(h.name)}@family-cal`,
+      uid: `holiday-${compactDate(h.date)}-${slug(h.name)}@family-cal`,
       summary: `${flags} ${h.name}`,
       start: h.date,
       recurring: false,

@@ -7,6 +7,8 @@ const encoder = new TextEncoder();
 Deno.test("escapeText escapes per RFC 5545", () => {
   assertEquals(escapeText("a,b;c\\d"), "a\\,b\\;c\\\\d");
   assertEquals(escapeText("line1\nline2"), "line1\\nline2");
+  assertEquals(escapeText("a\r\nb\rc"), "a\\nb\\nc");
+  assertEquals(escapeText("a\u0000b\u000bc\td"), "abc\td");
 });
 
 Deno.test("foldLine keeps short lines and folds long ones at <=75 octets", () => {
@@ -62,4 +64,19 @@ Deno.test("toICalendar emits a valid skeleton with RRULE and VALARM", () => {
   const count = (s: string) => (ics.match(new RegExp(s, "g")) ?? []).length;
   assertEquals(count("BEGIN:VEVENT"), count("END:VEVENT"));
   assertEquals(count("BEGIN:VALARM"), count("END:VALARM"));
+});
+
+Deno.test("a UID stays on its own line, and a normal one is written as it is", () => {
+  const uidLines = (uid: string) =>
+    toICalendar([{
+      uid,
+      summary: "x",
+      start: { year: 2026, month: 1, day: 1 },
+      recurring: false,
+      reminders: [],
+    }], { calName: "Test" }).split("\r\n").filter((line) => /^(UID|X-)/.test(line)).slice(1);
+
+  assertEquals(uidLines("bday-aase-1a2b3c4d@family-cal"), ["UID:bday-aase-1a2b3c4d@family-cal"]);
+  assertEquals(uidLines("bday-nyfødt@family-cal"), ["UID:bday-nyfødt@family-cal"]);
+  assertEquals(uidLines("bday-a\r\nX-B:1@family-cal"), ["UID:bday-a\\nX-B:1@family-cal"]);
 });

@@ -157,6 +157,55 @@ Deno.test("birthdays for a month: filtering, order, ages, unknown years, decease
   assertEquals(birthdaysForMonth(PEOPLE, JUNE, []), []);
 });
 
+Deno.test("29 February is listed on the 28th in ordinary years, and only in February", () => {
+  const FEB = { year: 2027, month: 2 };
+  const base = { notes: "", affiliation: "berg-siden" };
+  const people: Person[] = [
+    { ...base, id: "a", name: "Astrid", born: "2000-02-29", died: null },
+    { ...base, id: "b", name: "Odd", born: "02-29", died: "2020-02-29" },
+  ];
+  assertEquals(birthdaysForMonth(people, FEB, ALL).map((b) => [b.day, b.age]), [
+    [28, 27],
+    [28, null],
+  ]);
+  assertEquals(birthdaysForMonth(people, { year: 2028, month: 2 }, ALL).map((b) => b.day), [
+    29,
+    29,
+  ]);
+  // Exactly one issue a year has them.
+  for (const year of [2027, 2028]) {
+    const months = Array.from({ length: 12 }, (_, i) => i + 1)
+      .flatMap((month) => birthdaysForMonth(people, { year, month }, ALL).map(() => month));
+    assertEquals(months, [2, 2]);
+  }
+
+  const body = buildBody(
+    FEB,
+    birthdaysForMonth(people, FEB, ALL),
+    monthRemembrances(people, FEB, ALL),
+  );
+  // The date of a death is history, not this year's calendar.
+  assertStringIncludes(body, "7 år siden Odd forlot oss (29. feb 2020)");
+  assertStringIncludes(body, "- **28. februar** – Astrid fyller 27 år");
+  assertStringIncludes(body, "- **28. februar** – til minne om Odd");
+});
+
+Deno.test("a newborn has a birthday without turning zero, and isn't listed before birth", () => {
+  const baby: Person = {
+    id: "c",
+    name: "Emil",
+    born: "2026-06-10",
+    died: null,
+    affiliation: "berg-siden",
+    notes: "",
+  };
+  assertStringIncludes(
+    buildBody(JUNE, birthdaysForMonth([baby], JUNE, ALL)),
+    "- **10. juni** – Emil har bursdag",
+  );
+  assertEquals(birthdaysForMonth([baby], { year: 2025, month: 6 }, ALL), []);
+});
+
 const REMEMBERED: Person[] = [
   {
     id: "farfar",

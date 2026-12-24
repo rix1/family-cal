@@ -24,7 +24,7 @@ function ctx(
   params: Record<string, string> = {},
 ) {
   const req = new Request(url, init);
-  return { req, url: new URL(req.url), params } as never;
+  return { req, url: new URL(req.url), params, state: { locale: "nb" } } as never;
 }
 
 function routeTest(name: string, fn: () => void | Promise<void>) {
@@ -127,6 +127,34 @@ routeTest("a typed new branch is created once and matched case-insensitively", a
     affiliation: `${NEW_BRANCH_PREFIX}${existing.label}`,
   });
   assertEquals((await reuse.json()).person.affiliation, existing.key);
+});
+
+routeTest("branch names with æ, ø and å stay apart, and existing keys never change", async () => {
+  const store = await getStore();
+  // Keys made before Norwegian letters were spelled out.
+  await store.setGroups([
+    { key: "b", label: "Bø", color: "blue" },
+    { key: "s-rlandet", label: "Sørlandet", color: "rose" },
+  ]);
+  const branchFor = async (label: string) => {
+    const res = await putPerson("view-dk", {
+      name: "Astrid",
+      affiliation: `${NEW_BRANCH_PREFIX}${label}`,
+    });
+    return (await res.json()).person.affiliation;
+  };
+
+  assertEquals(await branchFor("bø"), "b");
+  assertEquals(await branchFor("SØRLANDET"), "s-rlandet");
+  assertEquals(await branchFor("Bå"), "baa");
+  // "B" would slug to the key "Bø" already has; it is a different branch.
+  assertEquals(await branchFor("B"), "b-2");
+  assertEquals((await store.listGroups()).map((g) => `${g.key}:${g.label}`), [
+    "b:Bø",
+    "s-rlandet:Sørlandet",
+    "baa:Bå",
+    "b-2:B",
+  ]);
 });
 
 routeTest("events cannot target personal lists", async () => {

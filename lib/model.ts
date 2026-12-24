@@ -8,16 +8,16 @@
  */
 
 /**
- * A date string: full ISO `YYYY-MM-DD`, or `null` if unknown. Writes no
- * longer accept year-less `MM-DD` values; readers stay tolerant of them in
- * case old data resurfaces (imports, backups).
+ * A calendar date: `YYYY-MM-DD`, or `MM-DD` when the year is unknown. Only a
+ * birth date may be saved without its year; readers accept it everywhere. Read
+ * one with `splitDate` or `occurrenceInYear` (lib/dates.ts), not by slicing.
  */
 export type PartialDate = string;
 
 export interface Person {
   id: string;
   name: string;
-  /** Birth date: `YYYY-MM-DD`, or null when unknown. */
+  /** Birth date: `YYYY-MM-DD`, `MM-DD` when the year is unknown, or null. */
   born: PartialDate | null;
   /** Death date: `YYYY-MM-DD` or null. Drives "in memory" + remembrance. */
   died: PartialDate | null;

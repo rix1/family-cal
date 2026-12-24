@@ -33,7 +33,7 @@ function ctx(
   params: Record<string, string> = {},
 ) {
   const req = new Request(url, init);
-  return { req, url: new URL(req.url), params } as never;
+  return { req, url: new URL(req.url), params, state: { locale: "nb" } } as never;
 }
 
 function routeTest(name: string, fn: () => void | Promise<void>) {
@@ -194,7 +194,7 @@ routeTest("POST /api/people rejects invalid dates with 400", async () => {
   );
   assertEquals(res.status, 400);
   const body = await res.json();
-  assert(typeof body.error === "string");
+  assertEquals(body.error, t("validation.date.incomplete"));
 });
 
 routeTest("PATCH /api/people updates one person for admin tokens", async () => {

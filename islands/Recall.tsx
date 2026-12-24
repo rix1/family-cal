@@ -1,4 +1,4 @@
-import { localizedMonthNames } from "@/lib/dates.ts";
+import { localizedMonthNames, osloToday, splitDate } from "@/lib/dates.ts";
 import { dateLocale, t } from "@/lib/i18n.ts";
 import type { ViewPerson } from "@/lib/view_data.ts";
 import type { ComponentChildren } from "preact";
@@ -66,13 +66,6 @@ function formatDay(m: number, d: number): string {
     dayFormatters.set(locale, format);
   }
   return format.format(new Date(2000, m - 1, d));
-}
-
-function partsOf(date: string): { month: number; day: number } | null {
-  if (!date) return null;
-  const md = date.length === 10 ? date.slice(5) : date;
-  if (!/^\d{2}-\d{2}$/.test(md)) return null;
-  return { month: Number(md.slice(0, 2)), day: Number(md.slice(3, 5)) };
 }
 
 function dayLabel(e: Eligible): string {
@@ -251,10 +244,15 @@ function buildMatch(eligible: Eligible[], difficulty: Difficulty): MatchQuestion
   const items: MatchQuestion["items"] = [];
   const seen = new Set<string>();
   for (const e of shuffle(eligible)) {
-    const label = difficulty === "hard" ? fullLabel(e) : dayLabel(e);
-    if (seen.has(label)) continue; // each chip must map to exactly one person
-    seen.add(label);
-    items.push({ id: e.person.id, name: e.person.name, label });
+    // Each chip must fit exactly one person, and a date without a year would
+    // also fit anyone else born on that day.
+    if (seen.has(dayLabel(e))) continue;
+    seen.add(dayLabel(e));
+    items.push({
+      id: e.person.id,
+      name: e.person.name,
+      label: difficulty === "hard" ? fullLabel(e) : dayLabel(e),
+    });
     if (items.length === 4) break;
   }
   if (items.length < 3) return null;
@@ -486,15 +484,13 @@ function QuestionView({ q, onResolved }: { q: Question; onResolved: () => void }
 }
 
 export function Recall({ people, calendarUrl }: { people: ViewPerson[]; calendarUrl: string }) {
-  const currentYear = new Date().getFullYear();
+  const currentYear = osloToday().year;
   const eligible = useMemo<Eligible[]>(
     () =>
       people
         .map((person) => {
-          const parts = partsOf(person.date);
-          if (!parts) return null;
-          const year = person.date.length === 10 ? Number(person.date.slice(0, 4)) : null;
-          return { person, month: parts.month, day: parts.day, year };
+          const parts = splitDate(person.date);
+          return parts && { person, ...parts };
         })
         .filter((e): e is Eligible => e !== null),
     [people],

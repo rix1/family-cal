@@ -1,5 +1,13 @@
-import { birthdayEvents, holidayEvents, memorialEvents, reminderDefaults } from "../lib/events.ts";
-import type { Person } from "../lib/model.ts";
+import {
+  birthdayEvents,
+  holidayEvents,
+  leapDayWindow,
+  memorialEvents,
+  occasionEvents,
+  reminderDefaults,
+} from "../lib/events.ts";
+import type { CalEvent, Person } from "../lib/model.ts";
+import { compactDate } from "../lib/dates.ts";
 import { assert, assertEquals } from "./asserts.ts";
 
 const person = (over: Partial<Person>): Person => ({
@@ -56,4 +64,51 @@ Deno.test("holidayEvents: explicit per-year occurrences, not recurring", () => {
   assert(events.some((e) => e.summary.includes("Constitution Day")));
   // Unique UIDs.
   assertEquals(new Set(events.map((e) => e.uid)).size, events.length);
+});
+
+Deno.test("29 February: one dated entry a year, on the 28th in ordinary years", () => {
+  const window = { startYear: 2026, endYear: 2029 };
+  const summarize = (events: CalEvent[]) =>
+    events.map((e) => `${e.uid} ${compactDate(e.start)}${e.recurring ? " yearly" : ""}`);
+
+  const born = birthdayEvents([person({ id: "kari", born: "2000-02-29" })], window);
+  assertEquals(summarize(born), [
+    // The birth itself keeps the UID subscribers already have.
+    "bday-kari@family-cal 20000229",
+    "bday-kari.2026@family-cal 20260228",
+    "bday-kari.2027@family-cal 20270228",
+    "bday-kari.2028@family-cal 20280229",
+    "bday-kari.2029@family-cal 20290228",
+  ]);
+  assert(born.every((e) => e.reminders.length === 1), "every year reminds");
+
+  // Without a year there is no first date to show, only the yearly ones.
+  assertEquals(
+    summarize(birthdayEvents([person({ id: "odd", born: "02-29" })], window)).length,
+    4,
+  );
+  // Nothing before the date itself, and the first year isn't written twice.
+  assertEquals(summarize(memorialEvents([person({ id: "a", died: "2028-02-29" })], window)), [
+    "memorial-a@family-cal 20280229",
+    "memorial-a.2029@family-cal 20290228",
+  ]);
+  const wedding = { kind: "wedding", title: "x", groups: ["no"], notes: "" } as const;
+  assertEquals(
+    summarize(
+      occasionEvents([{ ...wedding, groups: ["no"], id: "w", date: "2028-02-29" }], window),
+    ).length,
+    2,
+  );
+
+  // The 28th itself is an ordinary date.
+  assertEquals(summarize(birthdayEvents([person({ id: "b", born: "2001-02-28" })], window)), [
+    "bday-b@family-cal 20010228 yearly",
+  ]);
+  assertEquals(leapDayWindow(new Date("2026-12-31T23:30:00Z")), { startYear: 2026, endYear: 2037 });
+});
+
+Deno.test("an impossible stored date never reaches the feed", () => {
+  const broken = person({ born: "1950-31-12", died: "2023-02-31" });
+  assertEquals(birthdayEvents([broken]), []);
+  assertEquals(memorialEvents([broken]), []);
 });

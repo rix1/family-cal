@@ -1,3 +1,4 @@
+import { dateKey, osloToday } from "@/lib/dates.ts";
 import { holidayLabel, holidaysForYears } from "@/lib/holidays.ts";
 import { type FamilyEvent, type GroupInfo, isPersonalGroup, type Person } from "@/lib/model.ts";
 import type { Store } from "@/lib/store.ts";
@@ -12,6 +13,7 @@ export interface ViewGroup {
 export interface ViewPerson {
   id: string;
   name: string;
+  /** `YYYY-MM-DD`, `MM-DD` when the birth year is unknown, or "". */
   date: string;
   type: "birthday";
   affiliation: string;
@@ -67,11 +69,9 @@ function peopleToView(people: Person[]): ViewPerson[] {
 }
 
 function holidayWindow(): ViewHoliday[] {
-  const year = new Date().getFullYear();
+  const { year } = osloToday();
   return holidaysForYears(year - 5, year + 50).map((h) => ({
-    date: `${h.date.year}-${String(h.date.month).padStart(2, "0")}-${
-      String(h.date.day).padStart(2, "0")
-    }`,
+    date: dateKey(h.date),
     name: holidayLabel(h),
   }));
 }

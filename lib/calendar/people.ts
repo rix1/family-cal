@@ -1,17 +1,19 @@
-import { ageAtDate } from "@/lib/dates.ts";
+import { ageAtDate, nextOccurrence, splitDate } from "@/lib/dates.ts";
 import type { ViewPerson } from "@/lib/view_data.ts";
 
-export function monthDayOf(person: ViewPerson): string {
-  if (!person.date) return "";
-  return person.date.length === 10 ? person.date.slice(5) : person.date;
+function birthYear(person: ViewPerson): number | null {
+  return splitDate(person.date)?.year ?? null;
 }
 
+/** True when the full birth date is known; the year alone may be missing. */
 export function hasYear(person: ViewPerson): boolean {
-  return Boolean(person.date) && person.date.length === 10;
+  return birthYear(person) !== null;
 }
 
+/** The age a person turns in `year`, or null when the birth year is unknown. */
 export function ageOn(person: ViewPerson, year: number): number | null {
-  return hasYear(person) ? year - Number(person.date.slice(0, 4)) : null;
+  const born = birthYear(person);
+  return born === null ? null : year - born;
 }
 
 export function milestone(age: number | null): string {
@@ -22,29 +24,6 @@ export function milestone(age: number | null): string {
   if (age! > 0 && age! % 10 === 0) return "major";
   if (age! > 0 && age! % 5 === 0) return "minor";
   return "";
-}
-
-export function nextBirthdayDate(
-  person: ViewPerson,
-  currentYear: number,
-  todayKey: string,
-): string | null {
-  const md = monthDayOf(person);
-  if (!md) return null;
-  const thisYear = `${currentYear}-${md}`;
-  if ((!hasYear(person) || thisYear >= person.date) && thisYear >= todayKey) return thisYear;
-  return `${currentYear + 1}-${md}`;
-}
-
-export function nextMemorialDate(
-  person: ViewPerson,
-  currentYear: number,
-  todayKey: string,
-): string | null {
-  if (!person.died) return null;
-  const md = person.died.slice(5);
-  const thisYear = `${currentYear}-${md}`;
-  return thisYear >= todayKey ? thisYear : `${currentYear + 1}-${md}`;
 }
 
 export interface PersonDetail {
@@ -63,11 +42,11 @@ export function personDetail(
   currentYear: number,
   todayKey: string,
 ): PersonDetail {
-  const next = nextBirthdayDate(person, currentYear, todayKey);
-  const nextMemorial = nextMemorialDate(person, currentYear, todayKey);
-  const age = hasYear(person) ? currentYear - Number(person.date.slice(0, 4)) : null;
+  const next = nextOccurrence(person.date, todayKey);
+  const nextMemorial = nextOccurrence(person.died, todayKey);
+  const age = ageOn(person, currentYear);
   const born = person.date || "Unknown";
-  const ageAtDeath = ageAtDate(person.date || null, person.died || null);
+  const ageAtDeath = ageAtDate(person.date, person.died);
   // Incoming backlinks: people whose notes @-mention this person, oldest first.
   const id = person.id.toLowerCase();
   const mentionedBy = people
@@ -82,7 +61,7 @@ export function personDetail(
     })
     .map((p) => ({
       person: p,
-      age: hasYear(p) ? currentYear - Number(p.date.slice(0, 4)) : null,
+      age: ageOn(p, currentYear),
     }))
     .sort((a, b) =>
       (b.age ?? -Infinity) - (a.age ?? -Infinity) ||

@@ -97,7 +97,7 @@ export function familyStats(
     totalPeople: people.length,
     living: living.length,
     inMemory: people.length - living.length,
-    birthDatesKnown: people.filter((p) => p.born?.length === 10).length,
+    birthDatesKnown: people.filter((p) => splitDate(p.born)?.year != null).length,
     averageAge,
     oldest: ages[0] ?? null,
     youngest: ages.at(-1) ?? null,

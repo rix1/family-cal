@@ -1,4 +1,4 @@
-import { assert, assertEquals, assertRejects, assertThrows } from "jsr:@std/assert";
+import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
 import { addEvent, normalizeEvent } from "@/lib/family_events.ts";
 import { occasionEvents } from "@/lib/events.ts";
 import { ValidationError } from "@/lib/people.ts";

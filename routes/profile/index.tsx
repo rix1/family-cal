@@ -2,6 +2,7 @@ import { AppHeader } from "@/components/AppHeader.tsx";
 import { GroupPicker } from "@/components/GroupPicker.tsx";
 import { CopyButton } from "@/islands/CopyButton.tsx";
 import { PasskeyButton } from "@/islands/PasskeyButton.tsx";
+import { UnsavedChoices } from "@/islands/UnsavedChoices.tsx";
 import { accessibleKeys, visibleGroups } from "@/lib/access.ts";
 import { relativeTime } from "@/lib/dates.ts";
 import { getStore } from "@/lib/db.ts";
@@ -322,6 +323,7 @@ export default define.page<typeof handlers>(({ data }) => {
               <button type="submit" class="btn btn-primary justify-self-start">
                 {t("profile.groups.save")}
               </button>
+              <UnsavedChoices />
             </form>
 
             {data.ownList && (

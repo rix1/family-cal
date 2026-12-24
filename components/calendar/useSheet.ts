@@ -1,5 +1,6 @@
 import type { ViewEvent, ViewPerson } from "@/lib/view_data.ts";
 import { TODAY_HEADING_ID } from "@/components/calendar/Today.tsx";
+import { BackButton } from "@/lib/calendar/back_button.ts";
 import type { RefObject } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 
@@ -31,7 +32,7 @@ const CLOSE_MS = 190; // the slide-out in styles.css
 
 /**
  * The slide-over's life cycle: enter and exit animation, scroll lock, Escape,
- * and handing focus back to whatever opened it. Deleting someone also removes
+ * the phone's back button, and handing focus back to whatever opened it. Deleting someone also removes
  * the card that opened them; then it goes to the button that takes it back, or
  * to the heading above where the card was.
  */
@@ -61,6 +62,7 @@ export function useSheet({ undoButton }: { undoButton: RefObject<HTMLButtonEleme
     // back there in the end.
     if (!view) place.current = currentPlace();
     setView(next);
+    backButton.current?.opened();
   }
 
   function close() {
@@ -103,6 +105,16 @@ export function useSheet({ undoButton }: { undoButton: RefObject<HTMLButtonEleme
     return true;
   }
 
+  const backButton = useRef<BackButton | null>(null);
+  useEffect(() => {
+    // `leave` uses only what stays the same from one render to the next.
+    const button = backButton.current = new BackButton(history, leave);
+    const onPopState = ({ state }: PopStateEvent) => button.moved(state);
+    globalThis.addEventListener("popstate", onPopState);
+    button.start();
+    return () => globalThis.removeEventListener("popstate", onPopState);
+  }, []);
+
   const shown = view !== null;
   useEffect(() => {
     if (!shown) return;
@@ -122,6 +134,7 @@ export function useSheet({ undoButton }: { undoButton: RefObject<HTMLButtonEleme
       cancelAnimationFrame(raf);
       document.body.style.overflow = previousOverflow;
       globalThis.removeEventListener("keydown", onKeyDown);
+      backButton.current?.closed();
       if (place.current?.opener.isConnected === false && undoButton.current) {
         undoButton.current.focus();
       } else returnFocus();

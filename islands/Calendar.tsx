@@ -96,7 +96,8 @@ export function Calendar({
   const [listView, setListView] = useState<ListView>("calendar");
   const [notice, setNotice] = useState<Notice | null>(null);
   const searchInput = useRef<HTMLInputElement | null>(null);
-  const sheet = useSheet();
+  const undoButton = useRef<HTMLButtonElement | null>(null);
+  const sheet = useSheet({ undoButton });
   const timeline = useTimelineWindow();
 
   // Phones keep a page open for days. Coming back to it on a new day must not
@@ -123,8 +124,14 @@ export function Calendar({
   );
   const [activeTypes, setActiveTypes] = useState(() => new Set(allTypes.filter(shownByDefault)));
   const [activeGroups, setActiveGroups] = useState(() => new Set(followedGroups));
+  // The first wedding in the family, or one that came back with "Angre", has to
+  // show without anyone finding it in the filter.
+  const knownTypes = useRef(new Set(allTypes));
   useEffect(() => {
-    setActiveTypes((current) => retainAvailable(current, allTypes));
+    const added = allTypes.filter((type) => !knownTypes.current.has(type));
+    if (!added.length) return;
+    for (const type of added) knownTypes.current.add(type);
+    setActiveTypes((current) => new Set([...current, ...added.filter(shownByDefault)]));
   }, [allTypes]);
   useEffect(() => {
     setActiveGroups((current) => retainAvailable(current, Object.keys(groups)));
@@ -173,9 +180,14 @@ export function Calendar({
   const searching = query.trim() !== "";
   const showingTimeline = !searching && listView === "calendar";
 
+  function takeAwayNotice() {
+    // The button to undo goes with it, and must not take the focus along.
+    if (undoButton.current && undoButton.current === document.activeElement) sheet.returnFocus();
+    setNotice(null);
+  }
   useEffect(() => {
     if (!notice) return;
-    const timer = setTimeout(() => setNotice(null), noticeMs(notice));
+    const timer = setTimeout(takeAwayNotice, noticeMs(notice));
     return () => clearTimeout(timer);
   }, [notice]);
 
@@ -205,7 +217,7 @@ export function Calendar({
   }
 
   async function undoChange(kind: RecordKind, id: string, change: number) {
-    setNotice(null); // so a second press can't undo twice
+    takeAwayNotice(); // so a second press can't undo twice
     const sent = await sendJson<{ record: unknown; missed: string[]; people?: ViewPerson[] }>(
       "/api/changes",
       "POST",
@@ -227,6 +239,10 @@ export function Calendar({
       message: missed.length
         ? t("changes.undonePartly", { names: namesOf(missed, now ?? []) })
         : t("changes.undone"),
+    });
+    // Undoing something that was added removes its card, which may have had focus.
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) sheet.returnFocus();
     });
   }
 
@@ -542,7 +558,7 @@ export function Calendar({
 
       <ActionBar onAdd={openAdd} onToday={goToToday} />
 
-      <NoticeToast notice={notice} class="bottom-20 sm:bottom-4" />
+      <NoticeToast notice={notice} undoButton={undoButton} class="bottom-20 sm:bottom-4" />
     </>
   );
 }

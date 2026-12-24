@@ -23,6 +23,7 @@ function changesOf(url: URL): { kind: RecordKind; id: string } | undefined {
 
 /** Why an undo was refused, by the name it has in the address it returns to. */
 const REFUSED = new Map([
+  ["branch", "changes.error.branch"],
   ["newer", "changes.error.newer"],
   ["notFound", "changes.error.notFound"],
 ]);
@@ -66,7 +67,7 @@ export const handlers = define.handlers({
       kept = missed;
     } catch (error) {
       if (!(error instanceof ValidationError)) throw error;
-      result = error.key === "changes.error.newer" ? "newer" : "notFound";
+      result = [...REFUSED].find(([, key]) => key === error.key)?.[0] ?? "notFound";
     }
     const query = new URLSearchParams(ctx.url.search);
     query.set("undo", result);

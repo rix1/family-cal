@@ -7,7 +7,7 @@ import { getStore } from "@/lib/db.ts";
 import { addEvent, deleteEvent, eventKindLabels } from "@/lib/family_events.ts";
 import { undoChange } from "@/lib/history.ts";
 import { EVENT_KINDS } from "@/lib/model.ts";
-import { ValidationError } from "@/lib/people.ts";
+import { ValidationError, validationMessage } from "@/lib/validation.ts";
 import { MentionTextarea } from "@/islands/MentionTextarea.tsx";
 import { Toast } from "@/islands/Toast.tsx";
 import { define } from "@/utils.ts";
@@ -70,7 +70,7 @@ export const handlers = define.handlers({
         await undoChange(store, { kind: "event", id, number }, viewer, { anyBranch: true });
       } catch (error) {
         if (!(error instanceof ValidationError)) throw error;
-        throw new HttpError(404, "The event can't be brought back; it was changed since.");
+        throw new HttpError(404, validationMessage(error, "en"));
       }
       return new Response(null, {
         status: 303,

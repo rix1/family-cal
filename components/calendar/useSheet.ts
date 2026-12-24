@@ -1,4 +1,6 @@
 import type { ViewEvent, ViewPerson } from "@/lib/view_data.ts";
+import { TODAY_HEADING_ID } from "@/components/calendar/Today.tsx";
+import type { RefObject } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 /** What the slide-over shows. Going from one to another swaps its body in place. */
@@ -11,18 +13,34 @@ export type SheetView =
   | { kind: "add-person" }
   | { kind: "add-event" };
 
+/** Where the reader was on the page when the sheet opened. */
+interface Place {
+  opener: HTMLElement;
+  /** The heading above the opener, for when the opener itself is gone. */
+  heading: HTMLElement | null;
+}
+
+function currentPlace(): Place | null {
+  const opener = document.activeElement;
+  // Safari gives a clicked button no focus, so there may be no place to keep.
+  if (!(opener instanceof HTMLElement) || opener === document.body) return null;
+  return { opener, heading: opener.closest("section")?.querySelector("h1, h2") ?? null };
+}
+
 const CLOSE_MS = 190; // the slide-out in styles.css
 
 /**
  * The slide-over's life cycle: enter and exit animation, scroll lock, Escape,
- * and handing focus back to whatever opened it.
+ * and handing focus back to whatever opened it. Deleting someone also removes
+ * the card that opened them; then it goes to the button that takes it back, or
+ * to the heading above where the card was.
  */
-export function useSheet() {
+export function useSheet({ undoButton }: { undoButton: RefObject<HTMLButtonElement> }) {
   const [view, setView] = useState<SheetView | null>(null);
   const [open, setOpen] = useState(false);
   const [closing, setClosing] = useState(false);
   const closeButton = useRef<HTMLButtonElement | null>(null);
-  const trigger = useRef<HTMLElement | null>(null);
+  const place = useRef<Place | null>(null);
   const timer = useRef<number | null>(null);
 
   function show(next: SheetView) {
@@ -33,13 +51,9 @@ export function useSheet() {
       setClosing(false);
       setOpen(true);
     }
-    // Moving on from an open sheet keeps the original trigger, so focus lands
+    // Moving on from an open sheet keeps the original place, so focus lands
     // back there in the end.
-    if (!view) {
-      trigger.current = document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    }
+    if (!view) place.current = currentPlace();
     setView(next);
   }
 
@@ -52,6 +66,17 @@ export function useSheet() {
       setView(null);
       setClosing(false);
     }, CLOSE_MS);
+  }
+
+  /** Put focus where the reader was, for when what has it is about to go away. */
+  function returnFocus() {
+    if (closeButton.current?.isConnected) return closeButton.current.focus();
+    if (!place.current) return;
+    const { opener, heading } = place.current;
+    const target = [opener, heading, document.getElementById(TODAY_HEADING_ID)]
+      .find((element) => element?.isConnected);
+    if (target && target !== opener) target.tabIndex = -1; // headings take no focus otherwise
+    target?.focus({ preventScroll: true });
   }
 
   const shown = view !== null;
@@ -73,7 +98,9 @@ export function useSheet() {
       cancelAnimationFrame(raf);
       document.body.style.overflow = previousOverflow;
       globalThis.removeEventListener("keydown", onKeyDown);
-      trigger.current?.focus({ preventScroll: true });
+      if (place.current?.opener.isConnected === false && undoButton.current) {
+        undoButton.current.focus();
+      } else returnFocus();
     };
   }, [shown]);
 
@@ -81,5 +108,5 @@ export function useSheet() {
     if (timer.current !== null) clearTimeout(timer.current);
   }, []);
 
-  return { view, open, closing, show, close, closeButton };
+  return { view, open, closing, show, close, closeButton, returnFocus };
 }

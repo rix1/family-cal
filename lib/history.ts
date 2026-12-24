@@ -236,13 +236,31 @@ export interface Undone {
 /**
  * Take back change number `number` of a record, and the rest of the save it was
  * part of. Throws `ValidationError` when something newer has been saved since,
- * or when `viewer` has no access to what was there before or after it.
+ * when `viewer` has no access to what was there before or after it, or when
+ * the branch it would go back to is no longer there.
  */
 export async function undoChange(
   store: Store,
-  { kind, id, number }: { kind: RecordKind; id: string; number: number },
+  change: { kind: RecordKind; id: string; number: number },
   viewer: Viewer,
   scope: EditScope = {},
+): Promise<Undone> {
+  try {
+    return await undo(store, change, viewer, scope);
+  } catch (error) {
+    if (!(error instanceof ValidationError) || error.key !== "validation.branchUnknown") {
+      throw error;
+    }
+    // "Reload the page" is advice for a form, and wouldn't help here.
+    throw new ValidationError(error.message, { key: "changes.error.branch" });
+  }
+}
+
+async function undo(
+  store: Store,
+  { kind, id, number }: { kind: RecordKind; id: string; number: number },
+  viewer: Viewer,
+  scope: EditScope,
 ): Promise<Undone> {
   const history = await History.read(store, viewer, scope);
   const asked = history.of(kind, id).find((change) => change.number === number);

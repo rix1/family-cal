@@ -1,4 +1,4 @@
-import type { ComponentChildren } from "preact";
+import type { ComponentChildren, Ref } from "preact";
 
 export interface Notice {
   message: ComponentChildren;
@@ -13,8 +13,9 @@ export function noticeMs(notice: Notice): number {
 }
 
 /** A short message at the bottom of the page, with a button to undo what it says. */
-export function NoticeToast({ notice, class: position = "bottom-4" }: {
+export function NoticeToast({ notice, undoButton, class: position = "bottom-4" }: {
   notice: Notice | null;
+  undoButton?: Ref<HTMLButtonElement>;
   /** Where it sits above the bottom edge. */
   class?: string;
 }) {
@@ -28,7 +29,7 @@ export function NoticeToast({ notice, class: position = "bottom-4" }: {
     >
       <span>{notice?.message}</span>
       {notice?.undo && (
-        <button type="button" class="toast-action" onClick={notice.undo.run}>
+        <button ref={undoButton} type="button" class="toast-action" onClick={notice.undo.run}>
           {notice.undo.label}
         </button>
       )}

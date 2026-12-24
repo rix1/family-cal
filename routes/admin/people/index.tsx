@@ -5,7 +5,7 @@ import { adminDenied, adminViewer } from "@/lib/admin_auth.ts";
 import { othersPrivateKeys } from "@/lib/access.ts";
 import { getStore } from "@/lib/db.ts";
 import { deletedPeople, erasePerson, undoChange } from "@/lib/history.ts";
-import { ValidationError } from "@/lib/people.ts";
+import { ValidationError, validationMessage } from "@/lib/validation.ts";
 import { Toast } from "@/islands/Toast.tsx";
 import { visiblePeople } from "@/lib/relations.ts";
 import { define } from "@/utils.ts";
@@ -55,7 +55,12 @@ export const handlers = define.handlers({
       }
     } catch (error) {
       if (error instanceof ValidationError) {
-        throw new HttpError(404, "That person is no longer in the list of deleted people.");
+        throw new HttpError(
+          404,
+          error.key
+            ? validationMessage(error, "en")
+            : "That person is no longer in the list of deleted people.",
+        );
       }
       throw error;
     }

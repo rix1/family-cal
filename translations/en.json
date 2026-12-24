@@ -111,6 +111,7 @@
   "changes.did.deleted": "{actor} deleted {name}",
   "changes.did.updated": "{actor} changed {name}",
   "changes.empty": "not filled in",
+  "changes.error.branch": "This can't be undone now. The branch it belonged to is gone or being merged into another.",
   "changes.error.newer": "Something was changed after this, so it can't be undone now.",
   "changes.error.notFound": "This can't be undone any more.",
   "changes.field.affiliation": "Branch",

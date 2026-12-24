@@ -111,6 +111,7 @@
   "changes.did.deleted": "{actor} slettet {name}",
   "changes.did.updated": "{actor} endret {name}",
   "changes.empty": "ikke fylt ut",
+  "changes.error.branch": "Dette kan ikke angres nå. Grenen det hørte til, er borte eller blir slått sammen med en annen.",
   "changes.error.newer": "Noe er endret etter dette, så det kan ikke angres nå.",
   "changes.error.notFound": "Dette kan ikke angres lenger.",
   "changes.field.affiliation": "Gren",

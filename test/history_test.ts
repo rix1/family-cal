@@ -136,6 +136,28 @@ Deno.test("undo says so when something newer has been saved", async () => {
   assertEquals((await store.listChanges({ kind: "person", id: "emil" })).length, 3);
 });
 
+Deno.test("undo says so when the branch it goes back to is on its way out", async () => {
+  const store = await setup();
+  await deletePerson(store, "emil", KARI);
+  const wedding = {
+    kind: "wedding",
+    title: "Bryllup",
+    date: "2001-06-02",
+    groups: [EMIL.affiliation],
+  };
+  const { record: event } = await addEvent(store, wedding, KARI);
+  await deleteEvent(store, event.id, KARI);
+  await store.setGroups(
+    GROUPS.map((group) =>
+      group.key === EMIL.affiliation ? { ...group, closing: { into: "dk" } } : group
+    ),
+  );
+  const undoes = [person("emil", 1), { kind: "event" as const, id: event.id, number: 2 }];
+  for (const change of undoes) {
+    assertEquals(await refusal(() => undoChange(store, change, KARI)), "changes.error.branch");
+  }
+});
+
 Deno.test("two people editing different things both keep their work", async () => {
   const store = await setup();
   await Promise.all([
@@ -626,6 +648,22 @@ Deno.test("pages: recent changes for members, deleted people for admins", async 
       location(await page(POST, path, "odd", { kind: "person", id: "halvor", change: "1" }))
         ?.endsWith("undo=notFound"),
     );
+
+    const branches = await store.listGroups();
+    await deletePerson(store, "emil", KARI);
+    await store.setGroups(
+      branches.map((group) =>
+        group.key === EMIL.affiliation ? { ...group, closing: { into: null } } : group
+      ),
+    );
+    const refused = location(await page(POST, path, "odd", { ...undo, change: "4" }))!;
+    assert(refused.endsWith("undo=branch"));
+    assertEquals(
+      data(await page(GET, refused, "odd")).result,
+      "Dette kan ikke angres nå. Grenen det hørte til, er borte eller blir slått sammen med en annen.",
+    );
+    await store.setGroups(branches);
+    await undoChange(store, person("emil", 4), KARI);
 
     // What an undo had to leave is named, and only to those who see them.
     const tor = await addPerson(store, { name: "Tor", affiliation: "no" }, KARI);

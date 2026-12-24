@@ -41,6 +41,8 @@ export function useSheet({ undoButton }: { undoButton: RefObject<HTMLButtonEleme
   const [closing, setClosing] = useState(false);
   const closeButton = useRef<HTMLButtonElement | null>(null);
   const place = useRef<Place | null>(null);
+  // Set by a form with something in it: asks first, and keeps the sheet open.
+  const askFirst = useRef<(() => void) | null>(null);
   const timer = useRef<number | null>(null);
 
   function show(next: SheetView) {
@@ -79,6 +81,16 @@ export function useSheet({ undoButton }: { undoButton: RefObject<HTMLButtonEleme
     target?.focus({ preventScroll: true });
   }
 
+  /** The reader's way out, by any road. Returns false when the sheet stays, to ask. */
+  function leave(): boolean {
+    if (askFirst.current) {
+      askFirst.current();
+      return false;
+    }
+    close();
+    return true;
+  }
+
   const shown = view !== null;
   useEffect(() => {
     if (!shown) return;
@@ -91,7 +103,7 @@ export function useSheet({ undoButton }: { undoButton: RefObject<HTMLButtonEleme
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") close();
+      if (event.key === "Escape") leave();
     }
     globalThis.addEventListener("keydown", onKeyDown);
     return () => {
@@ -108,5 +120,5 @@ export function useSheet({ undoButton }: { undoButton: RefObject<HTMLButtonEleme
     if (timer.current !== null) clearTimeout(timer.current);
   }, []);
 
-  return { view, open, closing, show, close, closeButton, returnFocus };
+  return { view, open, closing, show, close, leave, askFirst, closeButton, returnFocus };
 }

@@ -88,7 +88,7 @@ export function Calendar({
   const [followedGroups, setFollowedGroups] = useState(initialFollowedGroups);
   const [personalKey, setPersonalKey] = useState(initialPersonalKey);
   const [people, setPeople] = useState(initialPeople);
-  const [me, setMe] = useState(initialMe);
+  const [savedMe, setMe] = useState(initialMe);
   const [occasions, setOccasions] = useState(initialOccasions);
   const [welcoming, setWelcoming] = useState(welcome !== null);
   const [signedOut, setSignedOut] = useState(false);
@@ -139,6 +139,8 @@ export function Calendar({
   const filtered = allTypes.some((type) => activeTypes.has(type) !== shownByDefault(type)) ||
     followedGroups.some((key) => key in groups && !activeGroups.has(key));
 
+  // Someone deleted is nobody to be, until they are brought back.
+  const me = people.some((person) => person.id === savedMe) ? savedMe : null;
   const personLookup = useMemo(
     () => new Map(people.map((person) => [person.id.toLowerCase(), person])),
     [people],
@@ -337,7 +339,10 @@ export function Calendar({
     const next = nextOccurrence(person.date, todayKey);
     const target = document.getElementById(`event-${person.id}-${next}`) ??
       document.getElementById(`day-${next}`);
-    requestAnimationFrame(() => target?.scrollIntoView({ block: "center", behavior: "smooth" }));
+    requestAnimationFrame(() => {
+      target?.querySelector("button")?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: "center", behavior: "smooth" });
+    });
   }, [sheet.view]);
 
   function goToSearch() {
@@ -397,6 +402,7 @@ export function Calendar({
             events={rawEvents.filter((event) => event.date === todayKey)}
             todayKey={todayKey}
             onOpenPerson={openPerson}
+            onOpenEvent={openEvent}
           />
 
           {followedGroups.length === 0
@@ -455,6 +461,7 @@ export function Calendar({
               query={query}
               people={searchPeople(people, query)}
               events={searchEvents(rawEvents, query, todayKey)}
+              onOpenEvent={openEvent}
               onClear={() => {
                 setQuery("");
                 searchInput.current?.focus();
@@ -465,7 +472,11 @@ export function Calendar({
 
           {!searching && listView === "people" && (
             <div class="mt-4">
-              <PeopleList {...list} people={listedPeople} />
+              <PeopleList
+                {...list}
+                people={listedPeople}
+                empty={t(filtered ? "calendar.emptyTimeline" : "calendar.noPeople")}
+              />
             </div>
           )}
 
@@ -482,6 +493,7 @@ export function Calendar({
               )}
               <Timeline
                 months={months}
+                empty={t(filtered ? "calendar.emptyTimeline" : "calendar.emptyMonths")}
                 ctx={{
                   todayKey,
                   groups,
@@ -534,7 +546,8 @@ export function Calendar({
           todayKey={todayKey}
           personLookup={personLookup}
           onView={sheet.show}
-          onClose={sheet.close}
+          onClose={sheet.leave}
+          askFirst={sheet.askFirst}
           onPersonSaved={onPersonSaved}
           onPersonDeleted={onPersonDeleted}
           onEventSaved={onEventSaved}

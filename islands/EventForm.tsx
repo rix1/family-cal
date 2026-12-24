@@ -35,6 +35,8 @@ interface Props {
   onSaved: (saved: EventSaved) => void;
   onDeleted: (deleted: EventSaved) => void;
   onCancel: () => void;
+  /** Something was filled in or changed, which closing the form would lose. */
+  onEdited: () => void;
 }
 
 /** What a save or a deletion resulted in. `change` undoes it; null when nothing was different. */
@@ -49,7 +51,7 @@ export interface EventSaved {
  * as `PersonForm`. `event === null` adds via PUT; otherwise it edits via PATCH.
  */
 export function EventForm(
-  { event, groups, followed, people, saveUrl, onSaved, onDeleted, onCancel }: Props,
+  { event, groups, followed, people, saveUrl, onSaved, onDeleted, onCancel, onEdited }: Props,
 ) {
   const [draft, setDraft] = useState<EventDraft>(() => ({
     kind: event?.kind ?? EVENT_KINDS[0],
@@ -81,6 +83,12 @@ export function EventForm(
         : [...current.groups, group],
     }));
   }
+
+  const opened = useRef(false);
+  useEffect(() => {
+    if (opened.current) onEdited();
+    opened.current = true;
+  }, [draft]);
 
   function updateMenu(input: HTMLTextAreaElement) {
     const match = activeMention(input.value, input.selectionStart ?? input.value.length);
@@ -252,6 +260,7 @@ export function EventForm(
               event.preventDefault();
               choose(options[menu.activeIndex]);
             } else if (event.key === "Escape") {
+              event.stopPropagation(); // the sheet around the form listens too
               setMenu(null);
             }
           }}
@@ -266,6 +275,7 @@ export function EventForm(
               <button
                 key={p.id}
                 type="button"
+                tabIndex={-1} // the list goes away when Tab leaves the field
                 class={`flex w-full items-center justify-between gap-3 min-h-11 px-3 py-2 text-left ${
                   index === menu.activeIndex ? "bg-accent-soft text-accent-2" : "hover:bg-inset"
                 }`}

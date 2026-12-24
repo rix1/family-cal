@@ -1,5 +1,5 @@
 import { t } from "@/lib/i18n.ts";
-import type { ViewPerson } from "@/lib/view_data.ts";
+import type { ViewEvent, ViewPerson } from "@/lib/view_data.ts";
 import { longDateFormat, parseDate } from "@/lib/calendar/dates.ts";
 import type { BirthdayEvent, CalendarEvent } from "@/lib/calendar/events.ts";
 import { Avatar } from "@/components/Avatar.tsx";
@@ -11,11 +11,12 @@ import { TypeIcon } from "@/components/calendar/icons.tsx";
 export const TODAY_HEADING_ID = "today-heading";
 
 /** The date, and whatever makes it a special one. */
-export function Today({ events, todayKey, onOpenPerson }: {
+export function Today({ events, todayKey, onOpenPerson, onOpenEvent }: {
   /** Everything that falls on today, unfiltered. */
   events: CalendarEvent[];
   todayKey: string;
   onOpenPerson: (person: ViewPerson) => void;
+  onOpenEvent: (event: ViewEvent) => void;
 }) {
   const birthdays = events
     .filter((event): event is BirthdayEvent => event.type === "birthday")
@@ -42,7 +43,12 @@ export function Today({ events, todayKey, onOpenPerson }: {
             <TodayBirthday key={event.person.id} event={event} onOpen={onOpenPerson} />
           ))}
           {occasions.map((event) => (
-            <p key={event.occasion.id} class="card flex items-center gap-3 px-4 py-3">
+            <button
+              key={event.occasion.id}
+              type="button"
+              onClick={() => onOpenEvent(event.occasion)}
+              class="card flex w-full items-center gap-3 px-4 py-3 text-left"
+            >
               <span class="grid size-10 shrink-0 place-items-center rounded-full bg-accent-soft text-accent-2">
                 <TypeIcon type={event.kind} class="size-5" />
               </span>
@@ -56,7 +62,7 @@ export function Today({ events, todayKey, onOpenPerson }: {
                   </span>
                 )}
               </span>
-            </p>
+            </button>
           ))}
         </div>
       )}

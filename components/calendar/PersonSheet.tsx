@@ -3,11 +3,13 @@ import { PersonForm, type PersonSaved } from "@/islands/PersonForm.tsx";
 import { AddChooser } from "@/components/calendar/AddChooser.tsx";
 import { SignedOutNotice } from "@/components/SignedOutNotice.tsx";
 import { EventDetail } from "@/components/calendar/EventDetail.tsx";
+import { UnsavedQuestion } from "@/components/calendar/UnsavedQuestion.tsx";
 import { groupBadgeClass } from "@/lib/group_colors.ts";
 import { t } from "@/lib/i18n.ts";
 import type { ViewGroup, ViewPerson } from "@/lib/view_data.ts";
+import type { MutableRef } from "preact/hooks";
 import type { Ref } from "preact";
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { relativeLabel } from "@/lib/calendar/dates.ts";
 import { occasionLabel } from "@/lib/calendar/labels.ts";
 import type { PersonDetail } from "@/lib/calendar/people.ts";
@@ -20,6 +22,9 @@ import { LinkedNotes, PersonDate, plainNotes } from "@/components/calendar/text.
 import { useFocusTrap } from "@/components/useFocusTrap.ts";
 import type { SheetView } from "@/components/calendar/useSheet.ts";
 import { useSwipeDismiss } from "@/components/calendar/useSwipeDismiss.ts";
+
+/** Leaving the page itself, where the browser asks in its own words. */
+const warnBeforeUnload = (event: BeforeUnloadEvent) => event.preventDefault();
 
 /**
  * The slide-over that shows a person or an event, and doubles as the add/edit
@@ -45,6 +50,7 @@ export function PersonSheet({
   personLookup,
   onView,
   onClose,
+  askFirst,
   onPersonSaved,
   onPersonDeleted,
   onEventSaved,
@@ -74,7 +80,9 @@ export function PersonSheet({
   /** Roster keyed by lowercased person id, for resolving @-mentions. */
   personLookup: Map<string, ViewPerson>;
   onView: (view: SheetView) => void;
-  onClose: () => void;
+  /** Returns false when the sheet stays open, because `askFirst` was set. */
+  onClose: () => boolean;
+  askFirst: MutableRef<(() => void) | null>;
   onPersonSaved: (saved: PersonSaved) => void;
   onPersonDeleted: (deleted: PersonSaved) => void;
   onEventSaved: (saved: EventSaved) => void;
@@ -91,6 +99,33 @@ export function PersonSheet({
   const titleRef = useRef<HTMLHeadingElement | null>(null);
   useSwipeDismiss(sheetRef, backdropRef, onClose);
   useFocusTrap(sheetRef);
+
+  // A tap beside the sheet or a swipe is easily made by accident, so it can't
+  // take what was typed along without asking.
+  const [asking, setAsking] = useState(false);
+  const typingIn = useRef<Element | null>(null);
+  function onEdited() {
+    askFirst.current ??= () => {
+      if (!sheetRef.current?.querySelector("[role=alertdialog]")) {
+        typingIn.current = document.activeElement;
+      }
+      setAsking(true);
+    };
+    addEventListener("beforeunload", warnBeforeUnload);
+  }
+  function keepWriting() {
+    setAsking(false);
+    if (typingIn.current instanceof HTMLElement) typingIn.current.focus();
+  }
+  function discard() {
+    askFirst.current = null;
+    onClose();
+  }
+  useEffect(() => () => {
+    askFirst.current = null;
+    setAsking(false);
+    removeEventListener("beforeunload", warnBeforeUnload);
+  }, [view.kind, person?.id, event?.id]);
 
   // Swapping the body (chooser to form, one person to another) removes the
   // control that had focus. Start the new content from its title instead of
@@ -175,6 +210,8 @@ export function PersonSheet({
           </button>
         </div>
 
+        {asking && <UnsavedQuestion onStay={keepWriting} onLeave={discard} />}
+
         {view.kind === "choose"
           ? (
             <AddChooser
@@ -204,6 +241,7 @@ export function PersonSheet({
               people={people}
               saveUrl={eventsSaveUrl}
               onSaved={onEventSaved}
+              onEdited={onEdited}
               onDeleted={onEventDeleted}
               onCancel={() => onView(event ? { kind: "event", event } : { kind: "choose" })}
             />
@@ -217,6 +255,7 @@ export function PersonSheet({
               people={people}
               saveUrl={saveUrl}
               onSaved={onPersonSaved}
+              onEdited={onEdited}
               onDeleted={onPersonDeleted}
               onCancel={() => onView(person ? { kind: "person", person } : { kind: "choose" })}
             />

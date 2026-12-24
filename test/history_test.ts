@@ -745,7 +745,10 @@ Deno.test("pages: recent changes for members, deleted people for admins", async 
       "/calendar/changes?person=emil&undo=done",
     );
     assertEquals((await store.getPerson("emil"))?.notes, "liker tog");
-    assert(location(await page(POST, path, "odd", undo))?.endsWith("undo=newer"));
+    // Pressing twice is not a mistake; someone else trying it is too late.
+    assert(location(await page(POST, path, "odd", undo))?.endsWith("undo=done"));
+    assertEquals((await store.listChanges({ kind: "person", id: "emil" })).length, 3);
+    assert(location(await page(POST, path, "kari", undo))?.endsWith("undo=newer"));
     assert(
       location(await page(POST, path, "odd", { kind: "person", id: "halvor", change: "1" }))
         ?.endsWith("undo=notFound"),

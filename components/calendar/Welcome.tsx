@@ -51,6 +51,14 @@ export function Welcome({ viewerName, people, me, onMe, signedOut, offerPasskey,
   }, []);
 
   const mine = people.find((person) => person.id === me);
+  // Answering, or taking it back, removes the button that was pressed.
+  const answer = useRef<HTMLDivElement | null>(null);
+  const answered = useRef(mine?.id);
+  useEffect(() => {
+    if (answered.current === mine?.id) return;
+    answered.current = mine?.id;
+    answer.current?.focus();
+  }, [mine?.id]);
   const matches = searchPeople(living, query).slice(0, MAX_MATCHES);
 
   return (
@@ -74,7 +82,11 @@ export function Welcome({ viewerName, people, me, onMe, signedOut, offerPasskey,
         <p class="mt-2 leading-relaxed text-ink-2">{t("welcome.contribute")}</p>
 
         {living.length > 0 && (
-          <div class="mt-4 rounded-xl bg-accent-soft p-4">
+          <div
+            ref={answer}
+            tabIndex={-1}
+            class="mt-4 rounded-xl bg-accent-soft p-4 outline-none"
+          >
             {mine
               ? (
                 <div role="status">

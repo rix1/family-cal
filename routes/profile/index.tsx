@@ -95,7 +95,6 @@ export const handlers = define.handlers({
       }
       if (newsletter && action === "subscribe") {
         await setNewsletterPreference(store, viewer);
-        await requestEmailVerification(store, viewer, mailOptions(ctx));
         return redirect("subscribed");
       }
       if (
@@ -216,6 +215,21 @@ function syncStatus(sync: FeedSyncState): { dot: string; label: string; body: st
         body: t("profile.sync.never.body"),
       };
   }
+}
+
+/** What stands between a member and getting mail, with the way to fix it. */
+function NeedsAddress({ email, verified }: { email: string; verified: boolean }) {
+  if (verified) return null;
+  if (!email) return <p class="mt-2 leading-relaxed">{t("profile.reminders.noEmail")}</p>;
+  return (
+    <>
+      <p class="mt-2 leading-relaxed">{t("profile.reminders.unconfirmed", { email })}</p>
+      <form method="post" class="mt-3">
+        <input type="hidden" name="action" value="verify-email" />
+        <button type="submit" class="btn btn-ghost">{t("profile.emailVerify.send")}</button>
+      </form>
+    </>
+  );
 }
 
 export default define.page<typeof handlers>(({ data }) => {
@@ -347,8 +361,9 @@ export default define.page<typeof handlers>(({ data }) => {
                 <h2 class="font-semibold">{t("profile.newsletter.title")}</h2>
                 <p class="mt-1 leading-relaxed text-ink-2">
                   {t("profile.newsletter.body")}{" "}
-                  {data.email && t("profile.newsletter.sentTo", { email: data.email })}
+                  {data.emailVerified && t("profile.newsletter.sentTo", { email: data.email })}
                 </p>
+                <NeedsAddress email={data.email} verified={data.emailVerified} />
                 <p class="mt-2">
                   <a
                     href="/newsletter/example"
@@ -360,20 +375,23 @@ export default define.page<typeof handlers>(({ data }) => {
                   </a>
                 </p>
               </div>
-              <form method="post" class="shrink-0">
-                <input
-                  type="hidden"
-                  name="action"
-                  value={data.subscribed ? "unsubscribe" : "subscribe"}
-                />
-                <button
-                  type="submit"
-                  role="switch"
-                  aria-checked={data.subscribed ? "true" : "false"}
-                  aria-label={t("profile.newsletter.switchLabel")}
-                  class="switch"
-                />
-              </form>
+              {/* Without a confirmed address it can only be switched off. */}
+              {(data.emailVerified || data.subscribed) && (
+                <form method="post" class="shrink-0">
+                  <input
+                    type="hidden"
+                    name="action"
+                    value={data.subscribed ? "unsubscribe" : "subscribe"}
+                  />
+                  <button
+                    type="submit"
+                    role="switch"
+                    aria-checked={data.subscribed ? "true" : "false"}
+                    aria-label={t("profile.newsletter.switchLabel")}
+                    class="switch"
+                  />
+                </form>
+              )}
             </section>
           )}
 
@@ -385,21 +403,7 @@ export default define.page<typeof handlers>(({ data }) => {
                 <p class="mt-1 leading-relaxed text-ink-2">
                   {t("profile.reminders.body")}
                 </p>
-                {!data.emailVerified && (
-                  <p class="mt-2 leading-relaxed">
-                    {data.email
-                      ? t("profile.reminders.unconfirmed", { email: data.email })
-                      : t("profile.reminders.noEmail")}
-                  </p>
-                )}
-                {!data.emailVerified && data.email && (
-                  <form method="post" class="mt-3">
-                    <input type="hidden" name="action" value="verify-email" />
-                    <button type="submit" class="btn btn-ghost">
-                      {t("profile.emailVerify.send")}
-                    </button>
-                  </form>
-                )}
+                <NeedsAddress email={data.email} verified={data.emailVerified} />
               </div>
               {/* Without a confirmed address it can only be switched off. */}
               {(data.emailVerified || data.reminders) && (
@@ -455,7 +459,11 @@ export default define.page<typeof handlers>(({ data }) => {
                 aria-label={t("profile.feed.urlLabel")}
                 class="input font-mono"
               />
-              <CopyButton value={data.feedUrl} label={t("profile.feed.copy")} />
+              <CopyButton
+                value={data.feedUrl}
+                label={t("profile.feed.copy")}
+                copiedLabel={t("common.copied")}
+              />
             </div>
 
             <div class="flex flex-wrap gap-2">
@@ -576,6 +584,11 @@ export default define.page<typeof handlers>(({ data }) => {
               : <p class="text-sm text-ink-3">{t("profile.signIns.empty")}</p>}
 
             {/* Needs an email or a passkey, or there'd be no way back in */}
+            {!data.email && data.passkeys.length === 0 && (
+              <p class="border-t border-line pt-5 leading-relaxed text-ink-2">
+                {t("profile.signOutAll.noWayBack")}
+              </p>
+            )}
             {(data.email || data.passkeys.length > 0) && (
               <div class="grid gap-3 border-t border-line pt-5">
                 <p class="leading-relaxed text-ink-2">

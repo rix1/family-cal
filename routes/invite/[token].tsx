@@ -9,7 +9,14 @@ import { featureEnabled } from "@/lib/flags.ts";
 import { t } from "@/lib/i18n.ts";
 import { mailOptions, requestEmailVerification } from "@/lib/login.ts";
 import { followFromForm, joinThroughInvite } from "@/lib/members.ts";
-import { type GroupInfo, type Invite, inviteIsActive, isPersonalGroup } from "@/lib/model.ts";
+import {
+  type GroupInfo,
+  type Invite,
+  inviteIsActive,
+  isPersonalGroup,
+  type Viewer,
+} from "@/lib/model.ts";
+import { Once } from "@/lib/once.ts";
 import { memberNamesByGroup, ValidationError } from "@/lib/people.ts";
 import { clientKey, RateLimiter } from "@/lib/rate_limit.ts";
 import { HOME } from "@/lib/return_path.ts";
@@ -22,6 +29,9 @@ import { page } from "fresh";
 // per 10 minutes (comfortably above a real family). The per-invite signup limit
 // caps the total separately.
 const signupLimiter = new RateLimiter({ windowMs: 10 * 60_000, max: 50 });
+
+// The same form sent twice is one person joining, not two.
+const joined = new Once<Viewer>({ keepMs: 10 * 60_000 });
 
 /** What someone typed, kept when there is something to correct. */
 interface Typed {
@@ -54,12 +64,21 @@ function branchKeys(groups: GroupInfo[]): string[] {
 }
 
 /** Everything the form shows, with what was typed and what is wrong with it. */
-async function formData(req: Request, store: Store, typed?: Typed, mistakes: Mistakes = {}) {
+async function formData(
+  req: Request,
+  store: Store,
+  { formId = crypto.randomUUID(), typed, mistakes = {} }: {
+    formId?: string;
+    typed?: Typed;
+    mistakes?: Mistakes;
+  } = {},
+) {
   const [groups, people] = await Promise.all([store.listGroups(), store.listPeople()]);
   // Newcomers can follow branches and shared lists; unlisted lists stay private.
   const offered = visibleGroups(groups);
   const keys = new Set(offered.map((group) => group.key));
   return {
+    formId,
     groups: offered,
     members: memberNamesByGroup(people.filter((person) => keys.has(person.affiliation))),
     newsletter: await featureEnabled(store, "newsletter", null),
@@ -81,8 +100,14 @@ export const handlers = define.handlers({
     const allowed = signupLimiter.check(clientKey(ctx.req, ctx.info)).allowed;
     const store = await getStore();
     const invite = await store.getInvite(ctx.params.token);
-    if (!invite || !inviteIsActive(invite)) return closedInvite(invite);
     const form = await ctx.req.formData();
+    const formId = String(form.get("form") ?? "") || crypto.randomUUID();
+    // Everything in it, so that a changed choice is a new answer and not a repeat.
+    const sent = JSON.stringify([ctx.params.token, formId, ...[...form].map(String)]);
+    // Before anything else: the invitation may have been good for one person only.
+    const already = await joined.earlier(sent)?.catch(() => null);
+    if (already) return await welcomeIn(store, already, ctx.req);
+    if (!invite || !inviteIsActive(invite)) return closedInvite(invite);
     // Same set the GET offered — an unlisted personal key is unknown here.
     const offered = visibleGroups(await store.listGroups());
     const known = new Set(offered.map((group) => group.key));
@@ -112,28 +137,35 @@ export const handlers = define.handlers({
       mistakes.groups = t("invite.error.invalidGroups");
     }
     if (Object.keys(mistakes).length) {
-      return page(await formData(ctx.req, store, typed, mistakes), {
+      return page(await formData(ctx.req, store, { formId, typed, mistakes }), {
         status: allowed ? 400 : 429,
       });
     }
 
-    const viewer = await joinThroughInvite(store, ctx.params.token, {
-      name: typed.name,
-      email: typed.email,
-      follow,
-      followLists,
+    const viewer = await joined.run(sent, async () => {
+      const viewer = await joinThroughInvite(store, ctx.params.token, {
+        name: typed.name,
+        email: typed.email,
+        follow,
+        followLists,
+      });
+      if (!viewer) return null;
+      // They shouldn't have to wait for the mail server to get in.
+      requestEmailVerification(store, viewer, mailOptions(ctx))
+        .catch((error) => console.error("Confirmation mail failed:", error));
+      return viewer;
     });
-    if (!viewer) return closedInvite(invite);
-    // They shouldn't have to wait for the mail server to get in.
-    requestEmailVerification(store, viewer, mailOptions(ctx))
-      .catch((error) => console.error("Confirmation mail failed:", error));
-
-    const { cookie } = await startSession(store, viewer, "invite", ctx.req);
-    // Without an email there is no obvious way back in, so that comes first.
-    const location = viewer.email ? HOME : "/login/passkey";
-    return new Response(null, { status: 303, headers: { location, "set-cookie": cookie } });
+    return viewer ? await welcomeIn(store, viewer, ctx.req) : closedInvite(invite);
   },
 });
+
+/** Sign in someone who just joined, and send them on. */
+async function welcomeIn(store: Store, viewer: Viewer, req: Request): Promise<Response> {
+  const { cookie } = await startSession(store, viewer, "invite", req);
+  // Without an email there is no obvious way back in, so that comes first.
+  const location = viewer.email ? HOME : "/login/passkey";
+  return new Response(null, { status: 303, headers: { location, "set-cookie": cookie } });
+}
 
 export default define.page<typeof handlers>(({ data }) => {
   if ("closed" in data) {
@@ -164,6 +196,7 @@ export default define.page<typeof handlers>(({ data }) => {
 
       {/* Checked by the server, so mistakes are explained in our words. */}
       <form method="post" noValidate class="mt-6 grid gap-6">
+        <input type="hidden" name="form" value={data.formId} />
         <TextField
           name="name"
           label={t("invite.name")}

@@ -56,18 +56,20 @@ export const handlers = define.handlers({
     const viewer = await sessionViewer(ctx.req, store);
     if (!viewer) return signInFirst(ctx);
     const form = await ctx.req.formData();
+    const kind = form.get("kind") === "event" ? "event" as const : "person" as const;
+    const id = String(form.get("id") ?? "");
+    const number = Number(form.get("change"));
     let result = "done";
     let kept: string[] = [];
     try {
-      const { missed } = await undoChange(store, {
-        kind: form.get("kind") === "event" ? "event" : "person",
-        id: String(form.get("id") ?? ""),
-        number: Number(form.get("change")),
-      }, viewer);
+      const { missed } = await undoChange(store, { kind, id, number }, viewer);
       kept = missed;
     } catch (error) {
       if (!(error instanceof ValidationError)) throw error;
-      result = [...REFUSED].find(([, key]) => key === error.key)?.[0] ?? "notFound";
+      // Pressing twice on a slow connection: the first one did it.
+      const [latest] = (await store.listChanges({ kind, id })).slice(-1);
+      const done = latest?.undoes === number && latest.actorId === viewer.id;
+      result = done ? "done" : [...REFUSED].find(([, key]) => key === error.key)?.[0] ?? "notFound";
     }
     const query = new URLSearchParams(ctx.url.search);
     query.set("undo", result);

@@ -20,7 +20,11 @@ export function PopoverBehavior() {
     }
     function onKeyDown(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
-      for (const el of openPopovers()) el.removeAttribute("open");
+      for (const el of openPopovers()) {
+        // What had focus is about to be hidden; go back to what opened it.
+        if (el.contains(document.activeElement)) el.querySelector("summary")?.focus();
+        el.removeAttribute("open");
+      }
     }
 
     document.addEventListener("pointerdown", onPointerDown);

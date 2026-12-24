@@ -1,6 +1,7 @@
 import { getStore } from "@/lib/db.ts";
 import { publicOrigin } from "@/lib/env.ts";
 import { findSignInLink, redeemSignInLink, signInLinkRecord } from "@/lib/login.ts";
+import { Once } from "@/lib/once.ts";
 import { passkeyOfferDue } from "@/lib/passkeys.ts";
 import { ValidationError } from "@/lib/people.ts";
 import { HOME, returnPath, withNext } from "@/lib/return_path.ts";
@@ -18,8 +19,14 @@ export interface SignInLinkPageData {
     name: string;
     /** Who this device is signed in as now, if that is someone else. */
     current: string | null;
+    /** Tells this opening of the page from any other. */
+    formId: string;
   } | null;
 }
+
+// A mailed link works once. Pressing the button twice on a slow connection is
+// still once, and must not end on the page for a dead link.
+const signedIn = new Once<{ location: string; cookie: string }>({ keepMs: 60_000 });
 
 type LinkContext = { req: Request; url: URL; params: Record<string, string> };
 
@@ -63,19 +70,27 @@ export function signInLinkHandlers(kind: SignInLinkPageData["kind"]) {
       return page<SignInLinkPageData>({
         kind,
         next,
-        confirm: { name: found.viewer.name, current },
+        confirm: { name: found.viewer.name, current, formId: crypto.randomUUID() },
       });
     },
     async POST(ctx) {
       const store = await getStore();
+      const form = await ctx.req.formData().catch(() => null); // nothing in it is required
+      const formId = String(form?.get("form") ?? "") || crypto.randomUUID();
+      const sent = JSON.stringify([kind, ctx.params.token, formId]);
+      const already = await signedIn.earlier(sent)?.catch(() => null);
+      if (already) return goTo(already.location, already.cookie);
       const found = await findSignInLink(store, ctx.params.token);
       if (found?.link.kind !== kind) return await deadLink(ctx, store);
       try {
-        const { viewer, cookie } = await redeemSignInLink(store, ctx.params.token, ctx.req);
-        const next = returnPath(found.link.next, publicOrigin(ctx.url));
-        // The email round-trip just happened: the moment a quicker way in is easiest to sell.
-        const offer = kind === "email" && await passkeyOfferDue(store, viewer);
-        return goTo(offer ? withNext("/login/passkey", next) : next ?? HOME, cookie);
+        const answer = await signedIn.run(sent, async () => {
+          const { viewer, cookie } = await redeemSignInLink(store, ctx.params.token, ctx.req);
+          const next = returnPath(found.link.next, publicOrigin(ctx.url));
+          // The email round-trip just happened: the moment a quicker way in is easiest to sell.
+          const offer = kind === "email" && await passkeyOfferDue(store, viewer);
+          return { location: offer ? withNext("/login/passkey", next) : next ?? HOME, cookie };
+        });
+        return goTo(answer!.location, answer!.cookie);
       } catch (error) {
         if (error instanceof ValidationError) return await deadLink(ctx, store);
         throw error;

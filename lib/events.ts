@@ -1,7 +1,7 @@
 import type { CalEvent, Country, EventKind, FamilyEvent, PartialDate, Person } from "./model.ts";
-import { compactDate, occurrenceInYear, osloToday, slug, splitDate } from "./dates.ts";
-import { eventKindLabels } from "./family_events.ts";
-import { holidaysForYears } from "./holidays.ts";
+import { compactDate, occurrenceInYear, osloToday, splitDate } from "./dates.ts";
+import { holidayNameKey, holidaysForYears } from "./holidays.ts";
+import { DEFAULT_LOCALE, type Locale, translate } from "./i18n.ts";
 
 const FLAGS: Record<Country, string> = { NO: "🇳🇴", DK: "🇩🇰" };
 
@@ -87,14 +87,20 @@ function yearlyEntries(
  * the rich web view computes age/"would have turned". Deceased people get a
  * memorial-flavored title instead of being dropped.
  */
-export function birthdayEvents(people: Person[], leapDays = leapDayWindow()): CalEvent[] {
+export function birthdayEvents(
+  people: Person[],
+  leapDays = leapDayWindow(),
+  locale: Locale = DEFAULT_LOCALE,
+): CalEvent[] {
   return people.flatMap((person) => {
     const deceased = Boolean(person.died);
     return yearlyEntries(`bday-${person.id}`, person.born, {
-      summary: deceased ? `🕯️ ${person.name} (birthday)` : `🎂 ${person.name}`,
+      summary: deceased
+        ? `🕯️ ${translate(locale, "feed.birthdayOfDeceased", { name: person.name })}`
+        : `🎂 ${person.name}`,
       description: person.notes || undefined,
       reminders: deceased ? [] : reminderDefaults.birthday,
-      categories: ["Birthday"],
+      categories: [translate(locale, "calendar.birthday")],
     }, leapDays);
   });
 }
@@ -109,26 +115,39 @@ const OCCASION_ICONS: Record<EventKind, string> = {
 };
 
 /** Explicit life events (weddings, baptisms, ...), all yearly. */
-export function occasionEvents(events: FamilyEvent[], leapDays = leapDayWindow()): CalEvent[] {
-  return events.flatMap((event) =>
-    yearlyEntries(`event-${event.id}`, event.date, {
-      summary: `${OCCASION_ICONS[event.kind]} ${event.title} (${
-        eventKindLabels[event.kind].toLowerCase()
-      })`,
+export function occasionEvents(
+  events: FamilyEvent[],
+  leapDays = leapDayWindow(),
+  locale: Locale = DEFAULT_LOCALE,
+): CalEvent[] {
+  return events.flatMap((event) => {
+    const kind = translate(
+      locale,
+      event.kind === "other" ? "eventKind.generic" : `eventKind.${event.kind}`,
+    );
+    const title = event.kind === "other"
+      ? event.title
+      : `${event.title} (${kind.toLocaleLowerCase(locale)})`;
+    return yearlyEntries(`event-${event.id}`, event.date, {
+      summary: `${OCCASION_ICONS[event.kind]} ${title}`,
       description: event.notes || undefined,
       reminders: reminderDefaults.occasion,
-      categories: [eventKindLabels[event.kind]],
-    }, leapDays)
-  );
+      categories: [kind],
+    }, leapDays);
+  });
 }
 
 /** Death-anniversary remembrances (yearly), one per person with a death date. */
-export function memorialEvents(people: Person[], leapDays = leapDayWindow()): CalEvent[] {
+export function memorialEvents(
+  people: Person[],
+  leapDays = leapDayWindow(),
+  locale: Locale = DEFAULT_LOCALE,
+): CalEvent[] {
   return people.flatMap((person) =>
     yearlyEntries(`memorial-${person.id}`, person.died, {
-      summary: `🕯️ In memory of ${person.name}`,
+      summary: `🕯️ ${translate(locale, "calendar.inMemoryOf", { name: person.name })}`,
       reminders: reminderDefaults.memorial,
-      categories: ["Remembrance"],
+      categories: [translate(locale, "feed.remembrance")],
     }, leapDays)
   );
 }
@@ -141,16 +160,17 @@ export function holidayEvents(
   startYear: number,
   endYear: number,
   countries: Country[] = ["NO", "DK"],
+  locale: Locale = DEFAULT_LOCALE,
 ): CalEvent[] {
   return holidaysForYears(startYear, endYear, countries).map((h) => {
     const flags = h.countries.map((c) => FLAGS[c]).join("");
     return {
-      uid: `holiday-${compactDate(h.date)}-${slug(h.name)}@family-cal`,
-      summary: `${flags} ${h.name}`,
+      uid: `holiday-${compactDate(h.date)}-${h.key}@family-cal`,
+      summary: `${flags} ${translate(locale, holidayNameKey(h))}`,
       start: h.date,
       recurring: false,
       reminders: reminderDefaults.holiday,
-      categories: ["Holiday", ...h.countries],
+      categories: [translate(locale, "calendar.holiday"), ...h.countries],
     } satisfies CalEvent;
   });
 }

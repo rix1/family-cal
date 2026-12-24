@@ -42,7 +42,7 @@ Deno.test("birthdayEvents: deceased gets memorial title and no reminder", () => 
   const [ev] = birthdayEvents([
     person({ id: "m", name: "Mormor", born: "1926-01-16", died: "2020-02-01" }),
   ]);
-  assertEquals(ev.summary, "🕯️ Mormor (birthday)");
+  assertEquals(ev.summary, "🕯️ Mormor (bursdag)");
   assertEquals(ev.reminders, []);
 });
 
@@ -52,7 +52,7 @@ Deno.test("memorialEvents: only for people with a death date", () => {
     person({ id: "b", name: "B", died: null }),
   ]);
   assertEquals(events.length, 1);
-  assertEquals(events[0].summary, "🕯️ In memory of A");
+  assertEquals(events[0].summary, "🕯️ Til minne om A");
   assertEquals(events[0].start, { year: 2020, month: 2, day: 1 });
   assert(events[0].recurring);
 });
@@ -61,7 +61,7 @@ Deno.test("holidayEvents: explicit per-year occurrences, not recurring", () => {
   const events = holidayEvents(2025, 2025, ["NO"]);
   assert(events.length > 0);
   assert(events.every((e) => e.recurring === false), "holidays must not use RRULE");
-  assert(events.some((e) => e.summary.includes("Constitution Day")));
+  assert(events.some((e) => e.summary === "🇳🇴 Grunnlovsdagen 17. mai"));
   // Unique UIDs.
   assertEquals(new Set(events.map((e) => e.uid)).size, events.length);
 });
@@ -111,4 +111,26 @@ Deno.test("an impossible stored date never reaches the feed", () => {
   const broken = person({ born: "1950-31-12", died: "2023-02-31" });
   assertEquals(birthdayEvents([broken]), []);
   assertEquals(memorialEvents([broken]), []);
+});
+
+Deno.test("holiday UIDs are the ones subscribers already have, in either language", () => {
+  const uids = [
+    "holiday-20260101-new-year-s-day@family-cal",
+    "holiday-20260402-maundy-thursday@family-cal",
+    "holiday-20260403-good-friday@family-cal",
+    "holiday-20260405-easter-sunday@family-cal",
+    "holiday-20260406-easter-monday@family-cal",
+    "holiday-20260501-labour-day@family-cal",
+    "holiday-20260514-ascension-day@family-cal",
+    "holiday-20260517-constitution-day@family-cal",
+    "holiday-20260524-whit-sunday@family-cal",
+    "holiday-20260525-whit-monday@family-cal",
+    "holiday-20260605-constitution-day@family-cal",
+    "holiday-20261224-christmas-eve@family-cal",
+    "holiday-20261225-christmas-day@family-cal",
+    "holiday-20261226-boxing-day@family-cal",
+    "holiday-20261231-new-year-s-eve@family-cal",
+  ];
+  assertEquals(holidayEvents(2026, 2026).map((e) => e.uid), uids);
+  assertEquals(holidayEvents(2026, 2026, undefined, "en").map((e) => e.uid), uids);
 });

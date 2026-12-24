@@ -1,6 +1,7 @@
 import type { Store } from "./store.ts";
 import type { CalEvent, Viewer } from "./model.ts";
 import { osloToday } from "./dates.ts";
+import { DEFAULT_LOCALE, type Locale, translate } from "./i18n.ts";
 import { toICalendar } from "./ical.ts";
 import {
   birthdayEvents,
@@ -18,6 +19,8 @@ export interface FeedOptions {
    * groups, so an empty follow-list yields an empty calendar.
    */
   groups?: string[];
+  /** Language of the entries. Norwegian unless the member is known to read English. */
+  locale?: Locale;
   /** Holiday window, in years relative to `now`. */
   pastYears?: number;
   futureYears?: number;
@@ -28,9 +31,12 @@ export interface FeedOptions {
 
 /** The feed a viewer gets: their followed groups under their personal name. */
 export function feedOptionsForViewer(viewer: Viewer): FeedOptions {
+  const locale = viewer.locale ?? DEFAULT_LOCALE;
+  const appName = translate(locale, "app.name");
   return {
     groups: viewer.groups,
-    calName: viewer.name === "Everyone" ? "Family Calendar" : `Family Calendar — ${viewer.name}`,
+    calName: viewer.name === "Everyone" ? appName : `${appName} — ${viewer.name}`,
+    locale,
   };
 }
 
@@ -39,6 +45,7 @@ async function assembleFeed(
   opts: FeedOptions,
 ): Promise<{ calName: string; events: CalEvent[] }> {
   const now = opts.now ?? new Date();
+  const locale = opts.locale ?? DEFAULT_LOCALE;
   const { year } = osloToday(now);
   const leapDays = leapDayWindow(now);
   const startYear = year - (opts.pastYears ?? 1);
@@ -56,13 +63,13 @@ async function assembleFeed(
   }
 
   const events = [
-    ...birthdayEvents(people, leapDays),
-    ...memorialEvents(people, leapDays),
-    ...occasionEvents(occasions, leapDays),
-    ...holidayEvents(startYear, endYear),
+    ...birthdayEvents(people, leapDays, locale),
+    ...memorialEvents(people, leapDays, locale),
+    ...occasionEvents(occasions, leapDays, locale),
+    ...holidayEvents(startYear, endYear, undefined, locale),
   ];
 
-  return { calName: opts.calName ?? "Family Calendar", events };
+  return { calName: opts.calName ?? translate(locale, "app.name"), events };
 }
 
 /** Build a complete iCalendar feed from the store. */

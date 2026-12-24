@@ -1,4 +1,10 @@
-import { easterSunday, holidaysForYear, holidaysForYears } from "../lib/holidays.ts";
+import {
+  easterSunday,
+  holidayNameKey,
+  holidaysForYear,
+  holidaysForYears,
+} from "../lib/holidays.ts";
+import { translate } from "../lib/i18n.ts";
 import { assert, assertEquals } from "./asserts.ts";
 
 Deno.test("easterSunday matches known Gregorian dates", () => {
@@ -12,17 +18,17 @@ Deno.test("easterSunday matches known Gregorian dates", () => {
 
 Deno.test("holidaysForYear includes fixed and movable feasts", () => {
   const h = holidaysForYear(2025);
-  const find = (name: string) => h.find((x) => x.name === name);
+  const find = (key: string) => h.find((x) => x.key === key);
 
   // Fixed
-  assertEquals(find("New Year's Day")?.date, { year: 2025, month: 1, day: 1 });
-  assertEquals(find("Constitution Day")?.date, { year: 2025, month: 5, day: 17 }); // NO (first match)
+  assertEquals(find("new-year-s-day")?.date, { year: 2025, month: 1, day: 1 });
+  assertEquals(find("constitution-day")?.date, { year: 2025, month: 5, day: 17 }); // NO (first match)
 
   // Movable (Easter 2025-04-20)
-  assertEquals(find("Good Friday")?.date, { year: 2025, month: 4, day: 18 });
-  assertEquals(find("Easter Monday")?.date, { year: 2025, month: 4, day: 21 });
-  assertEquals(find("Ascension Day")?.date, { year: 2025, month: 5, day: 29 });
-  assertEquals(find("Whit Monday")?.date, { year: 2025, month: 6, day: 9 });
+  assertEquals(find("good-friday")?.date, { year: 2025, month: 4, day: 18 });
+  assertEquals(find("easter-monday")?.date, { year: 2025, month: 4, day: 21 });
+  assertEquals(find("ascension-day")?.date, { year: 2025, month: 5, day: 29 });
+  assertEquals(find("whit-monday")?.date, { year: 2025, month: 6, day: 9 });
 });
 
 Deno.test("holidays are sorted within a year", () => {
@@ -44,7 +50,31 @@ Deno.test("country filter narrows the set", () => {
   assert(dkOnly.length < all.length, "DK-only should drop NO-only holidays");
   // May 17 (NO) present in NO-only, absent in DK-only.
   assert(
-    noOnly.some((h) => h.name === "Constitution Day" && h.date.month === 5 && h.date.day === 17),
+    noOnly.some((h) => h.key === "constitution-day" && h.date.month === 5 && h.date.day === 17),
   );
   assert(!dkOnly.some((h) => h.date.month === 5 && h.date.day === 17));
+});
+
+Deno.test("every holiday has a name of its own in both languages", () => {
+  const names = (locale: "nb" | "en") =>
+    holidaysForYear(2026).map((h) => translate(locale, holidayNameKey(h)));
+  assertEquals(names("nb"), [
+    "1. nyttårsdag",
+    "Skjærtorsdag",
+    "Langfredag",
+    "1. påskedag",
+    "2. påskedag",
+    "Arbeidernes dag",
+    "Kristi himmelfartsdag",
+    "Grunnlovsdagen 17. mai",
+    "1. pinsedag",
+    "2. pinsedag",
+    "Danmarks grunnlovsdag",
+    "Julaften",
+    "1. juledag",
+    "2. juledag",
+    "Nyttårsaften",
+  ]);
+  assert(names("en").every((name) => !name.startsWith("holiday.")));
+  assertEquals(new Set(names("en")).size, 15);
 });

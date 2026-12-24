@@ -248,16 +248,18 @@ export function inviteIsActive(invite: Invite, now = new Date()): boolean {
 }
 
 /**
- * "draft" can be edited. "sending" is claimed: content and recipients are
+ * "draft" can be edited. "sending" is claimed: the text and the recipients are
  * frozen, and some may still be waiting or need another try. "sent" is done.
  * The status only ever moves in that direction.
  */
-export type NewsletterDraftStatus = "draft" | "sending" | "sent";
+export type NewsletterStatus = "draft" | "sending" | "sent";
 
 /** What happened to one recipient's copy of an issue. */
 export interface NewsletterDelivery {
+  /** The member it is for. */
+  viewerId: string;
   name: string;
-  /** Normalized address, unique within the issue. */
+  /** The address it goes to. */
   email: string;
   /**
    * - `pending`: not tried yet.
@@ -279,37 +281,62 @@ export interface NewsletterDelivery {
 }
 
 /**
- * One newsletter issue for one audience segment. Drafts are editable and their
- * recipient list stays dynamic; sending freezes both and records what happened
- * to each recipient.
+ * The newsletter for one month. Everything in it is the same for every reader;
+ * the list of dates below the greeting is made for each of them when it is sent.
  */
-export interface NewsletterDraft {
+export interface NewsletterIssue {
+  /** The month, so there can only be one. */
   id: string;
-  /** Target month, `YYYY-MM`. */
+  /** `YYYY-MM`. */
   month: string;
-  /** Canonical group-segment key: sorted unique groups joined by `+`, or `all`. */
-  segment: string;
   subject: string;
-  /**
-   * Editable heading shown inside the email template. Model-suggested at
-   * generation time; absent means the deterministic "Bursdager i <måned>".
-   */
+  /** Heading in the email. Absent means the standard "Bursdager i <måned>". */
   title?: string;
-  /** Editable Markdown body. */
-  body: string;
-  /** Copyable, anonymous LLM prompt for the introduction. */
-  prompt: string;
-  /** Audience groups (normalized). Empty = all groups. */
-  groups: string[];
+  /** The greeting above the list, in Markdown. Must suit every reader: no names from a list some can't see. */
+  intro: string;
   createdAt: string;
   updatedAt: string;
-  status: NewsletterDraftStatus;
+  status: NewsletterStatus;
   sentAt?: string;
   sentBy?: string;
   /** How many the mail provider accepted. */
   recipientCount?: number;
-  /** Set when sending starts. Absent on issues sent before this was recorded. */
+  /** Set when sending starts. */
   deliveries?: NewsletterDelivery[];
+}
+
+/**
+ * One reader's finished email, kept from when sending starts until the issue is
+ * done, so that trying again sends exactly the same. It holds that reader's own
+ * list: never show it to an admin.
+ */
+export interface NewsletterMail {
+  /** The groups the list was made from. */
+  groups: string[];
+  message: {
+    to: string;
+    subject: string;
+    text: string;
+    html: string;
+    headers: Record<string, string>;
+  };
+}
+
+/**
+ * A draft from when there was one per combination of groups, with the list baked
+ * into its text. Can be read, and deleted if it was never sent; nothing else.
+ */
+export interface OldNewsletterDraft {
+  id: string;
+  month: string;
+  segment: string;
+  subject: string;
+  title?: string;
+  body: string;
+  status: NewsletterStatus;
+  sentAt?: string;
+  sentBy?: string;
+  recipientCount?: number;
 }
 
 /** Client families that fetch the iCal feed, inferred from the User-Agent. */

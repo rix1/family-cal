@@ -1,11 +1,11 @@
 /**
  * Monthly "prepare + notify" job (run by a scheduled job — see docs/self-hosting.md).
  *
- * Idempotently generates next month's newsletter draft(s), with the intro
- * drafted by the local model, then emails every admin a link to review and
- * send. It never sends to the family; a human clicks Send in /admin/newsletters.
- * Who gets a draft follows the newsletter's launch stage (/admin/features/), and
- * while that is "off" this does nothing.
+ * Makes next month's newsletter unless it is there already, with the greeting
+ * drafted by the local model, then emails every admin a link to review and send
+ * it. It never sends to the family; a human clicks Send in /admin/newsletters.
+ * It follows the newsletter's launch stage (/admin/features/): nothing is made
+ * when nobody it covers would get it.
  *
  * Follows ENVIRONMENT, unlike the other scripts (see `target.ts`).
  */
@@ -20,7 +20,9 @@ const result = await prepareNextIssue(store, getEmailSender(), getIntroWriter())
   .finally(() => store.close());
 if (result.stage === "off") {
   console.log("The newsletter is switched off, so nothing was prepared.");
+} else if (result.created) {
+  console.log(`Prepared the newsletter for ${result.month} (stage: ${result.stage}).`);
+  console.log(`Notified ${result.notified} admin(s).`);
 } else {
-  console.log(`Prepared ${result.drafts} draft(s) for ${result.month} (stage: ${result.stage}).`);
-  if (result.notified) console.log(`Notified ${result.notified} admin(s).`);
+  console.log(`Nothing to prepare for ${result.month}: it exists, or nobody would get it.`);
 }

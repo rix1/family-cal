@@ -3,7 +3,6 @@ import { ConfirmPopover } from "@/components/ConfirmPopover.tsx";
 import { FeatureStageNote } from "@/components/FeatureStageNote.tsx";
 import { Toast } from "@/islands/Toast.tsx";
 import { adminDenied, adminViewer } from "@/lib/admin_auth.ts";
-import { accessibleKeys } from "@/lib/access.ts";
 import { getStore } from "@/lib/db.ts";
 import { flagStage } from "@/lib/flags.ts";
 import { mailAddress } from "@/lib/members.ts";
@@ -11,16 +10,15 @@ import {
   activeSubscribers,
   addMonths,
   clearNewsletterPreference,
-  generateDraftsForMonth,
-  missingSegments,
+  createIssue,
+  issueReaders,
+  loadFamily,
   monthKey,
   type MonthRef,
   osloToday,
   parseMonthKey,
-  segmentKey,
-  subscriberSegments,
 } from "@/lib/newsletter.ts";
-import { deleteDraft } from "@/lib/newsletter_send.ts";
+import { deleteIssue } from "@/lib/newsletter_send.ts";
 import { ValidationError } from "@/lib/people.ts";
 import { define } from "@/utils.ts";
 import { HttpError, page } from "fresh";
@@ -39,15 +37,17 @@ export const handlers = define.handlers({
     const store = await getStore();
     const viewer = await adminViewer(ctx.req, store);
     if (!viewer) return adminDenied();
-    const [viewers, groups, drafts, stage] = await Promise.all([
+    const [viewers, issues, old, stage, family] = await Promise.all([
       store.listViewers(),
-      store.listGroups(),
-      store.listNewsletterDrafts(),
+      store.listNewsletterIssues(),
+      store.listOldNewsletterDrafts(),
       flagStage(store, "newsletter"),
+      loadFamily(store),
     ]);
     const subscribers = activeSubscribers(viewers, stage)
       .sort((a, b) => a.name.localeCompare(b.name));
     const current = currentOsloMonth();
+    const currentMonth = monthKey(current);
     return page({
       viewer,
       stage,
@@ -56,20 +56,25 @@ export const handlers = define.handlers({
         id: subscriber.id,
         name: subscriber.name,
         email: mailAddress(subscriber)!,
-        segment: segmentKey([...accessibleKeys(subscriber, groups)]),
       })),
-      segments: subscriberSegments(viewers, stage, groups).map((segment) => ({
-        key: segment.key,
-        subscriberCount: segment.subscribers.length,
-      })),
-      drafts: drafts.sort((a, b) =>
-        b.month.localeCompare(a.month) || a.segment.localeCompare(b.segment)
-      ),
-      missing: (await missingSegments(store, current)).map((segment) => segment.key),
-      currentMonth: monthKey(current),
-      monthMin: monthKey(current),
+      issues: [
+        ...issues.map((issue) => ({ ...issue, old: false })),
+        ...old.map((draft) => ({ ...draft, old: true })),
+      ].map(({ id, month, subject, status, sentAt, recipientCount, old }) => ({
+        id,
+        month,
+        subject,
+        status,
+        sentAt,
+        recipientCount,
+        old,
+      })).sort((a, b) => b.month.localeCompare(a.month) || Number(a.old) - Number(b.old)),
+      // A nudge: somebody would get this month's issue, but there is none.
+      missing: !issues.some((issue) => issue.month === currentMonth) &&
+        issueReaders(viewers, family, current, stage).length > 0,
+      currentMonth,
+      monthMin: currentMonth,
       monthMax: monthKey(addMonths(current, 12)),
-      generated: ctx.url.searchParams.get("generated"),
       deleted: ctx.url.searchParams.get("deleted") === "1",
       unsubscribed: ctx.url.searchParams.get("unsubscribed") === "1",
     });
@@ -83,23 +88,25 @@ export const handlers = define.handlers({
 
     if (action === "generate") {
       const month = parseMonthKey(String(form.get("month") ?? ""));
-      if (!month) throw new HttpError(400, "Pick a month to generate drafts for.");
+      if (!month) throw new HttpError(400, "Pick a month.");
       const current = currentOsloMonth();
       const offset = monthIndex(month) - monthIndex(current);
       if (offset < 0 || offset > 12) {
-        throw new HttpError(400, "Drafts can cover the current month through twelve months ahead.");
+        throw new HttpError(400, "Pick this month or one of the next twelve.");
       }
-      const created = await generateDraftsForMonth(store, month, viewer.name);
+      const { issue, created } = await createIssue(store, month, viewer.name);
       return new Response(null, {
         status: 303,
-        headers: { location: `/admin/newsletters/?generated=${created.length}` },
+        headers: {
+          location: `/admin/newsletters/${issue.id}?${created ? "created" : "exists"}=1`,
+        },
       });
     }
 
     if (action === "delete") {
       const id = String(form.get("id") ?? "");
       try {
-        await deleteDraft(store, id, viewer.name);
+        await deleteIssue(store, id, viewer.name);
       } catch (error) {
         if (error instanceof ValidationError) throw new HttpError(400, error.message);
         throw error;
@@ -136,15 +143,15 @@ export default define.page<typeof handlers>(({ data }) => (
         <div>
           <h1 class="text-2xl font-semibold tracking-tight">Newsletters</h1>
           <p class="mt-1 max-w-2xl text-ink-2">
-            Monthly birthday emails in Norwegian. Drafts are prepared here per audience segment;
-            review each one, then send it via Resend — every recipient gets their own copy.
+            One newsletter a month. You edit a text that everyone gets, and below it each reader
+            gets the dates of the people they can see.
           </p>
         </div>
-        {data.segments.length
+        {data.subscribers.length
           ? (
             <details data-popover class="relative">
               <summary class="btn btn-primary cursor-pointer list-none [&::-webkit-details-marker]:hidden">
-                Generate drafts
+                New newsletter
               </summary>
               <form
                 method="post"
@@ -163,12 +170,11 @@ export default define.page<typeof handlers>(({ data }) => (
                     class="input"
                   />
                   <span class="text-sm font-normal text-ink-3">
-                    One draft per subscriber segment with birthdays. Running this again for a month
-                    that already has drafts adds more — delete unwanted ones instead.
+                    Opens the newsletter for that month if there already is one.
                   </span>
                 </label>
                 <button type="submit" class="btn btn-primary">
-                  Generate
+                  Make it
                 </button>
               </form>
             </details>
@@ -176,7 +182,7 @@ export default define.page<typeof handlers>(({ data }) => (
           : (
             <div class="grid justify-items-start gap-1.5">
               <button type="button" disabled class="btn btn-primary">
-                Generate drafts
+                New newsletter
               </button>
               <p class="max-w-xs text-sm text-ink-3">
                 Nobody the newsletter is switched on for has signed up yet. Sign up on your own
@@ -188,32 +194,22 @@ export default define.page<typeof handlers>(({ data }) => (
 
       <FeatureStageNote stage={data.stage} waiting={data.waiting} />
 
-      {data.generated !== null && (
-        <Toast
-          message={data.generated === "0"
-            ? "No segment has birthdays for that month yet."
-            : `Generated ${data.generated} draft${data.generated === "1" ? "" : "s"}.`}
-        />
-      )}
-      {data.deleted && <Toast message="Newsletter deleted." />}
+      {data.deleted && <Toast message="Draft deleted." />}
       {data.unsubscribed && <Toast message="Subscriber removed." />}
-      {Boolean(data.missing.length) && (
+      {data.missing && (
         <p class="mt-6 rounded-xl border border-gold/40 bg-gold-soft px-4 py-3 font-medium text-gold">
-          A newsletter for {data.currentMonth}{" "}
-          has not been created for segment{data.missing.length === 1 ? "" : "s"}
-          : {data.missing.join(", ")}.
+          There is no newsletter for {data.currentMonth} yet.
         </p>
       )}
 
       <section class="card mt-8 overflow-x-auto">
         <div class="flex items-baseline justify-between gap-3 px-4 pt-4">
-          <h2 class="text-lg font-semibold">Drafts</h2>
+          <h2 class="text-lg font-semibold">All months</h2>
         </div>
         <table class="data-table mt-2">
           <thead>
             <tr>
               <th>Month</th>
-              <th>Segment</th>
               <th>Subject</th>
               <th>Status</th>
               <th>Sent</th>
@@ -221,144 +217,124 @@ export default define.page<typeof handlers>(({ data }) => (
             </tr>
           </thead>
           <tbody>
-            {data.drafts.map((draft) => (
+            {data.issues.map((issue) => (
               <tr>
-                <td class="tabular-nums font-medium">{draft.month}</td>
-                <td class="text-ink-2">{draft.segment}</td>
-                <td class="max-w-[24rem] truncate text-ink-2">{draft.subject}</td>
+                <td class="tabular-nums font-medium">{issue.month}</td>
+                <td class="max-w-[24rem] truncate text-ink-2">{issue.subject}</td>
                 <td>
-                  {draft.status === "sent"
+                  {issue.status === "sent"
                     ? <span class="badge bg-gold-soft text-gold">Sent</span>
-                    : draft.status === "sending"
+                    : issue.status === "sending"
                     ? <span class="badge bg-danger-soft text-danger">Not finished</span>
                     : <span class="badge bg-accent-soft text-accent-2">Draft</span>}
+                  {issue.old && <span class="ml-2 text-sm text-ink-3">old format</span>}
                 </td>
                 <td class="tabular-nums text-ink-2">
-                  {draft.sentAt
-                    ? `${new Date(draft.sentAt).toLocaleDateString()} · ${
-                      draft.recipientCount ?? 0
+                  {issue.sentAt
+                    ? `${new Date(issue.sentAt).toLocaleDateString()} · ${
+                      issue.recipientCount ?? 0
                     } recipients`
                     : "—"}
                 </td>
                 <td class="text-right">
                   <div class="flex justify-end gap-1.5">
                     <a
-                      href={`/admin/newsletters/${encodeURIComponent(draft.id)}`}
+                      href={`/admin/newsletters/${encodeURIComponent(issue.id)}`}
                       class="btn btn-ghost btn-sm"
                     >
                       Open
                     </a>
-                    <ConfirmPopover
-                      id={`confirm-del-${draft.id}`}
-                      triggerClass="inline-flex size-11 items-center justify-center rounded-md text-ink-3 transition hover:bg-danger-soft hover:text-danger"
-                      triggerLabel="Delete newsletter"
-                      message="Delete this newsletter permanently? Generating the month again recreates it while the segment still has subscribers and birthdays."
-                      confirmLabel="Delete newsletter"
-                      trigger={
-                        <svg
-                          aria-hidden="true"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="1.7"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          class="size-[55%]"
-                        >
-                          <path d="M4 7h16M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2m-9 0 1 13a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-13" />
-                        </svg>
-                      }
-                    >
-                      <input type="hidden" name="action" value="delete" />
-                      <input type="hidden" name="id" value={draft.id} />
-                    </ConfirmPopover>
+                    {issue.status === "draft" && (
+                      <ConfirmPopover
+                        id={`confirm-del-${issue.id}`}
+                        triggerClass="inline-flex size-11 items-center justify-center rounded-md text-ink-3 transition hover:bg-danger-soft hover:text-danger"
+                        triggerLabel="Delete draft"
+                        message="Delete this draft permanently? Nobody has been mailed."
+                        confirmLabel="Delete draft"
+                        trigger={
+                          <svg
+                            aria-hidden="true"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="1.7"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                            class="size-[55%]"
+                          >
+                            <path d="M4 7h16M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2m-9 0 1 13a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-13" />
+                          </svg>
+                        }
+                      >
+                        <input type="hidden" name="action" value="delete" />
+                        <input type="hidden" name="id" value={issue.id} />
+                      </ConfirmPopover>
+                    )}
                   </div>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
-        {!data.drafts.length && (
+        {!data.issues.length && (
           <p class="px-4 py-8 text-center text-sm text-ink-3">
-            No drafts yet. Generate one for a coming month above.
+            No newsletters yet.
           </p>
         )}
       </section>
 
-      <div class="mt-8 grid gap-3 lg:grid-cols-[1fr_minmax(16rem,0.5fr)]">
-        <section class="card overflow-x-auto">
-          <h2 class="px-4 pt-4 text-lg font-semibold">Subscribers</h2>
-          <table class="data-table mt-2">
-            <thead>
+      <section class="card mt-8 overflow-x-auto">
+        <h2 class="px-4 pt-4 text-lg font-semibold">Subscribers</h2>
+        <table class="data-table mt-2">
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>Email</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.subscribers.map((subscriber) => (
               <tr>
-                <th>Name</th>
-                <th>Email</th>
-                <th>Segment</th>
-                <th></th>
+                <td class="font-medium">{subscriber.name}</td>
+                <td class="text-ink-2">{subscriber.email}</td>
+                <td class="text-right">
+                  <ConfirmPopover
+                    id={`confirm-unsub-${subscriber.id}`}
+                    triggerClass="inline-flex size-11 items-center justify-center rounded-md text-ink-3 transition hover:bg-danger-soft hover:text-danger"
+                    triggerLabel={`Remove ${subscriber.name} from the newsletter`}
+                    message={`Remove ${subscriber.name} from the newsletter? They stop receiving it until they subscribe again.`}
+                    confirmLabel="Remove subscriber"
+                    trigger={
+                      <svg
+                        aria-hidden="true"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.7"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        class="size-[55%]"
+                      >
+                        <path d="M4 7h16M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2m-9 0 1 13a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-13" />
+                      </svg>
+                    }
+                  >
+                    <input type="hidden" name="action" value="unsubscribe" />
+                    <input type="hidden" name="viewer" value={subscriber.id} />
+                  </ConfirmPopover>
+                </td>
               </tr>
-            </thead>
-            <tbody>
-              {data.subscribers.map((subscriber) => (
-                <tr>
-                  <td class="font-medium">{subscriber.name}</td>
-                  <td class="text-ink-2">{subscriber.email}</td>
-                  <td class="text-ink-2">{subscriber.segment}</td>
-                  <td class="text-right">
-                    <ConfirmPopover
-                      id={`confirm-unsub-${subscriber.id}`}
-                      triggerClass="inline-flex size-11 items-center justify-center rounded-md text-ink-3 transition hover:bg-danger-soft hover:text-danger"
-                      triggerLabel={`Remove ${subscriber.name} from the newsletter`}
-                      message={`Remove ${subscriber.name} from the newsletter? They stop receiving it until they subscribe again.`}
-                      confirmLabel="Remove subscriber"
-                      trigger={
-                        <svg
-                          aria-hidden="true"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="1.7"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          class="size-[55%]"
-                        >
-                          <path d="M4 7h16M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2m-9 0 1 13a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-13" />
-                        </svg>
-                      }
-                    >
-                      <input type="hidden" name="action" value="unsubscribe" />
-                      <input type="hidden" name="viewer" value={subscriber.id} />
-                    </ConfirmPopover>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {!data.subscribers.length && (
-            <p class="px-4 py-8 text-center text-sm text-ink-3">
-              Nobody the newsletter is switched on for has signed up yet. Members sign up on their
-              profile page.
-            </p>
-          )}
-        </section>
-
-        <div class="grid content-start gap-3">
-          <section class="card p-5">
-            <h2 class="text-lg font-semibold">Segments</h2>
-            <p class="mt-1 text-sm text-ink-3">
-              One newsletter is drafted per distinct group combination.
-            </p>
-            <ul class="mt-3 grid gap-1.5">
-              {data.segments.map((segment) => (
-                <li class="flex items-center justify-between gap-3">
-                  <span class="font-medium">{segment.key}</span>
-                  <span class="tabular-nums text-ink-2">{segment.subscriberCount}</span>
-                </li>
-              ))}
-              {!data.segments.length && <li class="text-ink-3">No segments yet.</li>}
-            </ul>
-          </section>
-        </div>
-      </div>
+            ))}
+          </tbody>
+        </table>
+        {!data.subscribers.length && (
+          <p class="px-4 py-8 text-center text-sm text-ink-3">
+            Nobody the newsletter is switched on for has signed up yet. Members sign up on their
+            profile page.
+          </p>
+        )}
+      </section>
     </AdminShell>
   </>
 ));

@@ -111,7 +111,7 @@ Deno.test("addEvent validates, stores and audits a new event", async () => {
     [],
     [],
   );
-  const event = await addEvent(
+  const { record: event } = await addEvent(
     store,
     {
       // Not part of the input type, and ignored when a client sends it anyway.

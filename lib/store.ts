@@ -7,6 +7,10 @@
  * change function may run more than once; give it no side effects beyond
  * assigning a result for the caller. `upsert…` overwrites blindly and is for
  * records the caller just created.
+ *
+ * People are changed with `updatePeople` and events with `updateEvent`, which
+ * also keep their history. `upsertPerson` and `upsertEvent` don't; they are for
+ * seeding.
  */
 
 import type { StoredStages } from "./flags.ts";
@@ -22,17 +26,20 @@ import type {
   Passkey,
   Person,
   Photo,
+  RecordChange,
+  RecordKind,
   ReminderCheck,
   ReminderDelivery,
   Session,
   SignInLink,
   Viewer,
 } from "./model.ts";
+import { sameRecord } from "./records.ts";
 import { requireCurrentSchema, upgradeSchema } from "./upgrade.ts";
 
 const PEOPLE = "people";
-/** Counts joint changes of people, so two of them can't be made at once. */
-const PEOPLE_TURN = "people_turn";
+/** Counts saves of people and events, which are made one at a time. */
+const SAVES = "saves";
 const PHOTOS = "photos";
 const GROUPS = "groups";
 const MEMBERS = "members";
@@ -41,6 +48,7 @@ const SIGN_IN_LINKS = "sign_in_links";
 const INVITES = "invites";
 const PASSKEYS = "passkeys";
 const EVENTS = "events";
+const CHANGES = "changes";
 const AUDIT = "audit";
 const NEWSLETTER_ISSUES = "newsletter_issues";
 const NEWSLETTER_MAILS = "newsletter_mails";
@@ -49,6 +57,15 @@ const REMINDERS = "reminders";
 const REMINDER_CHECK = "reminder_check";
 const FEED_ACTIVITY = "feed_activity";
 const FEATURE_STAGES = "feature_stages";
+
+const RECORDS: Record<RecordKind, string> = { person: PEOPLE, event: EVENTS };
+
+/** Who makes a change and, for an undo, which change of each record it takes back. */
+export interface ChangedBy {
+  actorId: string;
+  actor: string;
+  undoes?: ReadonlyMap<string, number>;
+}
 
 /** Returns the record to store, or null to leave it as it is. */
 export type Change<T> = (current: T) => T | null;
@@ -175,45 +192,38 @@ export class Store {
     return person;
   }
 
-  updatePerson(id: string, change: Change<Person>): Promise<Person | null> {
-    return this.#updateExisting([PEOPLE, id], change);
-  }
-
   /**
-   * Change people who depend on each other, all of them or none. `change` gets
-   * everyone and returns the records to write, or null to leave them all. Every
-   * change of parents or partners goes through here: these changes are made one
-   * at a time, so what `change` checked still holds when it is stored. `photo`
-   * is stored along with the person who refers to it.
+   * Change people, all of them or none, together with their history. `change`
+   * gets everyone and returns what to write, null for someone to delete, with
+   * the person being edited first; or null to leave everybody alone. Every
+   * change of a person goes through here, one at a time, so what `change`
+   * checked about the others still holds when it is stored. `by.photo` is stored
+   * along with the person who refers to it. Returns what was different from before.
    */
   async updatePeople(
-    change: (people: Map<string, Person>) => Person[] | null,
-    photo?: Photo,
-  ): Promise<Person[] | null> {
-    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-      const turn = await this.#kv.get<number>([PEOPLE_TURN]);
-      const entries = new Map<string, Deno.KvEntry<Person>>();
-      for await (const entry of this.#kv.list<Person>({ prefix: [PEOPLE] })) {
-        entries.set(entry.value.id, entry);
+    change: (people: Map<string, Person>) => Map<string, Person | null> | null,
+    by: ChangedBy & { photo?: Photo },
+  ): Promise<RecordChange<"person">[]> {
+    return await this.#oneAtATime(async (operation, save) => {
+      const people = new Map((await this.listPeople()).map((person) => [person.id, person]));
+      const next = change(new Map(people));
+      const writes = [...next ?? []]
+        .map(([id, after]) => ({ id, before: people.get(id) ?? null, after }))
+        .filter(({ before, after }) => !sameRecord(before, after));
+      if (writes.length === 0) return [];
+      const { photo } = by;
+      for (const { id, after } of writes) {
+        if (photo && after?.photo === photo.id) operation.set([PHOTOS, id, photo.id], photo);
       }
-      const next = change(new Map([...entries].map(([id, entry]) => [id, entry.value])));
-      if (next === null) return null;
-      const operation = this.#kv.atomic().check(turn).set([PEOPLE_TURN], (turn.value ?? 0) + 1);
-      for (const person of next) {
-        const key = [PEOPLE, person.id];
-        operation
-          .check({ key, versionstamp: entries.get(person.id)?.versionstamp ?? null })
-          .set(key, person);
-        if (photo && person.photo === photo.id) operation.set([PHOTOS, person.id, photo.id], photo);
-      }
-      if ((await operation.commit()).ok) return next;
-      await new Promise((resolve) => setTimeout(resolve, Math.random() * Math.min(attempt, 20)));
-    }
-    throw new Error("Gave up updating people: too many concurrent writes");
+      return await this.#writeWithHistory(operation, save, "person", writes, by);
+    });
   }
 
-  async deletePerson(id: string): Promise<void> {
-    await this.#kv.delete([PEOPLE, id]);
+  /** For replacing the seed data: everyone goes, with their photos and history. */
+  async deleteAllPeople(): Promise<void> {
+    for (const prefix of [[PEOPLE], [PHOTOS], [CHANGES, "person"]]) {
+      for await (const { key } of this.#kv.list({ prefix })) await this.#kv.delete(key);
+    }
   }
 
   getPhoto(personId: string, photoId: string): Promise<Photo | null> {
@@ -256,12 +266,124 @@ export class Store {
     return event;
   }
 
-  updateEvent(id: string, change: Change<FamilyEvent>): Promise<FamilyEvent | null> {
-    return this.#updateExisting([EVENTS, id], change);
+  async #latestNumber(kind: RecordKind, id: string): Promise<number> {
+    const prefix = [CHANGES, kind, id];
+    const latest = this.#kv.list<RecordChange>({ prefix }, { reverse: true, limit: 1 });
+    for await (const { value } of latest) return value.number;
+    return 0;
   }
 
-  async deleteEvent(id: string): Promise<void> {
-    await this.#kv.delete([EVENTS, id]);
+  /**
+   * Commit what `prepare` puts in the operation, unless another save came in
+   * between; then start over. Everything that changes people, events or their
+   * history goes through here, so nothing `prepare` read needs its own check.
+   */
+  async #oneAtATime<T>(
+    prepare: (operation: Deno.AtomicOperation, save: number) => Promise<T>,
+  ): Promise<T> {
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      const saves = await this.#kv.get<number>([SAVES]);
+      const save = (saves.value ?? 0) + 1;
+      const operation = this.#kv.atomic().check(saves).set([SAVES], save);
+      const result = await prepare(operation, save);
+      if ((await operation.commit()).ok) return result;
+      await new Promise((resolve) => setTimeout(resolve, Math.random() * Math.min(attempt, 20)));
+    }
+    throw new Error("Gave up saving: too many concurrent writes");
+  }
+
+  /** Add records and the changes made to them to the same commit, so they never disagree. */
+  async #writeWithHistory<K extends RecordKind>(
+    operation: Deno.AtomicOperation,
+    save: number,
+    kind: K,
+    writes: Pick<RecordChange<K>, "id" | "before" | "after">[],
+    { actorId, actor, undoes }: ChangedBy,
+  ): Promise<RecordChange<K>[]> {
+    const at = new Date().toISOString();
+    const latest = await Promise.all(writes.map(({ id }) => this.#latestNumber(kind, id)));
+    return writes.map(({ id, before, after }, part) => {
+      const change: RecordChange<K> = {
+        kind,
+        id,
+        number: latest[part] + 1,
+        save,
+        part,
+        at,
+        actorId,
+        actor,
+        before,
+        after,
+        ...(undoes?.has(id) ? { undoes: undoes.get(id) } : {}),
+      };
+      operation.set([CHANGES, kind, id, change.number], change);
+      if (after) operation.set([RECORDS[kind], id], after);
+      else operation.delete([RECORDS[kind], id]);
+      return change;
+    });
+  }
+
+  /**
+   * Change one event together with its history. `change` gets the event, or null
+   * when there is none, and returns the new one, null to delete it, or
+   * undefined to leave it alone; then the result is null.
+   */
+  async updateEvent(
+    id: string,
+    change: (current: FamilyEvent | null) => FamilyEvent | null | undefined,
+    by: ChangedBy,
+  ): Promise<RecordChange<"event"> | null> {
+    return await this.#oneAtATime(async (operation, save) => {
+      const before = await this.getEvent(id);
+      const after = change(before);
+      if (after === undefined || sameRecord(before, after)) return null;
+      const writes = [{ id, before, after }];
+      return (await this.#writeWithHistory(operation, save, "event", writes, by))[0];
+    });
+  }
+
+  /** The history of one record, of one kind, or of everything, in the order it was saved. */
+  async listChanges<K extends RecordKind = RecordKind>(
+    of: { kind?: K; id?: string } = {},
+  ): Promise<RecordChange<K>[]> {
+    const prefix = [CHANGES, of.kind, of.id].filter((part) => part !== undefined);
+    const changes = await Array.fromAsync(
+      this.#kv.list<RecordChange<K>>({ prefix }),
+      ({ value }) => value,
+    );
+    return changes.sort((a, b) => a.save - b.save || a.part - b.part);
+  }
+
+  /** Remove the history of a deleted record for good. False when the record exists after all. */
+  async eraseDeleted(kind: RecordKind, id: string): Promise<boolean> {
+    return await this.#oneAtATime(async (operation) => {
+      if ((await this.#kv.get([RECORDS[kind], id])).value !== null) return false;
+      for await (const { key } of this.#kv.list({ prefix: [CHANGES, kind, id] })) {
+        operation.delete(key);
+      }
+      return true;
+    });
+  }
+
+  /**
+   * Go through everyone, and every kept version of everyone, without adding to
+   * the history. For leaving no trace of someone who is erased.
+   */
+  async rewritePeople(
+    person: (current: Person) => Person,
+    change: (current: RecordChange<"person">) => RecordChange<"person">,
+  ): Promise<void> {
+    const rewrite = async <T>(prefix: string[], rewritten: (current: T) => T) => {
+      for await (const { key, value } of this.#kv.list<T>({ prefix })) {
+        if (sameRecord(value, rewritten(value))) continue;
+        await this.#oneAtATime(async (operation) => {
+          const current = await this.#kv.get<T>(key);
+          if (current.value !== null) operation.set(key, rewritten(current.value));
+        });
+      }
+    };
+    await rewrite([PEOPLE], person);
+    await rewrite([CHANGES, "person"], change);
   }
 
   getViewer(id: string): Promise<Viewer | null> {
@@ -496,6 +618,13 @@ export class Store {
     // Time-ordered key so list({ reverse }) yields most-recent-first. The
     // counter keeps entries from the same millisecond in the order they came.
     await this.#kv.set([AUDIT, entry.at, this.#auditCount++, crypto.randomUUID()], entry);
+  }
+
+  /** Remove the entries about one person, when that person is erased. */
+  async deleteAuditAbout(targetId: string): Promise<void> {
+    for await (const { key, value } of this.#kv.list<AuditEntry>({ prefix: [AUDIT] })) {
+      if (value.targetId === targetId) await this.#kv.delete(key);
+    }
   }
 
   /** Most recent first. */

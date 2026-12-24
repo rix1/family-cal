@@ -105,8 +105,8 @@ export function relationWrites(
 }
 
 /**
- * The other half of each partner link that differs between `before` and
- * `after`. Whoever writes back an older copy of a person must write these too.
+ * The other half of each partner link in `before` or `after` that doesn't match
+ * `after`. Whoever writes a person must write these too.
  */
 export function partnerWrites(
   people: People,
@@ -114,18 +114,61 @@ export function partnerWrites(
   after: Person | null,
 ): Person[] {
   const id = (after ?? before)?.id;
-  const had = before?.partners ?? [];
   const has = after?.partners ?? [];
   const writes: Person[] = [];
-  for (const other of new Set([...had, ...has])) {
+  for (const other of new Set([...before?.partners ?? [], ...has])) {
     const partner = people.get(other);
-    if (!partner || !id || had.includes(other) && has.includes(other)) continue;
+    if (!partner || !id || Boolean(partner.partners?.includes(id)) === has.includes(other)) {
+      continue;
+    }
     const rest = (partner.partners ?? []).filter((candidate) => candidate !== id);
     writes.push(
       withRelations(partner, partner.parents, has.includes(other) ? [...rest, id] : rest),
     );
   }
   return writes;
+}
+
+/**
+ * Everything to write to bring back `older`, a version of someone from before.
+ * Relations `known` rejects stay as they are now. So does a relation that no
+ * longer fits, because their partner has found another or their parent is now
+ * below them; those relatives are `missed`. `known` is about the older version
+ * and `sees` about now. `current` is null for someone deleted, who is then in
+ * `people` as they were.
+ */
+export function bringBack(
+  people: People,
+  current: Person | null,
+  older: Person,
+  known: Sees,
+  sees: Sees,
+): { writes: Person[]; missed: string[] } {
+  const now = current ?? older;
+  const missed: string[] = [];
+  const back = (field: "parents" | "partners", fits: (id: string) => boolean) => {
+    const had = older[field] ?? [];
+    const has = now[field] ?? [];
+    return [
+      ...had.filter((id) => known(id) || has.includes(id)),
+      ...has.filter((id) => !known(id) && !had.includes(id)),
+    ].filter((id) => {
+      if (current?.[field]?.includes(id) || fits(id)) return true;
+      if (known(id)) missed.push(id);
+      return false;
+    });
+  };
+  const person = withRelations(
+    older,
+    back("parents", (id) => !isAncestor(people, older.id, id)),
+    back("partners", (id) => {
+      const others = people.get(id)?.partners ?? [];
+      if (!known(id)) return !people.has(id) || others.includes(older.id);
+      return !others.some((other) => other !== older.id && sees(other));
+    }),
+  );
+  const links = { ...now, partners: [...now.partners ?? [], ...older.partners ?? []] };
+  return { writes: [person, ...partnerWrites(people, links, person)], missed };
 }
 
 /** Whether `ancestor` is above `id`, following only people `sees` accepts. */

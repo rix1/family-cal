@@ -5,9 +5,10 @@ import {
   isPersonalGroup,
   type Viewer,
 } from "./model.ts";
-import { accessibleGroups } from "./access.ts";
+import { editableKeys, type EditScope } from "./access.ts";
 import { slug } from "./dates.ts";
 import { ValidationError, validDate } from "./people.ts";
+import { canAccess, type Saved, saveEvent } from "./records.ts";
 import type { Store } from "./store.ts";
 
 export const eventKindLabels: Record<EventKind, string> = {
@@ -25,8 +26,15 @@ export interface FamilyEventInput {
   notes?: string;
 }
 
-/** Validate and normalize one input into a new FamilyEvent with a server-made id. */
-export function normalizeEvent(input: FamilyEventInput, knownGroups: Set<string>): FamilyEvent {
+/**
+ * Validate and normalize one input into an event. The id is the caller's to
+ * decide: an existing event's, or a fresh one by default.
+ */
+export function normalizeEvent(
+  input: FamilyEventInput,
+  knownGroups: Set<string>,
+  id?: string,
+): FamilyEvent {
   const kind = (input.kind ?? "") as EventKind;
   if (!EVENT_KINDS.includes(kind)) {
     throw new ValidationError(`unknown event kind "${String(input.kind)}"`, {
@@ -54,38 +62,91 @@ export function normalizeEvent(input: FamilyEventInput, knownGroups: Set<string>
     }
   }
 
-  const id = `${kind}-${slug(title)}-${crypto.randomUUID().slice(0, 8)}`;
-
-  return { id, kind, title, date, groups, notes: (input.notes ?? "").trim() };
+  return {
+    id: id ?? `${kind}-${slug(title)}-${crypto.randomUUID().slice(0, 8)}`,
+    kind,
+    title,
+    date,
+    groups,
+    notes: (input.notes ?? "").trim(),
+  };
 }
 
 /**
- * Validate and create one event, assigning an id and auditing the editor.
- * Every group must be one `viewer` has access to; the admin area passes
- * `anyBranch`, since admins manage branches they don't follow themselves.
+ * The branches `viewer` may put events in. Events are shared family milestones,
+ * so they go to branches only; personal lists are people-only by design
+ * (docs/personal-groups.md, question 2).
  */
+async function eventBranches(store: Store, viewer: Viewer, scope: EditScope): Promise<Set<string>> {
+  const groups = await store.listGroups();
+  const keys = editableKeys(viewer, groups, scope);
+  return new Set(
+    groups.filter((group) => !isPersonalGroup(group) && keys.has(group.key)).map(({ key }) => key),
+  );
+}
+
+/** An event out of reach looks the same as one that doesn't exist. */
+function eventNotFound(): ValidationError {
+  return new ValidationError("event not found", { key: "validation.eventNotFound" });
+}
+
+/** Validate and create one event, in branches `viewer` may edit. */
 export async function addEvent(
   store: Store,
   input: FamilyEventInput,
   viewer: Viewer,
-  options: { anyBranch?: boolean } = {},
-): Promise<FamilyEvent> {
-  // Events are shared family milestones, so they tag branches only — personal
-  // lists are people-only by design (docs/personal-groups.md, question 2).
-  const groups = await store.listGroups();
-  const allowed = options.anyBranch ? groups : accessibleGroups(viewer, groups);
-  const knownGroups = new Set(
-    allowed.filter((group) => !isPersonalGroup(group)).map((group) => group.key),
+  scope: EditScope = {},
+): Promise<Saved<FamilyEvent>> {
+  const event = normalizeEvent(input, await eventBranches(store, viewer, scope));
+  const saved = await saveEvent(store, viewer, event.id, () => event);
+  return { record: event, change: saved!.number };
+}
+
+/**
+ * Change the given fields of one event, leaving the rest as they are. It may
+ * also be in branches `viewer` can't edit, and stay there, but it has to be in
+ * one they can, before and after.
+ */
+export async function updateEvent(
+  store: Store,
+  id: string,
+  input: FamilyEventInput,
+  viewer: Viewer,
+  scope: EditScope = {},
+): Promise<Saved<FamilyEvent>> {
+  const branches = await eventBranches(store, viewer, scope);
+  const given = Object.fromEntries(
+    Object.entries(input).filter(([, value]) => value !== undefined),
   );
-  const event = normalizeEvent(input, knownGroups);
-  await store.upsertEvent(event);
-  await store.appendAudit({
-    at: new Date().toISOString(),
-    actor: viewer.name,
-    action: "create_event",
-    targetId: event.id,
-    detail: `Added ${event.kind} "${event.title}" on ${event.date}`,
-    groups: event.groups,
+  let record!: FamilyEvent;
+  const saved = await saveEvent(store, viewer, id, (current) => {
+    if (!current || !canAccess(current, branches)) throw eventNotFound();
+    record = normalizeEvent(
+      { ...current, ...given },
+      new Set([...branches, ...current.groups]),
+      id,
+    );
+    if (!canAccess(record, branches)) {
+      throw new ValidationError("the event would leave the editor's branches", {
+        key: "validation.eventOwnBranch",
+      });
+    }
+    return record;
   });
-  return event;
+  return { record, change: saved?.number ?? null };
+}
+
+/** Delete one event. Its history is kept, so it can be undone. */
+export async function deleteEvent(
+  store: Store,
+  id: string,
+  viewer: Viewer,
+  scope: EditScope = {},
+): Promise<{ change: number }> {
+  const branches = await eventBranches(store, viewer, scope);
+  const saved = await saveEvent(store, viewer, id, (current) => {
+    if (!current || !canAccess(current, branches)) throw eventNotFound();
+    return null;
+  });
+  return { change: saved!.number };
 }

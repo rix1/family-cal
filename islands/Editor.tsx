@@ -1,10 +1,13 @@
 import { SignedOutNotice } from "@/components/SignedOutNotice.tsx";
+import { type Notice, noticeMs, NoticeToast } from "@/components/NoticeToast.tsx";
 import type { GroupInfo, Person } from "@/lib/model.ts";
 import { type DateKind, dateProblem, osloTodayKey } from "@/lib/dates.ts";
 import { activeMention, insertMention, type MentionMatch } from "@/lib/mentions.ts";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 interface Row {
+  /** Stays the same while the row is on the page, also when it gets an id. */
+  key: string;
   id?: string;
   name: string;
   born: string;
@@ -13,12 +16,15 @@ interface Row {
   notes: string;
 }
 
+/** What a row holds that can be edited and saved. */
+const FIELDS = ["name", "born", "died", "affiliation", "notes"] as const;
+
 interface Props {
   groups: GroupInfo[];
   people: Person[];
-  viewerName: string;
   calendarUrl: string;
   saveUrl: string;
+  changesUrl: string;
   focusPersonId?: string;
   embedded?: boolean;
 }
@@ -29,13 +35,13 @@ interface MentionMenu {
   activeIndex: number;
 }
 
-const storageKey = "family-calendar-editor-draft";
 const dateValid = (v: string, kind: DateKind) => !v || !dateProblem(v, kind, osloTodayKey());
 const birthDateValid = (v: string) => dateValid(v, "birth");
 const deathDateValid = (v: string) => dateValid(v, "death");
 
 function toRow(p: Person, fallbackGroup = ""): Row {
   return {
+    key: p.id,
     id: p.id,
     name: p.name,
     born: p.born || "",
@@ -73,17 +79,19 @@ function buildPeopleCsv(rows: Row[]): string {
 export function Editor({
   groups,
   people,
-  viewerName,
   calendarUrl,
   saveUrl,
+  changesUrl,
   focusPersonId = "",
   embedded = false,
 }: Props) {
   const fallbackGroup = groups[0]?.key || "";
   const [rows, setRows] = useState<Row[]>(() => people.map((p) => toRow(p, fallbackGroup)));
-  const [toast, setToast] = useState("");
+  // The rows as the server has them, to tell what is changed and to go back to.
+  const [saved, setSaved] = useState<Row[]>(rows);
+  const [saving, setSaving] = useState<string[]>([]);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [signedOut, setSignedOut] = useState(false);
-  const [hasDraft, setHasDraft] = useState(false);
   const [focusedPersonId, setFocusedPersonId] = useState(focusPersonId);
   const [mentionMenu, setMentionMenu] = useState<MentionMenu | null>(null);
   const [search, setSearch] = useState("");
@@ -100,29 +108,6 @@ export function Editor({
   }
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(storageKey);
-      if (raw) {
-        const draft = JSON.parse(raw) as Row[];
-        if (Array.isArray(draft) && draft.length) {
-          setRows(draft.map((row) => {
-            const legacy = row as Row & { date?: string; group?: string; groups?: string[] };
-            return {
-              ...row,
-              born: row.born ?? legacy.date ?? "",
-              died: row.died ?? "",
-              affiliation: row.affiliation ?? legacy.group ?? legacy.groups?.[0] ?? fallbackGroup,
-            };
-          }));
-          setHasDraft(true);
-        }
-      }
-    } catch {
-      // Ignore malformed local draft.
-    }
-  }, []);
-
-  useEffect(() => {
     if (!focusedPersonId) return;
     const row = document.getElementById(`person-row-${focusedPersonId}`);
     if (!row) return;
@@ -133,10 +118,30 @@ export function Editor({
   }, [focusedPersonId, rows]);
 
   useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => setToast(""), 2600);
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), noticeMs(notice));
     return () => clearTimeout(timer);
-  }, [toast]);
+  }, [notice]);
+
+  const savedByKey = new Map(saved.map((row) => [row.key, row]));
+  /** The fields of `row` that differ from what is saved; all of them for a new row. */
+  function changedFields(row: Row): Partial<Row> {
+    const before = savedByKey.get(row.key);
+    return Object.fromEntries(
+      FIELDS.filter((field) => row[field] !== before?.[field]).map((field) => [field, row[field]]),
+    );
+  }
+  const isEmpty = (row: Row) => !row.name && !row.born && !row.died && !row.notes;
+  const isChanged = (row: Row) =>
+    row.id ? Object.keys(changedFields(row)).length > 0 : !isEmpty(row);
+  const unsavedCount = rows.filter(isChanged).length;
+
+  useEffect(() => {
+    if (!unsavedCount) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    globalThis.addEventListener("beforeunload", warn);
+    return () => globalThis.removeEventListener("beforeunload", warn);
+  }, [unsavedCount > 0]);
 
   const invalidCount =
     rows.filter((row) =>
@@ -167,18 +172,8 @@ export function Editor({
   const visibleCount =
     visibleRows.filter(({ row }) => row.name || row.born || row.died || row.notes).length;
 
-  function persistDraft(next: Row[]) {
-    localStorage.setItem(
-      storageKey,
-      JSON.stringify(next.filter((row) => row.name || row.born || row.died || row.notes)),
-    );
-    setHasDraft(true);
-  }
-
   function updateRow(index: number, patch: Partial<Row>) {
-    const next = rows.map((row, i) => (i === index ? { ...row, ...patch } : row));
-    setRows(next);
-    persistDraft(next);
+    setRows(rows.map((row, i) => (i === index ? { ...row, ...patch } : row)));
   }
 
   function updateMentionMenu(index: number, input: HTMLTextAreaElement) {
@@ -209,66 +204,107 @@ export function Editor({
   }
 
   function addRow() {
-    const next = [
-      ...rows,
-      {
-        name: "",
-        born: "",
-        died: "",
-        affiliation: fallbackGroup,
-        notes: "",
-      } satisfies Row,
-    ];
-    setRows(next);
-    persistDraft(next);
+    const row = {
+      key: crypto.randomUUID(),
+      name: "",
+      born: "",
+      died: "",
+      affiliation: fallbackGroup,
+      notes: "",
+    };
+    // First, where the new row is in view.
+    setRows([row, ...rows]);
   }
 
-  function removeRow(index: number) {
-    const next = rows.filter((_, i) => i !== index);
-    setRows(
-      next.length
-        ? next
-        : [{ name: "", born: "", died: "", affiliation: fallbackGroup, notes: "" }],
+  /**
+   * Put a person as the server has them into the list, under the same row.
+   * What was typed after `sent` went off stays in the row, unsaved.
+   */
+  function keep(person: Person, key: string, sent?: Row) {
+    const next = { ...toRow(person, fallbackGroup), key };
+    const put = (list: Row[], merge: (row: Row) => Row) =>
+      list.some((row) => row.key === key)
+        ? list.map((row) => row.key === key ? merge(row) : row)
+        : [next, ...list];
+    setSaved((list) => put(list, () => next));
+    setRows((list) =>
+      put(list, (row) => {
+        const typed = sent ? FIELDS.filter((field) => row[field] !== sent[field]) : [];
+        return { ...next, ...Object.fromEntries(typed.map((field) => [field, row[field]])) };
+      })
     );
-    persistDraft(next);
   }
 
-  function serverPeople() {
-    return nonEmptyRows.map((row) => ({
-      id: row.id || undefined,
-      name: row.name,
-      born: row.born || "",
-      died: row.died || null,
-      affiliation: row.affiliation,
-      notes: row.notes,
-    }));
+  function drop(key: string) {
+    setRows((list) => list.filter((row) => row.key !== key));
+    setSaved((list) => list.filter((row) => row.key !== key));
   }
 
-  async function save() {
-    if (invalidCount) return setToast("Fix the highlighted dates first.");
-
+  /** Call the server; shows what went wrong and returns null when it did. */
+  async function send(url: string, method: string, body: unknown) {
     try {
-      const res = await fetch(saveUrl, {
-        method: "POST",
+      const response = await fetch(url, {
+        method,
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ people: serverPeople() }),
+        body: JSON.stringify(body),
       });
-      setSignedOut(res.status === 401);
-      if (res.status === 401) return;
-      const body = await res.json();
-      if (!res.ok) return setToast(`Couldn't save: ${body.error || res.status}`);
-      const next = (body.people || []).map((p: Person) => toRow(p, fallbackGroup));
-      setRows(next);
-      localStorage.removeItem(storageKey);
-      setHasDraft(false);
-      setToast(`Saved ${next.length} people as ${viewerName}.`);
+      setSignedOut(response.status === 401);
+      if (response.status === 401) return null;
+      const answer = await response.json();
+      if (response.ok) return answer;
+      setNotice({ message: `Couldn't save: ${answer.error || response.status}` });
     } catch {
-      setToast("Couldn't reach the server. Use Download CSV as a fallback.");
+      setNotice({ message: "Couldn't reach the server. Nothing was saved." });
     }
+    return null;
+  }
+
+  async function undo(id: string, change: number, key: string) {
+    const answer = await send(`${changesUrl}?any-branch`, "POST", { kind: "person", id, change });
+    if (!answer) return;
+    if (answer.record) keep(answer.record, key);
+    else drop(key);
+    setNotice({ message: "Undone." });
+  }
+
+  function announce(message: string, id: string, change: number | null, key: string) {
+    setNotice({
+      message,
+      undo: change === null ? undefined : { label: "Undo", run: () => undo(id, change, key) },
+    });
+  }
+
+  /** Save one row: only what was changed in it, so other people's edits stay. */
+  async function saveRow(row: Row) {
+    setSaving((keys) => [...keys, row.key]);
+    const answer = await send(
+      `${saveUrl}?any-branch`,
+      row.id ? "PATCH" : "PUT",
+      { id: row.id, person: changedFields(row) },
+    );
+    setSaving((keys) => keys.filter((key) => key !== row.key));
+    if (!answer) return;
+    keep(answer.person, row.key, row);
+    announce(`Saved ${answer.person.name}.`, answer.person.id, answer.change, row.key);
+  }
+
+  async function removeRow(row: Row) {
+    const { id } = row;
+    if (!id) return drop(row.key);
+    const answer = await send(`${saveUrl}?any-branch`, "DELETE", { id });
+    if (!answer) return;
+    drop(row.key);
+    announce(`Deleted ${savedByKey.get(row.key)?.name}.`, id, answer.change, row.key);
+  }
+
+  function revertRow(row: Row) {
+    const before = savedByKey.get(row.key);
+    if (before) setRows(rows.map((other) => other.key === row.key ? before : other));
+    else drop(row.key);
   }
 
   function downloadCsv() {
-    if (invalidCount) return setToast("Fix the highlighted dates first.");
+    if (invalidCount) return setNotice({ message: "Fix the highlighted dates first." });
     const blob = new Blob([buildPeopleCsv(rows)], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -276,25 +312,17 @@ export function Editor({
     link.download = "people.csv";
     link.click();
     URL.revokeObjectURL(url);
-    setToast("Downloaded people.csv backup.");
+    setNotice({ message: "Downloaded people.csv backup." });
   }
 
   async function copyCsv() {
-    if (invalidCount) return setToast("Fix the highlighted dates first.");
+    if (invalidCount) return setNotice({ message: "Fix the highlighted dates first." });
     try {
       await navigator.clipboard.writeText(buildPeopleCsv(rows));
-      setToast("Copied CSV to clipboard.");
+      setNotice({ message: "Copied CSV to clipboard." });
     } catch {
-      setToast("Couldn't access clipboard — use Download CSV instead.");
+      setNotice({ message: "Couldn't access clipboard — use Download CSV instead." });
     }
-  }
-
-  function reset() {
-    const next = people.map((p) => toRow(p, fallbackGroup));
-    setRows(next);
-    localStorage.removeItem(storageKey);
-    setHasDraft(false);
-    setToast("Reset to the saved calendar.");
   }
 
   return (
@@ -308,7 +336,7 @@ export function Editor({
         <div>
           <h1 class="text-2xl font-semibold tracking-tight">People</h1>
           <p class="mt-1 max-w-2xl text-sm text-ink-2">
-            Changes <strong>Save</strong> to the shared calendar; Download CSV is a backup.
+            Each row is saved on its own, and can be undone. Download CSV is a backup.
           </p>
         </div>
         <div class="flex items-center gap-2">
@@ -348,31 +376,18 @@ export function Editor({
               >
                 Download CSV
               </button>
-              <hr />
-              <button
-                type="button"
-                class="text-danger"
-                onClick={() => {
-                  closeMoreMenu();
-                  reset();
-                }}
-              >
-                Reset to saved
-              </button>
             </div>
           </details>
-          <button type="button" onClick={addRow} class="btn btn-ghost">
+          <button type="button" onClick={addRow} class="btn btn-primary">
             Add person
-          </button>
-          <button type="button" onClick={save} class="btn btn-primary">
-            Save
           </button>
         </div>
       </div>
 
-      {hasDraft && (
+      {unsavedCount > 0 && (
         <div class="mb-4 rounded-lg bg-gold-soft px-4 py-2.5 text-sm font-medium text-gold">
-          You have unsaved local changes. Save (or Download CSV) to keep them, or Reset to discard.
+          {unsavedCount === 1 ? "One row has" : `${unsavedCount} rows have`}{" "}
+          changes that aren't saved.
         </div>
       )}
 
@@ -430,7 +445,7 @@ export function Editor({
               <th class="w-[15%]">Born</th>
               <th class="w-[15%]">Died</th>
               <th>Notes</th>
-              <th class="w-16"></th>
+              <th class="w-28"></th>
             </tr>
           </thead>
           <tbody>
@@ -442,7 +457,7 @@ export function Editor({
                 : [];
               return (
                 <tr
-                  key={row.id || index}
+                  key={row.key}
                   id={row.id ? `person-row-${row.id}` : undefined}
                   class={focusedPersonId === row.id ? "bg-accent-soft" : ""}
                 >
@@ -548,13 +563,37 @@ export function Editor({
                     )}
                   </td>
                   <td class="text-right">
-                    <button
-                      type="button"
-                      onClick={() => removeRow(index)}
-                      class="btn btn-ghost btn-sm text-ink-2"
-                    >
-                      Remove
-                    </button>
+                    <div class="grid gap-2">
+                      {isChanged(row) && (
+                        <button
+                          type="button"
+                          onClick={() => saveRow(row)}
+                          disabled={!bornValid || !diedValid || saving.includes(row.key)}
+                          class="btn btn-primary btn-sm"
+                        >
+                          Save
+                        </button>
+                      )}
+                      {isChanged(row) || !row.id
+                        ? (
+                          <button
+                            type="button"
+                            onClick={() => revertRow(row)}
+                            class="btn btn-ghost btn-sm text-ink-2"
+                          >
+                            Cancel
+                          </button>
+                        )
+                        : (
+                          <button
+                            type="button"
+                            onClick={() => removeRow(row)}
+                            class="btn btn-ghost btn-sm text-ink-2"
+                          >
+                            Delete
+                          </button>
+                        )}
+                    </div>
                   </td>
                 </tr>
               );
@@ -575,13 +614,7 @@ export function Editor({
         in notes to link another person.
       </p>
 
-      <div
-        role="status"
-        aria-live="polite"
-        class={`toast fixed bottom-4 left-1/2 z-30 -translate-x-1/2 ${toast ? "visible" : ""}`}
-      >
-        {toast}
-      </div>
+      <NoticeToast notice={notice} />
     </main>
   );
 }

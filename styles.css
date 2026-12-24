@@ -693,6 +693,16 @@ html[data-theme="dark"] {
     transform: translateY(0);
   }
 
+  .toast-action {
+    pointer-events: auto;
+    min-height: 2.75rem;
+    margin-block: -0.5rem;
+    padding-inline: 0.75rem;
+    border: 1px solid currentColor;
+    border-radius: 0.375rem;
+    font-weight: 600;
+  }
+
   /* Actions along the bottom of a phone screen (ActionBar), clear of the iOS
      home indicator. On larger screens it is just the floating "today" button. */
   .action-bar {

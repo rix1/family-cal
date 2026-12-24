@@ -8,7 +8,7 @@ import { closeStoreForTests, getStore } from "../lib/db.ts";
 import { addEvent } from "../lib/family_events.ts";
 import { buildFeed, feedOptionsForViewer } from "../lib/feed.ts";
 import type { GroupInfo, Person, Viewer } from "../lib/model.ts";
-import { addPerson, applyPeople, updatePerson } from "../lib/people.ts";
+import { addPerson, deletePerson, updatePerson } from "../lib/people.ts";
 import { calendarViewData } from "../lib/view_data.ts";
 import { assert, assertEquals, assertRejects } from "./asserts.ts";
 import { addMember, member, memoryStore } from "./fixtures.ts";
@@ -19,6 +19,7 @@ const auditRoute = await import("../routes/admin/audit/index.tsx");
 const adminPeopleRoute = await import("../routes/admin/people/index.tsx");
 const inviteRoute = await import("../routes/invite/[token].tsx");
 const peopleRoute = await import("../routes/api/people.ts");
+const changesRoute = await import("../routes/api/changes.ts");
 const eventsRoute = await import("../routes/api/events.ts");
 const profileRoute = await import("../routes/profile/index.tsx");
 
@@ -123,23 +124,28 @@ Deno.test("people are only changed by those with access to their group", async (
   assertEquals(await store.listPeople(), [...PEOPLE].sort((a, b) => a.id.localeCompare(b.id)));
 
   // The owner can, and fields left out stay as they were.
-  const changed = await updatePerson(store, "halvor", { notes: "nabo" }, KARI);
+  const { record: changed } = await updatePerson(store, "halvor", { notes: "nabo" }, KARI);
   assertEquals(changed, { ...PEOPLE[2], notes: "nabo" });
   assertEquals(
-    (await updatePerson(store, "halvor", { affiliation: "no" }, KARI)).affiliation,
+    (await updatePerson(store, "halvor", { affiliation: "no" }, KARI)).record.affiliation,
     "no",
   );
 });
 
-Deno.test("an admin's full save leaves other members' own lists alone", async () => {
+Deno.test("in the admin area an admin edits every branch, but no private list", async () => {
   const store = await memoryStore(PEOPLE, GROUPS, [KARI, ASTRID]);
-  const saved = await applyPeople(store, [PEOPLE[0]], ASTRID);
-  assertEquals(saved.map((person) => person.id), ["emil"]);
-  assertEquals((await store.listPeople()).map((person) => person.id), ["emil", "halvor"]);
+  const admin = { ...ASTRID, follow: [] };
+  const scope = { anyBranch: true };
+  await assertRejects(() => updatePerson(store, "emil", { notes: "x" }, admin));
+  await updatePerson(store, "emil", { notes: "x" }, admin, scope);
+  await assertRejects(() => updatePerson(store, "halvor", { notes: "x" }, admin, scope));
+  await assertRejects(() => deletePerson(store, "halvor", admin, scope));
   await assertRejects(() =>
-    applyPeople(store, [{ ...PEOPLE[0], affiliation: "list-kari" }], ASTRID)
+    updatePerson(store, "emil", { affiliation: "list-kari" }, admin, scope)
   );
-  assertEquals((await store.getPerson("halvor"))?.affiliation, "list-kari");
+  // Asking for it makes nobody an admin.
+  await assertRejects(() => updatePerson(store, "ase", { notes: "x" }, ODD, scope));
+  assertEquals((await store.getPerson("halvor"))?.notes, PEOPLE[2].notes);
 });
 
 Deno.test("events go to branches their author follows; admins may use any branch", async () => {
@@ -152,8 +158,10 @@ Deno.test("events go to branches their author follows; admins may use any branch
   });
   await addEvent(store, event("no"), ODD);
   await assertRejects(() => addEvent(store, event("dk"), ODD));
-  await addEvent(store, event("dk"), ODD, { anyBranch: true });
-  await assertRejects(() => addEvent(store, event("list-kari"), ODD, { anyBranch: true }));
+  await assertRejects(() => addEvent(store, event("dk"), ODD, { anyBranch: true }));
+  const admin = { ...ODD, isAdmin: true };
+  await addEvent(store, event("dk"), admin, { anyBranch: true });
+  await assertRejects(() => addEvent(store, event("list-kari"), admin, { anyBranch: true }));
 });
 
 function ctx(path: string, init: RequestInit = {}, params: Record<string, string> = {}) {
@@ -178,7 +186,10 @@ Deno.test("routes: signed out is refused, and private lists stay out of every pa
         const response of [
           await peopleRoute.handler.PUT(ctx("/api/people", save("PUT", {}, cookie))),
           await peopleRoute.handler.PATCH(ctx("/api/people", save("PATCH", {}, cookie))),
-          await peopleRoute.handler.POST(ctx("/api/people", save("POST", { people: [] }, cookie))),
+          await peopleRoute.handler.DELETE(ctx("/api/people", save("DELETE", {}, cookie))),
+          await changesRoute.handler.POST(ctx("/api/changes", save("POST", {}, cookie))),
+          await eventsRoute.handler.PATCH(ctx("/api/events", save("PATCH", {}, cookie))),
+          await eventsRoute.handler.DELETE(ctx("/api/events", save("DELETE", {}, cookie))),
           await eventsRoute.handler.PUT(ctx("/api/events", save("PUT", {}, cookie))),
         ]
       ) {

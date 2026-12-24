@@ -1,125 +1,53 @@
-import { getStore } from "@/lib/db.ts";
-import { resolveAffiliation } from "@/lib/groups.ts";
-import { json, signedOutJson } from "@/lib/http.ts";
-import { isPersonalGroup } from "@/lib/model.ts";
-import {
-  addPerson,
-  applyPeople,
-  type PersonInput,
-  updatePerson,
-  ValidationError,
-  validationMessage,
-} from "@/lib/people.ts";
+import { groupBrief, resolveAffiliation } from "@/lib/groups.ts";
+import { memberApi } from "@/lib/member_api.ts";
+import type { Person } from "@/lib/model.ts";
+import { addPerson, deletePerson, type PersonInput, updatePerson } from "@/lib/people.ts";
 import type { Store } from "@/lib/store.ts";
 import { viewPeople } from "@/lib/view_data.ts";
-import { sessionViewer } from "@/lib/viewer_auth.ts";
 import { define } from "@/utils.ts";
 
-/**
- * When the form filed someone under a group the client doesn't follow or has
- * never seen, describe it in the response so the calendar island can extend
- * its group map, follow-list and filter without a reload.
- */
-async function groupForResponse(store: Store, key: string | undefined) {
-  if (!key) return undefined;
-  const group = (await store.listGroups()).find((g) => g.key === key);
-  if (!group) return undefined;
+interface Body {
+  id: string;
+  person: PersonInput;
+}
+
+async function answer(
+  store: Store,
+  target: Awaited<ReturnType<typeof resolveAffiliation>>,
+  saved: { person: Person; change: number | null },
+) {
   return {
-    key: group.key,
-    label: group.label,
-    color: group.color,
-    ...(isPersonalGroup(group) ? { kind: "personal" as const } : {}),
+    ...saved,
+    people: await viewPeople(store, target.viewer),
+    group: await groupBrief(store, target),
   };
 }
 
+/**
+ * One person at a time. The answer has `change`, which `/api/changes` takes to
+ * undo it; `people`, everyone the viewer sees afterwards, since a save can
+ * change or add relatives too; and `group` when the person was filed under a
+ * group the page may not know yet.
+ */
 export const handler = define.handlers({
-  // Bulk replacement (the admin editor): it deletes removed people, so unlike
-  // PUT/PATCH below it stays admin-only.
-  async POST(ctx) {
-    const store = await getStore();
-    const viewer = await sessionViewer(ctx.req, store);
-    if (!viewer) return signedOutJson();
-    if (!viewer.isAdmin) return json({ error: "administrators only" }, 403);
-
-    let payload: { people?: PersonInput[] };
-    try {
-      payload = await ctx.req.json();
-    } catch {
-      return json({ error: "invalid JSON body" }, 400);
-    }
-
-    try {
-      const people = await applyPeople(store, payload.people ?? [], viewer);
-      return json({ people });
-    } catch (err) {
-      if (err instanceof ValidationError) {
-        return json({ error: validationMessage(err, ctx.state.locale) }, 400);
-      }
-      throw err;
-    }
-  },
-  async PUT(ctx) {
-    const store = await getStore();
-    const viewer = await sessionViewer(ctx.req, store);
-    if (!viewer) return signedOutJson();
-
-    let payload: { person?: PersonInput };
-    try {
-      payload = await ctx.req.json();
-    } catch {
-      return json({ error: "invalid JSON body" }, 400);
-    }
-
-    try {
-      const person = payload.person ?? {};
-      const target = await resolveAffiliation(store, viewer, person.affiliation);
-      const saved = await addPerson(store, { ...person, affiliation: target.key }, target.viewer);
-      return json({
-        person: saved,
-        // A save can change or add relatives too.
-        people: await viewPeople(store, target.viewer),
-        group: target.isNew ? await groupForResponse(store, target.key) : undefined,
-      });
-    } catch (err) {
-      if (err instanceof ValidationError) {
-        return json({ error: validationMessage(err, ctx.state.locale) }, 400);
-      }
-      throw err;
-    }
-  },
-  async PATCH(ctx) {
-    const store = await getStore();
-    const viewer = await sessionViewer(ctx.req, store);
-    if (!viewer) return signedOutJson();
-
-    let payload: { id?: string; person?: PersonInput };
-    try {
-      payload = await ctx.req.json();
-    } catch {
-      return json({ error: "invalid JSON body" }, 400);
-    }
-
-    if (!payload.id) return json({ error: "person id is required" }, 400);
-    try {
-      const person = payload.person ?? {};
-      const target = await resolveAffiliation(store, viewer, person.affiliation);
-      const saved = await updatePerson(
-        store,
-        payload.id,
-        { ...person, affiliation: target.key },
-        target.viewer,
-      );
-      return json({
-        person: saved,
-        // A save can change or add relatives too.
-        people: await viewPeople(store, target.viewer),
-        group: target.isNew ? await groupForResponse(store, target.key) : undefined,
-      });
-    } catch (err) {
-      if (err instanceof ValidationError) {
-        return json({ error: validationMessage(err, ctx.state.locale) }, 400);
-      }
-      throw err;
-    }
-  },
+  PUT: (ctx) =>
+    memberApi<Body>(ctx, async ({ store, viewer, body: { person = {} }, scope }) => {
+      const target = await resolveAffiliation(store, viewer, person.affiliation, scope);
+      const input = { ...person, affiliation: target.key };
+      const { record, change } = await addPerson(store, input, target.viewer, scope);
+      return answer(store, target, { person: record, change });
+    }),
+  /** Fields left out stay as they are, so two people can change different things at once. */
+  PATCH: (ctx) =>
+    memberApi<Body>(ctx, async ({ store, viewer, body: { id = "", person = {} }, scope }) => {
+      const target = await resolveAffiliation(store, viewer, person.affiliation, scope);
+      const input = { ...person, affiliation: target.key };
+      const { record, change } = await updatePerson(store, id, input, target.viewer, scope);
+      return answer(store, target, { person: record, change });
+    }),
+  DELETE: (ctx) =>
+    memberApi<Body>(ctx, async ({ store, viewer, body: { id = "" }, scope }) => {
+      const { change } = await deletePerson(store, id, viewer, scope);
+      return { change, people: await viewPeople(store, viewer) };
+    }),
 });

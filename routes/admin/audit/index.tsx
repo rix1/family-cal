@@ -1,7 +1,7 @@
 import { AdminShell } from "@/components/AdminShell.tsx";
 import { othersPrivateKeys } from "@/lib/access.ts";
 import { adminDenied, adminViewer } from "@/lib/admin_auth.ts";
-import { AUDIT_LOOKBACK, isAccessEntry } from "@/lib/audit.ts";
+import { AUDIT_LOOKBACK, isAccessEntry, readableEntry } from "@/lib/audit.ts";
 import { getStore } from "@/lib/db.ts";
 import { define } from "@/utils.ts";
 import { page } from "fresh";
@@ -17,15 +17,10 @@ export const handlers = define.handlers({
     const audit = accessOnly
       ? (await store.listAudit(AUDIT_LOOKBACK)).filter(isAccessEntry).slice(0, 200)
       : await store.listAudit(200);
-    // What happened inside someone's own list is on record, but not whom it was about.
     const hidden = othersPrivateKeys(viewer, await store.listGroups());
     return page({
       viewer,
-      audit: audit.map((entry) =>
-        entry.groups?.length && entry.groups.every((key) => hidden.has(key))
-          ? { ...entry, targetId: undefined, detail: "In their own list" }
-          : entry
-      ),
+      audit: audit.map((entry) => readableEntry(entry, hidden)),
       accessOnly,
     });
   },

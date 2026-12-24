@@ -188,7 +188,7 @@ can be used by several family members until it expires.
 
 Sign in as an administrator and open `/admin/`.
 
-- `/admin/people/` edits people in a batch table and exports `people.csv`.
+- `/admin/people/` edits people in a table, one row at a time, and exports `people.csv`.
 - `/admin/groups/` edits family groups.
 - `/admin/viewers/` lists the members, makes personal links and removes access.
 - `/admin/invites/` creates and lists expiring family signup links.
@@ -198,7 +198,7 @@ Sign in as an administrator and open `/admin/`.
   narrow to sign-ins, sign-outs, passkeys and access links.
 
 Any member can add people and events, and edit person details, directly from the
-calendar flyout. Changes are written to KV and audited under the member's name.
+calendar flyout. Every change is kept with who made it, and can be undone.
 
 Death dates use full `YYYY-MM-DD` values. Deceased relatives keep their birthday with
 “would have turned” wording and also receive a yearly remembrance event on the anniversary of
@@ -206,9 +206,9 @@ their death.
 
 ## Permissions
 
-Every active viewer can add and edit people and events. The stored property is
+Every active viewer can add, edit and delete people and events. The stored property is
 `Viewer.isAdmin`, which defaults to `false`: admins can additionally manage
-viewers and invites, delete events, send the newsletter, and read the audit log.
+viewers and invites, remove people for good, send the newsletter, and read the audit log.
 Family invites only grant admin access when explicitly selected at creation.
 
 Create an admin at issuance time (in the dev database unless `--prod`):

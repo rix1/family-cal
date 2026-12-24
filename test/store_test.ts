@@ -21,7 +21,7 @@ Deno.test("Store is empty on first open", async () => {
   }
 });
 
-Deno.test("Store upsert/get/delete round-trips a person", async () => {
+Deno.test("Store upsert/get round-trips a person", async () => {
   const store = await freshStore();
   try {
     await store.upsertPerson({
@@ -43,9 +43,6 @@ Deno.test("Store upsert/get/delete round-trips a person", async () => {
       notes: "hi",
     });
     assertEquals((await store.getPerson("test-1"))?.name, "Test Renamed");
-
-    await store.deletePerson("test-1");
-    assertEquals(await store.getPerson("test-1"), null);
   } finally {
     store.close();
   }

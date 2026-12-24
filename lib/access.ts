@@ -24,6 +24,27 @@ export function accessibleKeys(viewer: Viewer, groups: GroupInfo[]): Set<string>
   return new Set(accessibleGroups(viewer, groups).map((group) => group.key));
 }
 
+export interface EditScope {
+  /** For the admin area: admins manage every branch, also those they don't follow. */
+  anyBranch?: boolean;
+}
+
+/**
+ * The keys of the groups where `viewer` may change things: those they have
+ * access to and, in the admin area, every branch. Never someone else's private list.
+ */
+export function editableKeys(
+  viewer: Viewer,
+  groups: GroupInfo[],
+  { anyBranch }: EditScope = {},
+): Set<string> {
+  const keys = accessibleKeys(viewer, groups);
+  if (anyBranch && viewer.isAdmin) {
+    for (const group of groups) if (!isPersonalGroup(group)) keys.add(group.key);
+  }
+  return keys;
+}
+
 /**
  * The groups a viewer may know exist and choose to follow: every branch, their
  * own list, and lists others have shared. Without a viewer: what a newcomer is

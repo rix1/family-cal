@@ -32,8 +32,8 @@ questions like:
   personal iCal feed for Google, Apple, or Outlook Calendar.
 - **Do I actually know these dates by now?** A low-stakes recall quiz —
   questions drawn from the family's real birthdays — helps them stick.
-- **Who is this person, again?** Notes with `@mentions` and `[[wiki-links]]`
-  connect people, so context doesn't stay locked in one relative's memory.
+- **Who is this person, again?** Notes with `@mentions` connect people, so
+  context doesn't stay locked in one relative's memory.
 
 The app is a **Fresh 2 / Vite** app on Deno, backed by Deno KV. Fresh serves the
 web pages, admin pages, JSON API, and per-viewer iCal subscription feeds.
@@ -89,15 +89,20 @@ The dev server always runs on the local dev database `.data/dev.sqlite3` and
 refuses to start if it doesn't exist. Two ways to create one:
 
 1. `deno task subset` — copy the production database (`.data/kv.sqlite3`).
-2. `ENVIRONMENT=DEV deno task seed` — a fresh database from `seed/*.csv`; then
+2. `deno task seed` — a fresh database from `seed/*.csv`; then
    issue an admin link and enter your own groups and people.
 
 The seed command refuses to modify a non-empty database. Use `--force` to clear
-people, viewers, and invites and replace groups before loading:
+people, viewers, and invites and replace groups before loading. It takes a
+backup into `.data/backups/` first:
 
 ```sh
-ENVIRONMENT=DEV deno task seed --force
+deno task seed --force
 ```
+
+The dev server answers on this machine only. To try the app on a phone on the
+same network, run `deno task dev:lan` instead and open the network address it
+prints. Everyone on that network can reach it while it runs.
 
 ## Try it with demo data
 
@@ -105,25 +110,34 @@ A fictional two-branch family ships in `seed/demo/` so you can explore the app
 without any real data:
 
 ```sh
-cp .env.template .env                      # set ENVIRONMENT=DEV
-ENVIRONMENT=DEV deno task seed seed/demo
+cp .env.template .env
+deno task seed seed/demo
 deno task dev
 ```
 
 Then open <http://localhost:3000/view/demo-admin> — you're signed in as the
 demo admin, so the calendar, profile, and every `/admin/` page are live. The
 data covers the interesting cases: a milestone birthday, an unknown birth
-year, a remembered relative, and notes with `@mention` and `[[wiki-link]]`
-references. `demo-viewer` is a second, non-admin token following only one
-branch.
+year, a remembered relative, and notes with `@mention` references.
+`demo-viewer` is a second, non-admin token following only one branch.
+
+## Maintenance scripts and production
+
+`seed`, `issue-link` and `set-permission` write to the **dev** database whatever
+`.env` says. To change production, pass `--prod` and type `production` when
+asked. A job that runs with nobody there passes `--prod --confirm=production`.
+Anything that deletes or replaces records takes a backup first.
+
+`prepare-newsletter` is the exception: a scheduled job runs it, so it follows
+`ENVIRONMENT`. It only ever adds drafts and tells admins about them.
+
+`deno task backup` saves a verified copy of the production database to
+`.data/backups/` while the calendar keeps running.
 
 ## Access links
 
-`issue-link` targets the **dev** database by default (issuing links is usually a
-testing action) and prints `http://localhost:3000` URLs; pass `--prod` to write
-to production and use `BASE_URL`. Other CLI tasks follow `ENVIRONMENT` from
-`.env` (PROD in this working tree) unless overridden inline. Issue a
-cryptographically random capability:
+With `--prod`, `issue-link` prints links on `BASE_URL`; without it, links to
+`http://localhost:3000`. Issue a cryptographically random capability:
 
 ```sh
 deno task issue-link \
@@ -198,6 +212,7 @@ Create an admin at issuance time (in the dev database unless `--prod`):
 ```sh
 deno task issue-link \
   --name "Family admin" \
+  --email admin@example.com \
   --admin \
   --prod
 ```
@@ -207,11 +222,13 @@ Grant or remove admin access for an existing viewer by updating that property:
 ```sh
 deno task set-permission \
   --token "the-viewer-token" \
-  --admin true
+  --admin true \
+  --prod
 
 deno task set-permission \
   --token "the-viewer-token" \
-  --admin false
+  --admin false \
+  --prod
 ```
 
 An admin can use the admin pages and the bulk-replace people API. Every viewer can
@@ -230,6 +247,8 @@ deno fmt --check
 deno lint
 deno task build
 ```
+
+GitHub Actions runs the same four on every pull request.
 
 Generated Fresh output lives in `_fresh/` (scratch builds) and `_prod/` (what
 production serves; written only by `deno task deploy`) — both git-ignored.

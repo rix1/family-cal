@@ -9,24 +9,24 @@ import { t } from "@/lib/i18n.ts";
  * makes of them" is told in-place rather than explained.
  *
  * One CSS loop (.hiw-* in styles.css) plays two beats: the input's
- * placeholder gives way to "Rikard Eide", the Norwegian branch pill
- * lights up, and an RE avatar pops in among that branch's members below;
- * then "Dorthe Angaard" repeats the move on the Danish side. Each branch
+ * placeholder gives way to "Emil Berg", the Norwegian branch pill
+ * lights up, and an EB avatar pops in among that branch's members below;
+ * then "Astrid Holm" repeats the move on the Danish side. Each branch
  * row shows a short stack of initial avatars plus a "+N" count, so the
  * rows read as groups of people. Both arrivals stay until the loop
  * resets. Reduced-motion users get a freeze-frame: form filled in with
- * Rikard, his pill lit, both avatars landed.
+ * Emil, his pill lit, both avatars landed.
  *
  * Single column — built for the welcome tour's phone-sized modal; also
- * shown on /about. Initials follow the branch surnames (Eide/Angaard) so
+ * shown on /about. Initials follow the branch surnames (Berg/Holm) so
  * the "family side" reading comes for free.
  */
 
 const BRANCH_A = GROUP_COLORS[1]; // teal — the Norwegian branch
 const BRANCH_B = GROUP_COLORS[5]; // pink — the Danish branch
 
-const PERSON_A = { name: "Rikard Eide", initials: "RE" };
-const PERSON_B = { name: "Dorthe Angaard", initials: "DA" };
+const PERSON_A = { name: "Emil Berg", initials: "EB" };
+const PERSON_B = { name: "Astrid Holm", initials: "AH" };
 
 function Caret() {
   return <span class="hiw-caret ml-px inline-block h-3.5 w-px bg-ink align-text-bottom" />;
@@ -134,7 +134,7 @@ export function HowItWorksGraphic() {
           <BranchRow
             label={t("howItWorks.branchA")}
             color={BRANCH_A}
-            members={["AE", "CE"]}
+            members={["KB", "OB"]}
             arrival={PERSON_A.initials}
             count={9}
             pulse="hiw-g1"
@@ -143,7 +143,7 @@ export function HowItWorksGraphic() {
           <BranchRow
             label={t("howItWorks.branchB")}
             color={BRANCH_B}
-            members={["MA", "PA"]}
+            members={["HH", "ÅH"]}
             arrival={PERSON_B.initials}
             count={7}
             pulse="hiw-g2"

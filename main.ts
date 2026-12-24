@@ -1,37 +1,50 @@
 import "@/lib/otel.ts";
 import { ErrorPage } from "@/components/ErrorPage.tsx";
 import { cookieValue, slideSessionCookies } from "@/lib/auth_cookies.ts";
+import { isDev } from "@/lib/env.ts";
 import { LANG_COOKIE, parseLocale, setLocale, t } from "@/lib/i18n.ts";
 import type { State } from "@/utils.ts";
 import { App, HttpError, page, staticFiles } from "fresh";
 import { h } from "preact";
 
-// Tailwind is now built at compile time (no runtime CDN). 'unsafe-inline' covers
-// the inline theme script in _app.tsx; 'unsafe-eval' and ws:/wss: keep Vite HMR
-// working in dev. Tighten script-src to a nonce once the inline script is removed.
-const CONTENT_SECURITY_POLICY = [
-  "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data:",
-  "connect-src 'self' ws: wss:",
-  "base-uri 'self'",
-  "form-action 'self'",
-  "frame-ancestors 'none'",
-  "object-src 'none'",
-].join("; ");
+/** Where Fresh leaves the nonce it put on a page's inline scripts. */
+const NONCE = Symbol.for("__freshNonce");
+
+/**
+ * Scripts run only from our own files, plus the inline ones Fresh rendered
+ * itself, which carry a nonce that is new for every page. The dev server is
+ * looser because Vite's hot reload needs eval, inline scripts and a websocket.
+ * Styles stay 'unsafe-inline': style attributes, and the inline styles of an
+ * email shown in a preview frame, cannot carry a nonce.
+ */
+function contentSecurityPolicy(nonce: string | undefined): string {
+  const dev = isDev();
+  const scripts = dev ? " 'unsafe-inline' 'unsafe-eval'" : nonce ? ` 'nonce-${nonce}'` : "";
+  return [
+    "default-src 'self'",
+    `script-src 'self'${scripts}`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    `connect-src 'self'${dev ? " ws: wss:" : ""}`,
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+    "object-src 'none'",
+  ].join("; ");
+}
+
+function secured(res: Response): Response {
+  const nonce = (res as unknown as Record<symbol, string | undefined>)[NONCE];
+  res.headers.set("Referrer-Policy", "no-referrer");
+  res.headers.set("X-Content-Type-Options", "nosniff");
+  res.headers.set("X-Frame-Options", "DENY");
+  res.headers.set("Strict-Transport-Security", "max-age=63072000; includeSubDomains");
+  res.headers.set("Content-Security-Policy", contentSecurityPolicy(nonce));
+  return res;
+}
 
 export const app = new App<State>()
-  .use(async (ctx) => {
-    const res = await ctx.next();
-    const h = res.headers;
-    h.set("Referrer-Policy", "no-referrer");
-    h.set("X-Content-Type-Options", "nosniff");
-    h.set("X-Frame-Options", "DENY");
-    h.set("Strict-Transport-Security", "max-age=63072000; includeSubDomains");
-    h.set("Content-Security-Policy", CONTENT_SECURITY_POLICY);
-    return res;
-  })
+  .use(async (ctx) => secured(await ctx.next()))
   .use(staticFiles())
   .use((ctx) => {
     ctx.state.locale = parseLocale(cookieValue(ctx.req, LANG_COOKIE));
@@ -44,14 +57,20 @@ export const app = new App<State>()
     slideSessionCookies(ctx.req, res);
     return res;
   })
-  .notFound({
-    handler: () => page(null, { status: 404 }),
-    component: () =>
-      h(ErrorPage, {
-        status: 404,
-        title: t("error.notFound.title"),
-        message: t("error.notFound.message"),
-      }),
+  // Fresh skips the middleware above for unknown addresses, so this does its work.
+  .notFound(async (ctx) => {
+    ctx.state.locale = parseLocale(cookieValue(ctx.req, LANG_COOKIE));
+    setLocale(ctx.state.locale);
+    return secured(
+      await ctx.render(
+        h(ErrorPage, {
+          status: 404,
+          title: t("error.notFound.title"),
+          message: t("error.notFound.message"),
+        }),
+        { status: 404 },
+      ),
+    );
   })
   .onError("*", {
     handler: (ctx) => {

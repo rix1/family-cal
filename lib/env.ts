@@ -13,7 +13,7 @@ export function environment(): Environment {
   if (value === "DEV" || value === "PROD") return value;
   throw new Error(
     `ENVIRONMENT must be DEV or PROD (got ${JSON.stringify(value ?? null)}). ` +
-      "The dev/start tasks set it; for scripts run e.g. `ENVIRONMENT=DEV deno task seed`.",
+      "Set it in .env; see .env.template.",
   );
 }
 

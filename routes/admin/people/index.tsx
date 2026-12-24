@@ -4,6 +4,7 @@ import { Editor } from "@/islands/Editor.tsx";
 import { adminDenied, adminViewer } from "@/lib/admin_auth.ts";
 import { othersPrivateKeys } from "@/lib/access.ts";
 import { getStore } from "@/lib/db.ts";
+import { ownPersonalGroup } from "@/lib/groups.ts";
 import { deletedPeople, erasePerson, undoChange } from "@/lib/history.ts";
 import { ValidationError, validationMessage } from "@/lib/validation.ts";
 import { Toast } from "@/islands/Toast.tsx";
@@ -19,11 +20,14 @@ export const handlers = define.handlers({
     const [groups, people] = await Promise.all([store.listGroups(), store.listPeople()]);
     const hidden = othersPrivateKeys(viewer, groups);
     const visible = visiblePeople(people, (person) => !hidden.has(person.affiliation));
+    const adders = await store.addedBy(visible.map(({ id }) => id));
     // Relatives who had changed since, so the link to them was not brought back.
     const kept = ctx.url.searchParams.getAll("kept");
     return page({
       groups: groups.filter((group) => !hidden.has(group.key)),
       people: visible,
+      addedByMe: [...adders].filter(([, id]) => id === viewer.id).map(([id]) => id),
+      ownListKey: ownPersonalGroup(groups, viewer)?.key,
       kept: visible.filter(({ id }) => kept.includes(id)).map(({ name }) => name).join(", "),
       viewer,
       focusPersonId: ctx.url.searchParams.get("person") ?? "",
@@ -82,6 +86,8 @@ export default define.page<typeof handlers>(({ data }) => (
       <Editor
         groups={data.groups}
         people={data.people}
+        addedByMe={data.addedByMe}
+        ownListKey={data.ownListKey}
         calendarUrl="/calendar/"
         saveUrl="/api/people"
         changesUrl="/api/changes"

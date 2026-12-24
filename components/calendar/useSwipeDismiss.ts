@@ -21,7 +21,8 @@ const SLOP = 6; // px of movement before committing to drag vs. scroll
 export function useSwipeDismiss(
   sheet: RefObject<HTMLElement>,
   backdrop: RefObject<HTMLElement>,
-  onClose: () => void,
+  /** Returns false when the sheet stays open after all. */
+  onClose: () => boolean,
 ) {
   // The latest close callback without re-wiring listeners each render.
   const close = useRef(onClose);
@@ -99,15 +100,16 @@ export function useSwipeDismiss(
       dragging = false;
       const height = el!.getBoundingClientRect().height;
       const velocity = offset / Math.max(performance.now() - startT, 1);
-      if (offset > 0 && (velocity > VELOCITY_THRESHOLD || offset > height * CLOSE_THRESHOLD)) {
+      const away = offset > 0 &&
+        (velocity > VELOCITY_THRESHOLD || offset > height * CLOSE_THRESHOLD);
+      if (away && close.current()) {
         // Finish the exit from where the finger let go. 190ms matches the
         // owner's close timer, which unmounts the sheet when it fires.
         el!.style.transition = `transform 190ms ${EASE}`;
         el!.style.transform = `translate3d(0, ${height}px, 0)`;
-        close.current();
         return;
       }
-      // Not far or fast enough: spring back and hand control to the classes.
+      // Staying open: spring back and hand control to the classes.
       const reduced = globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches;
       const duration = reduced ? "1ms" : `500ms ${EASE}`;
       el!.style.transition = `transform ${duration}`;

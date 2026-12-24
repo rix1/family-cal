@@ -180,6 +180,13 @@ html[data-theme="dark"] {
     overflow-wrap: break-word;
   }
 
+  /* Moving back up with the keyboard, the browser puts what gets focus right at
+     the edge, which is under the header and the month (and on phones, moving
+     down, under the ActionBar). */
+  main :is(a, button, input, select, summary) {
+    scroll-margin-block: calc(var(--header-h) + 3.75rem) 5rem;
+  }
+
   /* One focus ring for everything reached by keyboard. */
   :focus-visible {
     outline: 2px solid var(--accent);

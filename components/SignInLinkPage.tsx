@@ -7,7 +7,7 @@ import type { SignInLinkPageData } from "@/lib/sign_in_link.ts";
 export function SignInLinkPage({ data }: { data: SignInLinkPageData }) {
   const { kind, next, confirm } = data;
   if (!confirm) return <SignInPage state={kind} next={next} />;
-  const { name, current } = confirm;
+  const { name, current, formId } = confirm;
   return (
     <ConfirmPage
       title={t("signIn.confirm.title", { name })}
@@ -15,6 +15,7 @@ export function SignInLinkPage({ data }: { data: SignInLinkPageData }) {
       notice={current ? t("signIn.confirm.switch", { current, name }) : undefined}
       footnote={t("signIn.confirm.notYou")}
       button={t("signIn.confirm.button")}
+      fields={{ form: formId }}
     />
   );
 }

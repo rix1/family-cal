@@ -3,9 +3,11 @@ import { useState } from "preact/hooks";
 interface Props {
   value: string;
   label?: string;
+  /** What it says for a moment afterwards. */
+  copiedLabel?: string;
 }
 
-export function CopyButton({ value, label = "Copy" }: Props) {
+export function CopyButton({ value, label = "Copy", copiedLabel = "Copied" }: Props) {
   const [copied, setCopied] = useState(false);
 
   async function copy() {
@@ -20,7 +22,7 @@ export function CopyButton({ value, label = "Copy" }: Props) {
 
   return (
     <button type="button" onClick={copy} class="btn btn-ghost shrink-0">
-      {copied ? "Copied" : label}
+      {copied ? copiedLabel : label}
     </button>
   );
 }

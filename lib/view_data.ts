@@ -17,6 +17,8 @@ export interface ViewGroup {
   color: string;
   /** "personal" marks a viewer-created list; absent means family branch. */
   kind?: "personal";
+  /** A list that others can follow. */
+  shared?: true;
 }
 
 export interface ViewPerson {
@@ -31,6 +33,8 @@ export interface ViewPerson {
   phone?: string;
   /** Id of their photo; `photoUrl` makes the address. */
   photo?: string;
+  /** The viewer added them, and may move them to a list of their own. */
+  addedByMe?: true;
   /** Ids of relatives the viewer has access to as well; absent when there are none. */
   parents?: string[];
   partners?: string[];
@@ -68,6 +72,7 @@ function groupsToMap(groups: GroupInfo[]): Record<string, ViewGroup> {
       label: g.label,
       color: g.color,
       ...(isPersonalGroup(g) ? { kind: "personal" as const } : {}),
+      ...(g.listed ? { shared: true as const } : {}),
     },
   ]));
 }
@@ -75,11 +80,21 @@ function groupsToMap(groups: GroupInfo[]): Record<string, ViewGroup> {
 /** Every person `viewer` has access to, as the pages show them. */
 export async function viewPeople(store: Store, viewer: Viewer): Promise<ViewPerson[]> {
   const accessible = accessibleKeys(viewer, await store.listGroups());
-  return peopleToView(await store.listPeople(), accessible);
+  return await peopleToView(store, viewer, await store.listPeople(), accessible);
 }
 
-function peopleToView(people: Person[], accessible: Set<string>): ViewPerson[] {
-  return visiblePeople(people, (person) => accessible.has(person.affiliation)).map(toViewPerson);
+async function peopleToView(
+  store: Store,
+  viewer: Viewer,
+  people: Person[],
+  accessible: Set<string>,
+): Promise<ViewPerson[]> {
+  const visible = visiblePeople(people, (person) => accessible.has(person.affiliation));
+  const adders = await store.addedBy(visible.map(({ id }) => id));
+  return visible.map((person) => ({
+    ...toViewPerson(person),
+    ...(adders.get(person.id) === viewer.id ? { addedByMe: true as const } : {}),
+  }));
 }
 
 function holidayWindow(): ViewHoliday[] {
@@ -114,7 +129,7 @@ export async function calendarViewData(store: Store, viewer: Viewer): Promise<Ca
     // disabled; other people's private lists aren't mentioned at all.
     groups: groupsToMap(visibleGroups(groups, viewer)),
     // A person belongs to one group; an event can surface to several.
-    people: peopleToView(people, accessible),
+    people: await peopleToView(store, viewer, people, accessible),
     holidays: holidayWindow(),
     events: events.filter((event) => event.groups.some((g) => accessible.has(g))).map(eventToView),
   };

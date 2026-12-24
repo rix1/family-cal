@@ -41,7 +41,7 @@ export interface ChangeView {
   fields: { field: string; before: unknown; after: unknown }[];
   /** Others who were added, deleted or brought back in the same save. */
   also: { id: string; name: string; type: ChangeType }[];
-  /** Nothing has been saved after it. */
+  /** Nothing has been saved after it, and undoing it would change something. */
   canUndo: boolean;
 }
 
@@ -178,7 +178,6 @@ class History {
 
   view(change: RecordChange): ChangeView {
     const [, ...others] = this.save(change);
-    const current = (change.kind === "person" ? this.people : this.events).get(change.id) ?? null;
     return {
       kind: change.kind,
       id: change.id,
@@ -196,7 +195,9 @@ class History {
           type: changeType(other),
         }))
         .filter(({ type }) => type !== "updated"),
-      canUndo: this.stands(change, current),
+      canUndo: change.kind === "person"
+        ? takenBack(this, change as RecordChange<"person">, this.people) !== null
+        : this.stands(change, this.events.get(change.id) ?? null),
     };
   }
 }
@@ -270,7 +271,7 @@ async function undo(
   }
   const newer = () =>
     new ValidationError("something newer has been saved", { key: "changes.error.newer" });
-  const [lead, ...others] = history.save(asked);
+  const [lead] = history.save(asked);
   const undoes = new Map(history.parts(lead).map((part) => [part.id, part.number]));
 
   if (kind === "event") {
@@ -282,53 +283,75 @@ async function undo(
     return { kind, id, record: saved.after, change: saved.number, missed: [] };
   }
 
-  let missed = new Set<string>();
-  let record: Person | null = null;
+  let done!: { people: Map<string, Person>; missed: string[] };
   const saved = await savePeople(store, viewer, (people) => {
-    const before = new Map(people);
-    const canSee = (other: string) => {
-      const relative = people.get(other);
-      return relative !== undefined && canAccess(relative, history.keys);
-    };
-    missed = new Set();
-    const stands = (change: RecordChange) =>
-      history.stands(change, before.get(change.id) ?? null, before);
-    if (!stands(lead)) throw newer();
-    // Partners follow from the one that was edited; people who came or went don't.
-    const back = [
-      lead,
-      ...others.filter((part) => {
-        if (changeType(part) === "updated") return false;
-        if (stands(part)) return true;
-        missed.add(part.id);
-        return false;
-      }),
-    ] as RecordChange<"person">[];
-
-    const returning = back.filter((change) => change.before && !change.after);
-    for (const change of returning) people.set(change.id, change.before!);
-    for (const change of back) {
-      if (!change.before) continue;
-      const returns = (other: string) => returning.some(({ id }) => id === other);
-      const known = (other: string) => returns(other) || history.sees(change, other, before);
-      const current = before.get(change.id) ?? null;
-      const result = bringBack(people, current, change.before, known, canSee);
-      for (const person of result.writes) people.set(person.id, person);
-      for (const other of result.missed) missed.add(other);
-    }
-    for (const change of back) if (!change.before) people.delete(change.id);
-    // Whoever is gone since is not left as they were.
-    for (const id of missed) if (!people.has(id)) missed.delete(id);
-
-    const now = people.get(lead.id) ?? null;
-    if (sameRecord(before.get(lead.id) ?? null, now)) throw newer();
-    record = now && withVisibleRelations(now, canSee);
+    const back = takenBack(history, lead as RecordChange<"person">, people);
+    if (!back) throw newer();
+    done = back;
     return new Map(
-      [lead.id, ...before.keys(), ...people.keys()].map((one) => [one, people.get(one) ?? null]),
+      [lead.id, ...people.keys(), ...back.people.keys()]
+        .map((one) => [one, back.people.get(one) ?? null]),
     );
   }, { undoes });
+  const now = done.people.get(lead.id);
+  const canSee = (other: string) => {
+    const relative = done.people.get(other);
+    return relative !== undefined && canAccess(relative, history.keys);
+  };
   const { number: change } = saved.find((one) => one.id === lead.id)!;
-  return { kind, id: lead.id, record, change, missed: [...missed] };
+  return {
+    kind,
+    id: lead.id,
+    record: now ? withVisibleRelations(now, canSee) : null,
+    change,
+    missed: done.missed,
+  };
+}
+
+/**
+ * Everyone as they would be with the save `lead` was the main part of taken
+ * back, when `now` is how they are. Null when it can't be: something newer has
+ * been saved, or all there was to bring back is a relation that no longer fits.
+ */
+function takenBack(
+  history: History,
+  lead: RecordChange<"person">,
+  now: People,
+): { people: Map<string, Person>; missed: string[] } | null {
+  const people = new Map(now);
+  const missed = new Set<string>();
+  const canSee = (other: string) => {
+    const relative = people.get(other);
+    return relative !== undefined && canAccess(relative, history.keys);
+  };
+  const stands = (change: RecordChange) => history.stands(change, now.get(change.id) ?? null, now);
+  if (!stands(lead)) return null;
+  // Partners follow from the one that was edited; people who came or went don't.
+  const back = [
+    lead,
+    ...history.save(lead).filter((part) => {
+      if (part === lead || changeType(part) === "updated") return false;
+      if (stands(part)) return true;
+      missed.add(part.id);
+      return false;
+    }),
+  ] as RecordChange<"person">[];
+
+  const returning = back.filter((change) => change.before && !change.after);
+  for (const change of returning) people.set(change.id, change.before!);
+  for (const change of back) {
+    if (!change.before) continue;
+    const returns = (other: string) => returning.some(({ id }) => id === other);
+    const known = (other: string) => returns(other) || history.sees(change, other, now);
+    const current = now.get(change.id) ?? null;
+    const result = bringBack(people, current, change.before, known, canSee);
+    for (const person of result.writes) people.set(person.id, person);
+    for (const other of result.missed) missed.add(other);
+  }
+  for (const change of back) if (!change.before) people.delete(change.id);
+  if (sameRecord(now.get(lead.id) ?? null, people.get(lead.id) ?? null)) return null;
+  // Whoever is gone since is not left as they were.
+  return { people, missed: [...missed].filter((id) => people.has(id)) };
 }
 
 // --- Permanent removal ---

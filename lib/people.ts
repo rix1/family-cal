@@ -1,5 +1,6 @@
 import { editableKeys, type EditScope } from "./access.ts";
-import type { Person, Viewer } from "./model.ts";
+import type { NewGroup } from "./groups.ts";
+import { type GroupInfo, isPersonalGroup, type Person, type Viewer } from "./model.ts";
 import { type DateKind, dateProblem, diedBeforeBorn, osloTodayKey, slug } from "./dates.ts";
 import { normalizePhone } from "./phone.ts";
 import { readPhoto } from "./photos.ts";
@@ -111,6 +112,30 @@ function personNotFound(): ValidationError {
   return new ValidationError("person not found", { key: "validation.personNotFound" });
 }
 
+export interface SaveOptions extends EditScope {
+  /** The group the person is filed under, when it is made along with them. */
+  newGroup?: NewGroup;
+}
+
+/**
+ * Whether a save moves someone from where others see them to a private list. The
+ * rest of the family can neither see that nor take it back, so it is only for
+ * whoever added them.
+ */
+function hidesFromFamily(
+  before: Person,
+  after: Person,
+  viewer: Viewer,
+  groups: GroupInfo[],
+): boolean {
+  if (before.affiliation === after.affiliation) return false;
+  const [from, to] = [before, after].map(({ affiliation }) =>
+    groups.find(({ key }) => key === affiliation)
+  );
+  const wasTheirOwn = from && isPersonalGroup(from) && from.ownerId === viewer.id;
+  return Boolean(to && isPersonalGroup(to) && !wasTheirOwn);
+}
+
 /**
  * Validate and create one new person, in a group `viewer` may edit. Returns
  * what the viewer may see of them.
@@ -119,9 +144,9 @@ export function addPerson(
   store: Store,
   input: PersonInput,
   viewer: Viewer,
-  scope: EditScope = {},
+  options: SaveOptions = {},
 ): Promise<Saved<Person>> {
-  return savePerson(store, null, input, viewer, scope);
+  return savePerson(store, null, input, viewer, options);
 }
 
 /**
@@ -134,9 +159,9 @@ export function updatePerson(
   id: string,
   input: PersonInput,
   viewer: Viewer,
-  scope: EditScope = {},
+  options: SaveOptions = {},
 ): Promise<Saved<Person>> {
-  return savePerson(store, id, input, viewer, scope);
+  return savePerson(store, id, input, viewer, options);
 }
 
 /** Save one person together with relatives that change or are added along with them. */
@@ -145,9 +170,12 @@ async function savePerson(
   id: string | null,
   input: PersonInput,
   viewer: Viewer,
-  scope: EditScope,
+  { newGroup, ...scope }: SaveOptions,
 ): Promise<Saved<Person>> {
-  const keys = editableKeys(viewer, await store.listGroups(), scope);
+  const stored = await store.listGroups();
+  const groups = newGroup ? [...stored, newGroup.group] : stored;
+  const keys = editableKeys(viewer, groups, scope);
+  const addedByViewer = id !== null && (await store.addedBy([id])).get(id) === viewer.id;
   const given = Object.fromEntries(
     Object.entries(input).filter(([, value]) => value !== undefined),
   );
@@ -184,12 +212,18 @@ async function savePerson(
       keys,
       id ?? undefined,
     );
+    if (current && !addedByViewer && hidesFromFamily(current, next, viewer, groups)) {
+      throw new ValidationError("only whoever added someone may take them out of the family", {
+        key: "validation.onlyAdderHides",
+        params: { name: current.name },
+      });
+    }
     const writes = relationWrites(people, current, next, sees);
     saved = withVisibleRelations(writes[0], sees);
     // Those added come first, so that a new partner is written with the link.
     const all = new Map([...added, ...writes].map((person) => [person.id, person]));
     return new Map([[next.id, writes[0]], ...all]);
-  }, { photo });
+  }, { photo, newGroup });
   const change = changes.find((one) => one.id === saved.id);
   return { record: saved, change: change?.number ?? null };
 }

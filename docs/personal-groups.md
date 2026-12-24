@@ -120,6 +120,19 @@ Rules that keep it self-explanatory:
 - Power users can rename their list or create additional named lists from the
   profile — an advanced path, never the front door.
 
+### Moving someone to "Mine folk"
+
+The rest of the family stops seeing someone who is moved from a branch to a
+personal list, and can neither tell nor bring them back. So only the member who
+added the person may do it, which the first entry in their history tells, and the
+form then says that the others will no longer see them. For anyone else, and for
+people from before there was a history, it isn't offered and the server refuses.
+That goes for the admin table too. Undoing such a move, and moving someone from a
+list to a branch, are open to everyone who can edit them.
+
+A new branch or list is stored together with the first person in it
+(`saveUnder` in `lib/groups.ts`), so a save that is refused leaves nothing behind.
+
 ### The share toggle
 
 On the profile, the personal list section gets one switch:

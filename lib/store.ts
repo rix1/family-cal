@@ -35,6 +35,7 @@ import type {
   SignInLink,
   Viewer,
 } from "./model.ts";
+import type { NewGroup } from "./groups.ts";
 import { recordGroups, sameRecord } from "./records.ts";
 import { requireCurrentSchema, upgradeSchema } from "./upgrade.ts";
 import { ValidationError } from "./validation.ts";
@@ -69,6 +70,8 @@ export interface ChangedBy {
   actorId: string;
   actor: string;
   undoes?: ReadonlyMap<string, number>;
+  /** A group to make in the same commit. Only when there is something to put in it. */
+  newGroup?: NewGroup;
 }
 
 /** Returns the record to store, or null to leave it as it is. */
@@ -102,6 +105,9 @@ async function whenUnlocked<T>(write: () => Promise<T>): Promise<T> {
     }
   }
 }
+
+/** As many as Deno KV reads at a time. */
+const MAX_KEYS_READ = 10;
 
 /** Far more than a family can collide; a bound so a bug can't spin forever. */
 const MAX_ATTEMPTS = 100;
@@ -349,14 +355,16 @@ export class Store {
     save: number,
     kind: K,
     writes: Pick<RecordChange<K>, "id" | "before" | "after">[],
-    { actorId, actor, undoes }: ChangedBy,
+    { actorId, actor, undoes, newGroup }: ChangedBy,
   ): Promise<RecordChange<K>[]> {
-    const groups = await this.#kv.get<GroupInfo[]>([GROUPS]);
-    operation.check(groups);
+    const stored = await this.#kv.get<GroupInfo[]>([GROUPS]);
+    const groups = newGroup ? newGroup.addTo(stored.value ?? []) : stored.value ?? [];
+    operation.check(stored);
+    if (newGroup) operation.set([GROUPS], groups);
     for (const { before, after } of writes) {
       const already = before ? recordGroups(before) : [];
       for (const key of after ? recordGroups(after) : []) {
-        const group = groups.value?.find((candidate) => candidate.key === key);
+        const group = groups.find((candidate) => candidate.key === key);
         if (!already.includes(key) && (!group || group.closing)) {
           throw new ValidationError(`group "${key}" is gone`, { key: "validation.branchUnknown" });
         }
@@ -408,6 +416,22 @@ export class Store {
       const writes = [{ id, before, after }];
       return (await this.#writeWithHistory(operation, save, "event", writes, by))[0];
     });
+  }
+
+  /**
+   * Who added each of these people, by the member's id. Leaves out those who
+   * were here before there was a history.
+   */
+  async addedBy(personIds: string[]): Promise<Map<string, string>> {
+    const adders = new Map<string, string>();
+    for (let start = 0; start < personIds.length; start += MAX_KEYS_READ) {
+      const keys = personIds.slice(start, start + MAX_KEYS_READ)
+        .map((id) => [CHANGES, "person", id, 1]);
+      for (const { value } of await this.#kv.getMany<RecordChange<"person">[]>(keys)) {
+        if (value && !value.before) adders.set(value.id, value.actorId);
+      }
+    }
+    return adders;
   }
 
   /** The history of one record, of one kind, or of everything, in the order it was saved. */

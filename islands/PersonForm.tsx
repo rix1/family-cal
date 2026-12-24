@@ -59,6 +59,8 @@ interface Props {
   onSaved: (saved: PersonSaved) => void;
   onDeleted: (deleted: PersonSaved) => void;
   onCancel: () => void;
+  /** Something was filled in or changed, which closing the form would lose. */
+  onEdited: () => void;
 }
 
 interface AffiliationOption {
@@ -85,7 +87,7 @@ export interface PersonSaved {
  * `person === null` adds via PUT; otherwise it edits via PATCH.
  */
 export function PersonForm(
-  { person, groups, personalKey, people, saveUrl, onSaved, onDeleted, onCancel }: Props,
+  { person, groups, personalKey, people, saveUrl, onSaved, onDeleted, onCancel, onEdited }: Props,
 ) {
   const editing = Boolean(person);
   const branchKeys = Object.entries(groups)
@@ -132,6 +134,9 @@ export function PersonForm(
     ? groups[personalKey]?.label ?? t("personForm.affiliation.myPeople")
     : t("personForm.affiliation.myPeople");
 
+  // Moving someone out of the family's sight is for whoever added them; the
+  // server says so too.
+  const mayBePrivate = !person || person.affiliation === personalKey || before?.addedByMe === true;
   const affOptions = useMemo<AffiliationOption[]>(() => {
     const all: AffiliationOption[] = [
       ...branchKeys.map((key) => ({
@@ -139,7 +144,9 @@ export function PersonForm(
         label: groups[key].label,
         kind: "branch" as const,
       })),
-      { value: personalValue, label: personalLabel, kind: "personal" as const },
+      ...(mayBePrivate
+        ? [{ value: personalValue, label: personalLabel, kind: "personal" as const }]
+        : []),
     ];
     // Editing someone filed under a shared list keeps that choice available.
     if (
@@ -162,7 +169,7 @@ export function PersonForm(
       shown.push({ value: `${NEW_BRANCH_PREFIX}${query}`, label: query, kind: "new" });
     }
     return shown;
-  }, [affQuery, groups, personalKey, person?.affiliation]);
+  }, [affQuery, groups, personalKey, person?.affiliation, mayBePrivate]);
 
   const selectedOption = ((): AffiliationOption => {
     if (draft.affiliation.startsWith(NEW_BRANCH_PREFIX)) {
@@ -183,6 +190,13 @@ export function PersonForm(
     };
   })();
 
+  /** With everything to choose from, starting at what is chosen, so Enter alone changes nothing. */
+  function openAffiliations() {
+    if (affQuery !== null) return;
+    setAffQuery("");
+    setAffIndex(affOptions.findIndex(({ value }) => value === draft.affiliation));
+  }
+
   function chooseAffiliation(option: AffiliationOption) {
     setDraft((current) => ({ ...current, affiliation: option.value }));
     setAffQuery(null);
@@ -191,6 +205,12 @@ export function PersonForm(
   useEffect(() => {
     nameInput.current?.focus();
   }, []);
+
+  const opened = useRef(false);
+  useEffect(() => {
+    if (opened.current) onEdited();
+    opened.current = true;
+  }, [draft, parentQuery, partnerQuery]);
 
   function updateMenu(input: HTMLTextAreaElement) {
     const match = activeMention(input.value, input.selectionStart ?? input.value.length);
@@ -353,19 +373,23 @@ export function PersonForm(
           role="combobox"
           aria-expanded={affQuery !== null}
           aria-autocomplete="list"
+          aria-controls="person-form-affiliation-list"
+          aria-activedescendant={affQuery !== null && affOptions[affIndex]
+            ? `person-form-affiliation-${affIndex}`
+            : undefined}
           autocomplete="off"
           class="input"
-          onFocus={(event) => {
-            setAffQuery("");
-            setAffIndex(0);
-            event.currentTarget.select();
-          }}
+          onFocus={openAffiliations}
+          onClick={openAffiliations}
           onInput={(event) => {
             setAffQuery(event.currentTarget.value);
             setAffIndex(0);
           }}
           onKeyDown={(event) => {
-            if (affQuery === null) return;
+            if (affQuery === null) {
+              if (event.key === "ArrowDown") openAffiliations();
+              return;
+            }
             if (event.key === "ArrowDown" || event.key === "ArrowUp") {
               event.preventDefault();
               const direction = event.key === "ArrowDown" ? 1 : -1;
@@ -377,20 +401,32 @@ export function PersonForm(
             } else if (event.key === "Enter") {
               event.preventDefault();
               if (affOptions[affIndex]) chooseAffiliation(affOptions[affIndex]);
-              affInput.current?.blur();
+              else setAffQuery(null);
+              // Its name is back in the field; typing starts a new search.
+              requestAnimationFrame(() => affInput.current?.select());
             } else if (event.key === "Escape") {
+              event.stopPropagation(); // the sheet around the form listens too
               setAffQuery(null);
-              affInput.current?.blur();
             }
           }}
           onBlur={() => setTimeout(() => setAffQuery(null), 120)}
         />
         {affQuery !== null && affOptions.length > 0 && (
-          <div class="absolute left-0 right-0 top-full z-20 mt-1 overflow-hidden rounded-lg border border-line bg-surface shadow-pop">
+          <div
+            id="person-form-affiliation-list"
+            role="listbox"
+            aria-label={t("personForm.group")}
+            class="absolute left-0 right-0 top-full z-20 mt-1 overflow-hidden rounded-lg border border-line bg-surface shadow-pop"
+          >
             {affOptions.map((option, index) => (
               <button
                 key={option.value}
+                id={`person-form-affiliation-${index}`}
                 type="button"
+                role="option"
+                aria-selected={index === affIndex}
+                // The list goes away when Tab leaves the field, and must not take focus along.
+                tabIndex={-1}
                 class={`flex w-full items-center justify-between gap-3 min-h-11 px-3 py-2 text-left ${
                   index === affIndex ? "bg-accent-soft text-accent-2" : "hover:bg-inset"
                 }`}
@@ -418,7 +454,16 @@ export function PersonForm(
         )}
         <p class="text-sm font-normal leading-relaxed text-ink-3">
           {selectedOption.kind === "personal"
-            ? t("personForm.affiliation.hintPersonal")
+            ? person && draft.affiliation !== person.affiliation
+              ? t(
+                groups[draft.affiliation]?.shared
+                  ? "personForm.affiliation.hintLeavesShared"
+                  : "personForm.affiliation.hintLeaves",
+                { name: person.name },
+              )
+              : groups[draft.affiliation]?.shared
+              ? t("personForm.affiliation.hintShared")
+              : t("personForm.affiliation.hintPersonal")
             : selectedOption.kind === "new"
             ? t("personForm.affiliation.hintNew")
             : t("personForm.affiliation.hintBranch")}
@@ -510,6 +555,7 @@ export function PersonForm(
               event.preventDefault();
               choose(options[menu.activeIndex]);
             } else if (event.key === "Escape") {
+              event.stopPropagation(); // the sheet around the form listens too
               setMenu(null);
             }
           }}
@@ -524,6 +570,7 @@ export function PersonForm(
               <button
                 key={p.id}
                 type="button"
+                tabIndex={-1} // the list goes away when Tab leaves the field
                 class={`flex w-full items-center justify-between gap-3 min-h-11 px-3 py-2 text-left ${
                   index === menu.activeIndex ? "bg-accent-soft text-accent-2" : "hover:bg-inset"
                 }`}

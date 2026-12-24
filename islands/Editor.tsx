@@ -22,6 +22,10 @@ const FIELDS = ["name", "born", "died", "affiliation", "notes"] as const;
 interface Props {
   groups: GroupInfo[];
   people: Person[];
+  /** Ids of those this admin added, and may move to a list of their own. */
+  addedByMe: string[];
+  /** The admin's own list, if there is one. */
+  ownListKey?: string;
   calendarUrl: string;
   saveUrl: string;
   changesUrl: string;
@@ -79,6 +83,8 @@ function buildPeopleCsv(rows: Row[]): string {
 export function Editor({
   groups,
   people,
+  addedByMe,
+  ownListKey,
   calendarUrl,
   saveUrl,
   changesUrl,
@@ -89,6 +95,7 @@ export function Editor({
   const [rows, setRows] = useState<Row[]>(() => people.map((p) => toRow(p, fallbackGroup)));
   // The rows as the server has them, to tell what is changed and to go back to.
   const [saved, setSaved] = useState<Row[]>(rows);
+  const [added, setAdded] = useState(addedByMe);
   const [saving, setSaving] = useState<string[]>([]);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [signedOut, setSignedOut] = useState(false);
@@ -131,6 +138,13 @@ export function Editor({
       FIELDS.filter((field) => row[field] !== before?.[field]).map((field) => [field, row[field]]),
     );
   }
+  /** Whether the row is being moved to a private list from where others see it. */
+  function leavesFamily(row: Row, affiliation = row.affiliation): boolean {
+    const from = row.id && savedByKey.get(row.key)?.affiliation;
+    const to = groups.find(({ key }) => key === affiliation);
+    return Boolean(from) && from !== affiliation && from !== ownListKey && to?.kind === "personal";
+  }
+  const mayLeaveFamily = (row: Row) => added.includes(row.id ?? "");
   const isEmpty = (row: Row) => !row.name && !row.born && !row.died && !row.notes;
   const isChanged = (row: Row) =>
     row.id ? Object.keys(changedFields(row)).length > 0 : !isEmpty(row);
@@ -284,6 +298,7 @@ export function Editor({
     );
     setSaving((keys) => keys.filter((key) => key !== row.key));
     if (!answer) return;
+    if (!row.id) setAdded((ids) => [...ids, answer.person.id]);
     keep(answer.person, row.key, row);
     announce(`Saved ${answer.person.name}.`, answer.person.id, answer.change, row.key);
   }
@@ -483,8 +498,16 @@ export function Editor({
                       class={`input w-auto ${row.affiliation ? "" : "input-invalid"}`}
                     >
                       <option value="">—</option>
-                      {groups.map((g) => <option key={g.key} value={g.key}>{g.label}</option>)}
+                      {groups
+                        .filter((g) => mayLeaveFamily(row) || !leavesFamily(row, g.key))
+                        .map((g) => <option key={g.key} value={g.key}>{g.label}</option>)}
                     </select>
+                    {leavesFamily(row) && (
+                      <p class="mt-1 text-sm text-danger">
+                        Only those who follow this list will see{" "}
+                        {row.name}, not the rest of the family.
+                      </p>
+                    )}
                   </td>
                   <td>
                     <input

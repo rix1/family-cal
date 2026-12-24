@@ -1,13 +1,9 @@
 import { accessibleKeys } from "../lib/access.ts";
 import { closeStoreForTests, getStore } from "../lib/db.ts";
-import {
-  ensureBranch,
-  ensurePersonalGroup,
-  NEW_BRANCH_PREFIX,
-  PERSONAL_AFFILIATION,
-  resolveAffiliation,
-} from "../lib/groups.ts";
-import { isPersonalGroup } from "../lib/model.ts";
+import { NEW_BRANCH_PREFIX, PERSONAL_AFFILIATION, saveUnder } from "../lib/groups.ts";
+import { undoChange } from "../lib/history.ts";
+import { isPersonalGroup, type Viewer } from "../lib/model.ts";
+import { addPerson } from "../lib/people.ts";
 import { calendarViewData } from "../lib/view_data.ts";
 import { assert, assertEquals, assertStringIncludes } from "./asserts.ts";
 import { memoryStore, populateTestStore, TEST_GROUPS, TEST_VIEWERS } from "./fixtures.ts";
@@ -291,12 +287,21 @@ routeTest("sharing a list makes it followable; unsharing hides it again", async 
 Deno.test("branches created at the same time are all kept, and the same one only once", async () => {
   const store = await memoryStore([], TEST_GROUPS, TEST_VIEWERS);
   const [everyone, danish] = TEST_VIEWERS;
+  const add = (viewer: Viewer, affiliation: string) =>
+    saveUnder(
+      store,
+      viewer,
+      affiliation,
+      {},
+      ({ key, viewer, newGroup }) =>
+        addPerson(store, { name: "Ny", affiliation: key }, viewer, { newGroup }),
+    );
   await Promise.all([
-    ensureBranch(store, everyone, "Bestemors side"),
-    ensureBranch(store, danish, "Svensk gren"),
-    ensureBranch(store, everyone, "Svensk gren"),
-    ensurePersonalGroup(store, danish),
-    ensurePersonalGroup(store, danish),
+    add(everyone, `${NEW_BRANCH_PREFIX}Bestemors side`),
+    add(danish, `${NEW_BRANCH_PREFIX}Svensk gren`),
+    add(everyone, `${NEW_BRANCH_PREFIX}Svensk gren`),
+    add(danish, PERSONAL_AFFILIATION),
+    add(danish, PERSONAL_AFFILIATION),
   ]);
 
   const labels = (await store.listGroups()).map(({ label }) => label).sort();
@@ -314,10 +319,120 @@ Deno.test("branches created at the same time are all kept, and the same one only
     (await store.listGroups()).find((group) => group.label === label)!.key;
   const [grandmother, swedish] = [await keyOf("Bestemors side"), await keyOf("Svensk gren")];
   await Promise.all([
-    resolveAffiliation(store, danish, grandmother),
-    resolveAffiliation(store, danish, swedish),
-    resolveAffiliation(store, everyone, swedish),
+    add(danish, grandmother),
+    add(danish, swedish),
+    add(everyone, swedish),
   ]);
   assertEquals((await store.getViewer(everyone.id))?.follow, "all");
   assertEquals((await store.getViewer(danish.id))?.follow, [grandmother, "dk", swedish]);
+});
+
+/** Change a person as the signed-in member `id`. */
+function patchPerson(id: string, body: Record<string, unknown>, query = "") {
+  return peopleRoute.handler.PATCH(
+    ctx(`http://localhost/api/people${query}`, {
+      method: "PATCH",
+      headers: { cookie: `family_viewer=${id}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
+}
+
+routeTest("a save that is refused leaves no branch, list or follow behind", async () => {
+  const store = await getStore();
+  const everything = async () => ({
+    groups: await store.listGroups(),
+    viewers: await store.listViewers(),
+    audit: await store.listAudit(),
+    people: await store.listPeople(),
+  });
+  const before = await everything();
+  const newBranch = `${NEW_BRANCH_PREFIX}Mormors side`;
+  for (const affiliation of [newBranch, PERSONAL_AFFILIATION, "no"]) {
+    const added = await putPerson("view-dk", { name: "Åse", born: "1990-02-31", affiliation });
+    assertEquals(added.status, 400);
+    const changed = await patchPerson("view-dk", {
+      id: "mette",
+      person: { name: "", affiliation },
+    });
+    assertEquals(changed.status, 400);
+  }
+  const missing = await patchPerson("view-dk", { id: "x", person: { affiliation: newBranch } });
+  assertEquals(missing.status, 400);
+  const event = await eventsRoute.handler.PUT(
+    ctx("http://localhost/api/events", {
+      method: "PUT",
+      headers: { cookie: "family_viewer=view-dk", "content-type": "application/json" },
+      body: JSON.stringify({ event: { kind: "other", title: "", groups: ["no"] } }),
+    }),
+  );
+  assertEquals(event.status, 400);
+  assertEquals(await everything(), before);
+
+  // The same save without the mistake makes the branch, and follows it.
+  const { group } = await (await putPerson("view-dk", {
+    name: "Åse",
+    affiliation: newBranch,
+  })).json();
+  assertEquals(group.label, "Mormors side");
+  assertEquals((await store.getViewer("view-dk"))!.follow, ["dk", group.key]);
+});
+
+routeTest("only whoever added someone can take them out of the family's sight", async () => {
+  const store = await getStore();
+  const list = (ownerId: string, listed = false) => ({
+    key: `list-${ownerId}`,
+    label: `Lista til ${ownerId}`,
+    color: "slate",
+    kind: "personal" as const,
+    ownerId,
+    listed,
+  });
+  await store.setGroups([...TEST_GROUPS, list("view-all"), list("admin")]);
+  const { person: ase } = await (await putPerson("view-all", {
+    name: "Åse",
+    affiliation: "no",
+  })).json();
+  const move = (viewer: string, id: string, affiliation: string, query = "") =>
+    patchPerson(viewer, { id, person: { affiliation } }, query);
+  const affiliationOf = async (id: string) => (await store.getPerson(id))?.affiliation;
+
+  // Someone else, someone without a list yet, and an admin in either place.
+  await store.updateViewer("view-dk", (viewer) => ({ ...viewer, follow: "all" }));
+  for (
+    const refused of [
+      await move("view-dk", ase.id, PERSONAL_AFFILIATION),
+      await move("admin", ase.id, "list-admin"),
+      await move("admin", ase.id, "list-admin", "?any-branch"),
+      // Nobody knows who added those from before there was a history.
+      await move("view-all", "solveig", "list-view-all"),
+    ]
+  ) {
+    assertEquals(refused.status, 400);
+    assertStringIncludes(await refused.text(), "Bare den som la til");
+  }
+  assertEquals(await affiliationOf(ase.id), "no");
+  assertEquals(await affiliationOf("solveig"), "no");
+  assertEquals((await store.listGroups()).length, 4);
+
+  // The page offers it to the one who may.
+  const offered = async (id: string) =>
+    (await calendarViewData(store, (await store.getViewer(id))!)).people
+      .filter((person) => person.addedByMe).map(({ name }) => name);
+  assertEquals(await offered("view-all"), ["Åse"]);
+  assertEquals(await offered("admin"), []);
+
+  // Another branch is no different from before, and doesn't change who added her.
+  assertEquals((await move("view-dk", ase.id, "dk")).status, 200);
+  const moved = await move("view-all", ase.id, "list-view-all");
+  assertEquals(moved.status, 200);
+  assertEquals(await affiliationOf(ase.id), "list-view-all");
+
+  // Undoing it, and moving from a list to a branch, are open as ever.
+  const viewer = (await store.getViewer("view-all"))!;
+  const { change } = await moved.json();
+  await undoChange(store, { kind: "person", id: ase.id, number: change }, viewer);
+  assertEquals(await affiliationOf(ase.id), "dk");
+  assertEquals((await move("view-all", ase.id, "list-view-all")).status, 200);
+  assertEquals((await move("view-all", ase.id, "no")).status, 200);
 });

@@ -187,6 +187,40 @@ pageTest("joining without an email first explains how to get back in", async () 
   assertEquals(locationOf(withEmail), "/calendar/");
 });
 
+/** What the form on a page sends along unseen. */
+function hiddenForm(html: string): [string, string] {
+  return ["form", html.match(/<input[^>]*name="form"[^>]*value="([^"]+)"/)![1]];
+}
+
+pageTest("pressing the join button twice makes one member, who gets in", async () => {
+  const store = await getStore();
+  await store.upsertInvite({
+    ...(await store.getInvite("welcome"))!,
+    token: "for-one",
+    maxUses: 1,
+  });
+  const open = async () => hiddenForm(await (await visit(routes.invite, "/invite/for-one")).text());
+  const id = await open();
+  const press = (name: string, form = id, family = "some") =>
+    visit(routes.invite, "/invite/for-one", {
+      form: [form, ["name", name], ["family", family], ["groups", "no"]],
+    });
+
+  // At the same time, and once more after going back.
+  const answers = [...await Promise.all([press("Odd Berg"), press("Odd Berg")])];
+  answers.push(await press("Odd Berg"));
+  assertEquals(answers.map(({ status }) => status), [303, 303, 303]);
+  assertEquals((await store.listViewers()).filter(({ name }) => name === "Odd Berg").length, 1);
+  const cookie = sessionOf(answers[2]);
+  assertEquals((await visit(routes.profile, "/profile/", { cookie })).status, 200);
+
+  // Someone else with the same name or on the same page is not let in as Odd.
+  assertEquals((await press("Åse Berg")).status, 410);
+  assertEquals((await press("Odd Berg", ["form", crypto.randomUUID()])).status, 410);
+  // Going back to choose the whole family instead is not the same form again.
+  assertEquals((await press("Odd Berg", id, "all")).status, 410);
+});
+
 pageTest("someone who has joined already is shown the way to the calendar", async () => {
   const html = await (await visit(routes.invite, "/invite/welcome", { cookie: KARI })).text();
   assertStringIncludes(html, t("invite.alreadyIn", { name: "Everyone" }));
@@ -305,6 +339,23 @@ pageTest("a mailed link leads on to the page they wanted, on any device", async 
   assertEquals(locationOf(again), "/recall/");
 });
 
+pageTest(
+  "pressing the button of a mailed link twice signs in, but the link still works once",
+  async () => {
+    const link = await mailedLink("/recall/");
+    const form = [hiddenForm(await (await visit(routes.emailLink, link)).text())];
+    const [first, second] = [
+      await visit(routes.emailLink, link, { form }),
+      await visit(routes.emailLink, link, { form }),
+    ];
+    assertEquals([first.status, second.status], [303, 303]);
+    assertEquals(sessionOf(second), sessionOf(first));
+    const elsewhere: [string, string][] = [["form", crypto.randomUUID()]];
+    assertEquals((await visit(routes.emailLink, link, { form: elsewhere })).status, 410);
+    assertEquals((await visit(routes.emailLink, link)).status, 410);
+  },
+);
+
 pageTest("a stored address is checked again when the link is used", async () => {
   const link = await mailedLink("//other.example/");
   const signedIn = await visit(routes.emailLink, link, { form: [] });
@@ -373,3 +424,34 @@ pageTest("a confirmation link opened twice still says the address is confirmed",
     assertStringIncludes(await done.text(), t("verifyEmail.done.title"));
   }
 });
+
+pageTest(
+  "mail is only promised to a confirmed address, and signing out needs a way back",
+  async () => {
+    const store = await getStore();
+    await store.updateStages(() => ({ newsletter: "everyone" }));
+    await addMember(store, member("odd", "Odd Berg"));
+    await addMember(store, member("ase", "Åse Berg", { email: "ase@example.com" }));
+    const profileOf = async (id: string) =>
+      await (await visit(routes.profile, "/profile/", { cookie: `family_viewer=${id}` })).text();
+
+    const odd = await profileOf("odd");
+    assert(!odd.includes('value="subscribe"'));
+    assertStringIncludes(odd, t("profile.reminders.noEmail"));
+    assertStringIncludes(odd, t("profile.signOutAll.noWayBack"));
+
+    const ase = await profileOf("ase");
+    assert(!ase.includes('value="subscribe"'));
+    assert(!ase.includes(t("profile.newsletter.sentTo", { email: "ase@example.com" })));
+    assertStringIncludes(ase, t("profile.reminders.unconfirmed", { email: "ase@example.com" }));
+    assert(!ase.includes(t("profile.signOutAll.noWayBack")));
+
+    await store.updateViewer("ase", (current) => ({
+      ...current,
+      emailVerifiedAt: new Date().toISOString(),
+    }));
+    const confirmed = await profileOf("ase");
+    assertStringIncludes(confirmed, 'value="subscribe"');
+    assertStringIncludes(confirmed, t("profile.newsletter.sentTo", { email: "ase@example.com" }));
+  },
+);

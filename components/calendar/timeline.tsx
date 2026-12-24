@@ -186,11 +186,16 @@ function EventCard({ event, ctx }: { event: CalendarEvent; ctx: TimelineContext 
 }
 
 /** The months, each with a heading that stays put while you scroll through it. */
-export function Timeline({ months, ctx }: { months: TimelineMonth[]; ctx: TimelineContext }) {
+export function Timeline({ months, ctx, empty }: {
+  months: TimelineMonth[];
+  ctx: TimelineContext;
+  /** Said when there is nothing in any of the months. */
+  empty: string;
+}) {
   if (months.every((month) => month.days.every(([, events]) => !events.length))) {
     return (
       <p class="rounded-xl border border-dashed border-line-2 p-6 text-center text-ink-2">
-        {t("calendar.emptyTimeline")}
+        {empty}
       </p>
     );
   }

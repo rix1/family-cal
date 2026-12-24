@@ -1,5 +1,6 @@
 import type { ViewEvent, ViewPerson } from "@/lib/view_data.ts";
 import { TODAY_HEADING_ID } from "@/components/calendar/Today.tsx";
+import { BackButton } from "@/lib/calendar/back_button.ts";
 import type { RefObject } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 
@@ -31,7 +32,7 @@ const CLOSE_MS = 190; // the slide-out in styles.css
 
 /**
  * The slide-over's life cycle: enter and exit animation, scroll lock, Escape,
- * and handing focus back to whatever opened it. Deleting someone also removes
+ * the phone's back button, and handing focus back to whatever opened it. Deleting someone also removes
  * the card that opened them; then it goes to the button that takes it back, or
  * to the heading above where the card was.
  */
@@ -41,7 +42,13 @@ export function useSheet({ undoButton }: { undoButton: RefObject<HTMLButtonEleme
   const [closing, setClosing] = useState(false);
   const closeButton = useRef<HTMLButtonElement | null>(null);
   const place = useRef<Place | null>(null);
+  // Set by a form with something in it: asks first, and keeps the sheet open.
+  const askFirst = useRef<(() => void) | null>(null);
   const timer = useRef<number | null>(null);
+  // For what happens later than the render it was started from, like an answer
+  // from the server.
+  const latest = useRef(view);
+  latest.current = view;
 
   function show(next: SheetView) {
     if (timer.current !== null) {
@@ -55,6 +62,7 @@ export function useSheet({ undoButton }: { undoButton: RefObject<HTMLButtonEleme
     // back there in the end.
     if (!view) place.current = currentPlace();
     setView(next);
+    backButton.current?.opened();
   }
 
   function close() {
@@ -79,6 +87,34 @@ export function useSheet({ undoButton }: { undoButton: RefObject<HTMLButtonEleme
     target?.focus({ preventScroll: true });
   }
 
+  /**
+   * Close the sheet if what it shows is no longer so. A form with something in
+   * it stays: what is typed there is not to be lost.
+   */
+  function closeIf(outdated: (view: SheetView) => boolean) {
+    if (latest.current && outdated(latest.current) && !askFirst.current) close();
+  }
+
+  /** The reader's way out, by any road. Returns false when the sheet stays, to ask. */
+  function leave(): boolean {
+    if (askFirst.current) {
+      askFirst.current();
+      return false;
+    }
+    close();
+    return true;
+  }
+
+  const backButton = useRef<BackButton | null>(null);
+  useEffect(() => {
+    // `leave` uses only what stays the same from one render to the next.
+    const button = backButton.current = new BackButton(history, leave);
+    const onPopState = ({ state }: PopStateEvent) => button.moved(state);
+    globalThis.addEventListener("popstate", onPopState);
+    button.start();
+    return () => globalThis.removeEventListener("popstate", onPopState);
+  }, []);
+
   const shown = view !== null;
   useEffect(() => {
     if (!shown) return;
@@ -91,13 +127,14 @@ export function useSheet({ undoButton }: { undoButton: RefObject<HTMLButtonEleme
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") close();
+      if (event.key === "Escape") leave();
     }
     globalThis.addEventListener("keydown", onKeyDown);
     return () => {
       cancelAnimationFrame(raf);
       document.body.style.overflow = previousOverflow;
       globalThis.removeEventListener("keydown", onKeyDown);
+      backButton.current?.closed();
       if (place.current?.opener.isConnected === false && undoButton.current) {
         undoButton.current.focus();
       } else returnFocus();
@@ -108,5 +145,16 @@ export function useSheet({ undoButton }: { undoButton: RefObject<HTMLButtonEleme
     if (timer.current !== null) clearTimeout(timer.current);
   }, []);
 
-  return { view, open, closing, show, close, closeButton, returnFocus };
+  return {
+    view,
+    open,
+    closing,
+    show,
+    close,
+    closeIf,
+    leave,
+    askFirst,
+    closeButton,
+    returnFocus,
+  };
 }

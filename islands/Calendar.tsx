@@ -88,7 +88,7 @@ export function Calendar({
   const [followedGroups, setFollowedGroups] = useState(initialFollowedGroups);
   const [personalKey, setPersonalKey] = useState(initialPersonalKey);
   const [people, setPeople] = useState(initialPeople);
-  const [me, setMe] = useState(initialMe);
+  const [savedMe, setMe] = useState(initialMe);
   const [occasions, setOccasions] = useState(initialOccasions);
   const [welcoming, setWelcoming] = useState(welcome !== null);
   const [signedOut, setSignedOut] = useState(false);
@@ -139,6 +139,8 @@ export function Calendar({
   const filtered = allTypes.some((type) => activeTypes.has(type) !== shownByDefault(type)) ||
     followedGroups.some((key) => key in groups && !activeGroups.has(key));
 
+  // Someone deleted is nobody to be, until they are brought back.
+  const me = people.some((person) => person.id === savedMe) ? savedMe : null;
   const personLookup = useMemo(
     () => new Map(people.map((person) => [person.id.toLowerCase(), person])),
     [people],
@@ -195,6 +197,13 @@ export function Calendar({
   const openEvent = (event: ViewEvent) => sheet.show({ kind: "event", event });
   const openAdd = saveUrl || eventsSaveUrl ? () => sheet.show({ kind: "choose" }) : undefined;
 
+  // Someone being read about is shown as they are now, also after an undo that
+  // was about a relative. A form keeps what it started from, to tell what is changed.
+  const { view } = sheet;
+  const shownInSheet = view?.kind === "person"
+    ? { ...view, person: people.find(({ id }) => id === view.person.id) ?? view.person }
+    : view;
+
   /** Put a saved record into a list, or take a deleted one out of it. */
   function replaced<T extends { id: string }>(list: T[], id: string, record: T | null): T[] {
     if (!record) return list.filter((other) => other.id !== id);
@@ -231,10 +240,12 @@ export function Calendar({
       const event = record ? eventToView(record as FamilyEvent) : null;
       setOccasions((current) => replaced(current, id, event));
     }
-    // If the sheet still shows it, that is how it was before the undo.
-    const { view } = sheet;
-    const shown = view && ("person" in view ? view.person : "event" in view ? view.event : null);
-    if (shown?.id === id) sheet.close();
+    // What the sheet shows of it is how it was before the undo, or is gone.
+    sheet.closeIf((view) =>
+      "person" in view
+        ? view.person.id === id || now?.every((person) => person.id !== view.person.id) === true
+        : "event" in view && view.event.id === id
+    );
     setNotice({
       message: missed.length
         ? t("changes.undonePartly", { names: namesOf(missed, now ?? []) })
@@ -337,7 +348,10 @@ export function Calendar({
     const next = nextOccurrence(person.date, todayKey);
     const target = document.getElementById(`event-${person.id}-${next}`) ??
       document.getElementById(`day-${next}`);
-    requestAnimationFrame(() => target?.scrollIntoView({ block: "center", behavior: "smooth" }));
+    requestAnimationFrame(() => {
+      target?.querySelector("button")?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: "center", behavior: "smooth" });
+    });
   }, [sheet.view]);
 
   function goToSearch() {
@@ -397,6 +411,7 @@ export function Calendar({
             events={rawEvents.filter((event) => event.date === todayKey)}
             todayKey={todayKey}
             onOpenPerson={openPerson}
+            onOpenEvent={openEvent}
           />
 
           {followedGroups.length === 0
@@ -455,6 +470,7 @@ export function Calendar({
               query={query}
               people={searchPeople(people, query)}
               events={searchEvents(rawEvents, query, todayKey)}
+              onOpenEvent={openEvent}
               onClear={() => {
                 setQuery("");
                 searchInput.current?.focus();
@@ -465,7 +481,11 @@ export function Calendar({
 
           {!searching && listView === "people" && (
             <div class="mt-4">
-              <PeopleList {...list} people={listedPeople} />
+              <PeopleList
+                {...list}
+                people={listedPeople}
+                empty={t(filtered ? "calendar.emptyTimeline" : "calendar.noPeople")}
+              />
             </div>
           )}
 
@@ -482,6 +502,7 @@ export function Calendar({
               )}
               <Timeline
                 months={months}
+                empty={t(filtered ? "calendar.emptyTimeline" : "calendar.emptyMonths")}
                 ctx={{
                   todayKey,
                   groups,
@@ -509,13 +530,13 @@ export function Calendar({
         </aside>
       </main>
 
-      {sheet.view && (
+      {shownInSheet && (
         <PersonSheet
-          view={sheet.view}
+          view={shownInSheet}
           open={sheet.open}
           closing={sheet.closing}
-          detail={"person" in sheet.view
-            ? personDetail(sheet.view.person, people, currentYear, todayKey)
+          detail={"person" in shownInSheet
+            ? personDetail(shownInSheet.person, people, currentYear, todayKey)
             : null}
           groups={groups}
           followed={followedGroups}
@@ -534,13 +555,15 @@ export function Calendar({
           todayKey={todayKey}
           personLookup={personLookup}
           onView={sheet.show}
-          onClose={sheet.close}
+          onClose={sheet.leave}
+          askFirst={sheet.askFirst}
           onPersonSaved={onPersonSaved}
           onPersonDeleted={onPersonDeleted}
           onEventSaved={onEventSaved}
           onEventDeleted={onEventDeleted}
           onShowInTimeline={showPersonInTimeline}
           closeButtonRef={sheet.closeButton}
+          undoButton={undoButton}
         />
       )}
 

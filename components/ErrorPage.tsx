@@ -17,10 +17,10 @@ export function ErrorPage({ status, title, message }: Props) {
         <h1 class="mt-2 text-3xl font-semibold tracking-tight">{title}</h1>
         <p class="mt-3 max-w-md text-base leading-relaxed text-ink-2">{message}</p>
         <a
-          href="/login"
+          href="/calendar/"
           class="btn btn-primary mt-6"
         >
-          {t("error.goToLogin")}
+          {t("error.goToCalendar")}
         </a>
       </main>
     </>

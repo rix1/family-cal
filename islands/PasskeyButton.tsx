@@ -76,7 +76,9 @@ export function PasskeyButton({
   async function run() {
     setError("");
     if (!browserSupportsWebAuthn()) {
-      setError(t("passkey.error.unsupported"));
+      setError(
+        t(mode === "login" ? "passkey.error.unsupported" : "passkey.error.unsupportedHere"),
+      );
       return;
     }
     setBusy(true);

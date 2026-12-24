@@ -396,35 +396,35 @@ html[data-theme="dark"] {
     background: var(--gc-slate-soft);
     color: var(--gc-slate);
   }
-  tr:has(input[value="slate"]:checked) .group-preview {
+  form:has(input[value="slate"]:checked) .group-preview {
     background: var(--gc-slate-soft);
     color: var(--gc-slate);
   }
-  tr:has(input[value="teal"]:checked) .group-preview {
+  form:has(input[value="teal"]:checked) .group-preview {
     background: var(--gc-teal-soft);
     color: var(--gc-teal);
   }
-  tr:has(input[value="green"]:checked) .group-preview {
+  form:has(input[value="green"]:checked) .group-preview {
     background: var(--gc-green-soft);
     color: var(--gc-green);
   }
-  tr:has(input[value="blue"]:checked) .group-preview {
+  form:has(input[value="blue"]:checked) .group-preview {
     background: var(--gc-blue-soft);
     color: var(--gc-blue);
   }
-  tr:has(input[value="indigo"]:checked) .group-preview {
+  form:has(input[value="indigo"]:checked) .group-preview {
     background: var(--gc-indigo-soft);
     color: var(--gc-indigo);
   }
-  tr:has(input[value="pink"]:checked) .group-preview {
+  form:has(input[value="pink"]:checked) .group-preview {
     background: var(--gc-pink-soft);
     color: var(--gc-pink);
   }
-  tr:has(input[value="rose"]:checked) .group-preview {
+  form:has(input[value="rose"]:checked) .group-preview {
     background: var(--gc-rose-soft);
     color: var(--gc-rose);
   }
-  tr:has(input[value="amber"]:checked) .group-preview {
+  form:has(input[value="amber"]:checked) .group-preview {
     background: var(--gc-amber-soft);
     color: var(--gc-amber);
   }

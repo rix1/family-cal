@@ -93,6 +93,15 @@ export async function ensurePersonalGroup(store: Store, viewer: Viewer): Promise
   return group;
 }
 
+/** A key for a new branch, unlike any in use. */
+export function newBranchKey(label: string, groups: GroupInfo[]): string {
+  const taken = new Set(groups.map(({ key }) => key));
+  const wanted = slug(label);
+  let key = wanted;
+  for (let n = 2; taken.has(key); n++) key = `${wanted}-${n}`;
+  return key;
+}
+
 /**
  * A member-created branch. A label matching an existing branch (case- and
  * slug-insensitively) resolves to that branch instead of erroring — the
@@ -113,16 +122,11 @@ export async function ensureBranch(
     // Compare labels, never stored keys: a key keeps the spelling it was made
     // with, so it may stand for a different name than the same slug would today.
     (groups) => groups.find((group) => !isPersonalGroup(group) && slug(group.label) === wanted),
-    (groups) => {
-      const taken = new Set(groups.map(({ key }) => key));
-      let key = wanted;
-      for (let n = 2; taken.has(key); n++) key = `${wanted}-${n}`;
-      return {
-        key,
-        label: trimmed,
-        color: nextFreeColor(groups.filter((g) => !isPersonalGroup(g)).map((g) => g.color)),
-      };
-    },
+    (groups) => ({
+      key: newBranchKey(trimmed, groups),
+      label: trimmed,
+      color: nextFreeColor(groups.filter((g) => !isPersonalGroup(g)).map((g) => g.color)),
+    }),
   );
   if (!created) return group;
   await store.appendAudit({

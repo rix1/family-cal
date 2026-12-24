@@ -405,7 +405,7 @@ export function Editor({
             onChange={(e) => setGroupFilter(e.currentTarget.value)}
             class="input w-auto"
           >
-            <option value="all">All groups</option>
+            <option value="all">All branches</option>
             {groups.map((g) => <option key={g.key} value={g.key}>{g.label}</option>)}
           </select>
           <select
@@ -441,7 +441,7 @@ export function Editor({
           <thead>
             <tr>
               <th class="w-[18%]">Name</th>
-              <th class="w-[17%]">Group</th>
+              <th class="w-[17%]">Branch</th>
               <th class="w-[15%]">Born</th>
               <th class="w-[15%]">Died</th>
               <th>Notes</th>

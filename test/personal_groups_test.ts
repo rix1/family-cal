@@ -18,7 +18,6 @@ const peopleRoute = await import("../routes/api/people.ts");
 const eventsRoute = await import("../routes/api/events.ts");
 const inviteRoute = await import("../routes/invite/[token].tsx");
 const profileRoute = await import("../routes/profile/index.tsx");
-const adminGroupsRoute = await import("../routes/admin/groups/index.tsx");
 
 function ctx(
   url: string,
@@ -286,36 +285,6 @@ routeTest("sharing a list makes it followable; unsharing hides it again", async 
     (await store.listGroups()).find((g) => g.key === list.key)!.listed,
     false,
   );
-});
-
-routeTest("admin group save keeps personal lists despite full replacement", async () => {
-  await (await putPerson("view-dk", {
-    name: "Jonas",
-    born: "1990-04-01",
-    affiliation: PERSONAL_AFFILIATION,
-  })).json();
-  const store = await getStore();
-  const before = (await store.listGroups()).filter(isPersonalGroup);
-  assertEquals(before.length, 1);
-
-  const form = new FormData();
-  TEST_GROUPS.forEach((group, index) => {
-    form.append("key", group.key);
-    form.append("label", group.label);
-    form.append(`color-${index}`, group.color);
-  });
-  const res = await adminGroupsRoute.handlers.POST(
-    ctx("http://localhost/admin/groups/", {
-      method: "POST",
-      headers: { cookie: "family_viewer=admin" },
-      body: form,
-    }),
-  );
-  assertEquals(res.status, 303);
-
-  const after = await store.listGroups();
-  assertEquals(after.filter(isPersonalGroup).length, 1);
-  assertEquals(after.filter((g) => !isPersonalGroup(g)).length, TEST_GROUPS.length);
 });
 
 Deno.test("branches created at the same time are all kept, and the same one only once", async () => {

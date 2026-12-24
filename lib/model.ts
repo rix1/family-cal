@@ -80,6 +80,11 @@ export interface GroupInfo {
   ownerId?: string;
   /** Personal groups only: shown in everyone's group picker. Default false. */
   listed?: boolean;
+  /**
+   * Set while a branch is being merged into another, or deleted (`into` is
+   * null). Nothing new can be filed under it, so it can be emptied for good.
+   */
+  closing?: { into: string | null };
 }
 
 /** Branches are admin-defined; absent `kind` means branch (pre-feature records). */

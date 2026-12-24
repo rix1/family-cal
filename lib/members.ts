@@ -24,25 +24,37 @@ export interface NewMember {
   email?: string | null;
   /** Default: the whole family. */
   follow?: Follow;
+  followLists?: string[];
   isAdmin?: boolean;
 }
 
+/** What a member follows, as it is stored. */
+type Following = Pick<Viewer, "follow" | "followLists">;
+
 /**
- * Trim, drop duplicates and sort a follow list, checking it against `groups`. A
- * branch that is being merged counts as the one it is merged into, and one that
- * is being deleted as none: whoever empties it may already have been past this member.
+ * Trim, drop duplicates and sort what a member follows, checking it against
+ * `groups`. A branch that is being merged counts as the one it is merged into,
+ * and one that is being deleted as none: whoever empties it may already have
+ * been past this member.
  */
-function normalizeFollow(follow: Follow, groups: GroupInfo[], viewer?: Viewer): Follow {
-  if (follow === "all") return "all";
+function checkedFollow(
+  { follow = "all", followLists = [] }: Partial<Following>,
+  groups: GroupInfo[],
+  viewer?: Viewer,
+): Following {
   const known = new Map(visibleGroups(groups, viewer).map((group) => [group.key, group]));
-  const keys = follow.map((key) => key.trim()).filter(Boolean).flatMap((key) => {
+  const named = [...follow === "all" ? [] : follow, ...followLists];
+  const keys = named.map((key) => key.trim()).filter(Boolean).flatMap((key) => {
     const group = known.get(key);
     if (!group) {
       throw new ValidationError(`unknown group "${key}"`, { key: "validation.branchUnknown" });
     }
     return group.closing ? group.closing.into ?? [] : key;
   });
-  return [...new Set(keys)].sort();
+  const sorted = [...new Set(keys)].sort();
+  if (follow !== "all") return { follow: sorted };
+  const lists = sorted.filter((key) => isPersonalGroup(known.get(key)!));
+  return { follow, ...(lists.length ? { followLists: lists } : {}) };
 }
 
 /** A valid, not yet stored member with a fresh id and calendar address. */
@@ -54,7 +66,7 @@ export function newMember(input: NewMember, groups: GroupInfo[]): Viewer {
     name,
     createdAt: new Date().toISOString(),
     email: input.email?.trim() ? normalizeEmail(input.email) : undefined,
-    follow: normalizeFollow(input.follow ?? "all", groups),
+    ...checkedFollow(input, groups),
     isAdmin: input.isAdmin ?? false,
     feedToken: randomToken(),
   };
@@ -290,31 +302,42 @@ export function mailAddress(viewer: Viewer): string | null {
 // --- Following ---
 
 /**
- * What ticking `keys` in a list of groups means: every branch and nothing else
- * is the whole family, including branches created later.
+ * What a form where people choose whom to follow says (components/GroupPicker.tsx).
+ * The branches are sent along when they chose the whole family, but aren't shown
+ * then and mean nothing.
  */
-export function followFromKeys(keys: string[], groups: GroupInfo[]): Follow {
-  const branches = groups.filter((group) => !isPersonalGroup(group)).map((group) => group.key);
-  const wanted = new Set(keys);
-  return wanted.size === branches.length && branches.every((key) => wanted.has(key)) ? "all" : keys;
+export function followFromForm(form: FormData): Required<Following> {
+  const keys = (field: string) => form.getAll(field).map(String);
+  return {
+    follow: form.get("family") === "all" ? "all" : keys("groups"),
+    followLists: keys("lists"),
+  };
 }
 
 /**
  * Change what a member follows, which drives the calendar, the subscription
  * and mail alike. Throws `ValidationError` for a group they can't follow.
  */
-export async function setFollow(store: Store, viewer: Viewer, follow: Follow): Promise<Viewer> {
+export async function setFollow(
+  store: Store,
+  viewer: Viewer,
+  follow: Follow,
+  followLists: string[] = [],
+): Promise<Viewer> {
   let groups: GroupInfo[] = [];
   const updated = await store.updateFollow(viewer.id, (current, now) => {
     groups = now;
-    return { ...current, follow: normalizeFollow(follow, now, current) };
+    const { follow: _, followLists: __, ...rest } = current;
+    return { ...rest, ...checkedFollow({ follow, followLists }, now, current) };
   });
   if (!updated) throw new ValidationError("member not found");
-  const next = updated.follow;
+  const all = updated.follow === "all";
+  const named = updated.follow === "all" ? updated.followLists ?? [] : updated.follow;
   // Someone's own list may be private, now or later, so the log only counts those.
-  const branches = groups.filter((group) => !isPersonalGroup(group) && next.includes(group.key));
-  const lists = next === "all" ? 0 : next.length - branches.length;
+  const branches = groups.filter((group) => !isPersonalGroup(group) && named.includes(group.key));
+  const lists = named.length - branches.length;
   const names = [
+    ...(all ? ["the whole family"] : []),
     ...branches.map((group) => group.label),
     ...(lists ? [`${lists} personal ${lists === 1 ? "list" : "lists"}`] : []),
   ];
@@ -323,8 +346,8 @@ export async function setFollow(store: Store, viewer: Viewer, follow: Follow): P
     actor: viewer.name,
     action: "viewer_groups",
     targetId: viewer.id,
-    detail: `Following: ${next === "all" ? "the whole family" : names.join(", ") || "none"}`,
-    groups: next === "all" ? undefined : branches.map((group) => group.key),
+    detail: `Following: ${names.join(", ") || "none"}`,
+    groups: all ? undefined : branches.map((group) => group.key),
   });
   return updated;
 }

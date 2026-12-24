@@ -300,6 +300,31 @@ adminTest("private lists show up nowhere in the admin area, not even by name", a
   assert(/branches<\/p><p[^>]*>2</.test(overview));
 });
 
+adminTest("an admin gives a new member the whole family and a shared list", async () => {
+  const store = await getStore();
+  await store.setGroups([...TEST_GROUPS, {
+    key: "list-odd",
+    label: "Turvenner",
+    color: "slate",
+    kind: "personal",
+    ownerId: "odd",
+    listed: true,
+  }]);
+  const added = await visit(routes.newMember, "/admin/viewers/new", {
+    cookie,
+    // The branches are sent along from under the choice.
+    form: [["name", "Solveig"], ["family", "all"], ["groups", "dk"], ["lists", "list-odd"]],
+  });
+  assertEquals(added.status, 303);
+  const { id, follow, followLists } = (await store.listViewers())
+    .find(({ name }) => name === "Solveig")!;
+  assertEquals([follow, followLists], ["all", ["list-odd"]]);
+  const page = await (await visit(routes.member, `/admin/viewers/${id}`, { cookie })).text();
+  assertStringIncludes(page, "Follows: The whole family, Turvenner");
+  const all = await (await visit(routes.members, "/admin/viewers/", { cookie })).text();
+  assertStringIncludes(all, "the whole family, Turvenner");
+});
+
 // --- Branches ---
 
 adminTest("a branch is merged and deleted from its own page", async () => {

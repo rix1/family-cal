@@ -142,6 +142,11 @@ export interface RecordChange<K extends RecordKind = RecordKind> {
   after: Records[K] | null;
   /** The change this one took back. */
   undoes?: number;
+  /**
+   * On the last change of someone deleted, once an admin has begun to remove
+   * them for good: it can't be undone, only finished.
+   */
+  erasing?: true;
 }
 
 /**
@@ -175,6 +180,11 @@ export interface Viewer {
   /** Set when a link mailed to `email` was used. Cleared when the address changes. */
   emailVerifiedAt?: string;
   follow: Follow;
+  /**
+   * Shared lists followed besides the whole family. Only together with `"all"`;
+   * in an explicit list they are among the other keys.
+   */
+  followLists?: string[];
   /**
    * Whether this member may administer the family: manage members and invites,
    * remove people for good, send the newsletter, read the audit log. Adding,

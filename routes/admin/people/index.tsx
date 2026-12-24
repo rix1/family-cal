@@ -113,14 +113,21 @@ export default define.page<typeof handlers>(({ data }) => (
                   <p class="text-sm text-ink-3">
                     Deleted by {person.deletedBy} on {person.deletedAt.slice(0, 10)}
                   </p>
+                  {person.erasing && (
+                    <p class="text-sm font-medium text-danger">
+                      Removing them permanently was not finished. Do it again to finish it.
+                    </p>
+                  )}
                 </div>
                 <div class="flex flex-wrap gap-2">
-                  <form method="post">
-                    <input type="hidden" name="action" value="restore" />
-                    <input type="hidden" name="id" value={person.id} />
-                    <input type="hidden" name="change" value={person.change} />
-                    <button type="submit" class="btn btn-ghost btn-sm">Bring back</button>
-                  </form>
+                  {!person.erasing && (
+                    <form method="post">
+                      <input type="hidden" name="action" value="restore" />
+                      <input type="hidden" name="id" value={person.id} />
+                      <input type="hidden" name="change" value={person.change} />
+                      <button type="submit" class="btn btn-ghost btn-sm">Bring back</button>
+                    </form>
+                  )}
                   <ConfirmPopover
                     id={`confirm-erase-${person.id}`}
                     triggerClass="btn btn-danger btn-sm"

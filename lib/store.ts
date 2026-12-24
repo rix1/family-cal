@@ -311,11 +311,11 @@ export class Store {
     return event;
   }
 
-  async #latestNumber(kind: RecordKind, id: string): Promise<number> {
+  async #latestChange(kind: RecordKind, id: string): Promise<RecordChange | null> {
     const prefix = [CHANGES, kind, id];
     const latest = this.#kv.list<RecordChange>({ prefix }, { reverse: true, limit: 1 });
-    for await (const { value } of latest) return value.number;
-    return 0;
+    for await (const { value } of latest) return value;
+    return null;
   }
 
   /**
@@ -341,6 +341,8 @@ export class Store {
    * Add records and the changes made to them to the same commit, so they never
    * disagree. Throws `ValidationError` when something would be filed under a
    * group that is gone or closing; nothing may end up where nobody can see it.
+   * Nor does it bring back someone who is being erased, or has been since the
+   * undo looked at their history.
    */
   async #writeWithHistory<K extends RecordKind>(
     operation: Deno.AtomicOperation,
@@ -361,12 +363,18 @@ export class Store {
       }
     }
     const at = new Date().toISOString();
-    const latest = await Promise.all(writes.map(({ id }) => this.#latestNumber(kind, id)));
+    const latest = await Promise.all(writes.map(({ id }) => this.#latestChange(kind, id)));
+    for (const [part, { id, before, after }] of writes.entries()) {
+      if (before || !after) continue;
+      if (latest[part] ? latest[part].erasing : undoes?.has(id)) {
+        throw new ValidationError("removed for good", { key: "changes.error.notFound" });
+      }
+    }
     return writes.map(({ id, before, after }, part) => {
       const change: RecordChange<K> = {
         kind,
         id,
-        number: latest[part] + 1,
+        number: (latest[part]?.number ?? 0) + 1,
         save,
         part,
         at,
@@ -412,6 +420,20 @@ export class Store {
       ({ value }) => value,
     );
     return changes.sort((a, b) => a.save - b.save || a.part - b.part);
+  }
+
+  /**
+   * From here on a deleted record can't be brought back, only erased. False when
+   * it exists after all, or nothing is known about it. Safe to run again.
+   */
+  async beginErasing(kind: RecordKind, id: string): Promise<boolean> {
+    return await this.#oneAtATime(async (operation) => {
+      if ((await this.#kv.get([RECORDS[kind], id])).value !== null) return false;
+      const latest = await this.#latestChange(kind, id);
+      if (!latest) return false;
+      operation.set([CHANGES, kind, id, latest.number], { ...latest, erasing: true });
+      return true;
+    });
   }
 
   /** Remove the history of a deleted record for good. False when the record exists after all. */

@@ -231,10 +231,13 @@ rule, used by every read and every write:
 | ---------------------- | --------------------------------------------- |
 | Branch                 | they follow it, or follow `"all"`             |
 | Their own list         | always                                        |
-| Someone else's list    | it is shared and they follow it by name       |
+| Someone else's list    | it is shared and they chose to follow it      |
 
-`"all"` is every branch, including ones added later, and never someone's list.
-New members start there. Any member may choose to follow any branch, so this is
+`follow` is `"all"`, which is every branch, including ones added later, or a list
+of keys. `"all"` never includes someone's list; those a member follows besides the
+whole family are in `followLists`. The forms ask which of the two it is, and don't
+guess it from every branch being ticked (`followFromForm`).
+New members start with `"all"`. Any member may choose to follow any branch, so this is
 about relevance for branches and about privacy for lists. Admins get no extra
 access to private lists.
 
@@ -346,6 +349,10 @@ erase someone in another member's private list; the owner has to move them to a
 branch first. Erasing doesn't reach what others wrote about the person in their
 own notes, newsletters already made, calendars that already fetched the birthday,
 or backups.
+
+Erasing begins by marking the last change (`store.beginErasing`). From then on
+the person can't be brought back, only erased. If it stops halfway, the page for
+admins says so, and doing it again finishes it.
 
 ### Functions to build on
 

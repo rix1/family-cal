@@ -531,6 +531,7 @@ routeTest("an invite works without an email, and a couple can share one", async 
     const form = new FormData();
     form.set("name", name);
     form.set("email", email);
+    form.set("family", "all");
     for (const { key } of TEST_GROUPS) form.append("groups", key);
     const response = await inviteRoute.handlers.POST(
       ctx("http://localhost/invite/join-family", { method: "POST", body: form }, {
@@ -541,7 +542,7 @@ routeTest("an invite works without an email, and a couple can share one", async 
     return (await store.listViewers()).find((viewer) => viewer.name === name)!;
   };
   assertEquals((await join("Astrid", "")).email, undefined);
-  // Everything left ticked is the whole family, later branches included.
+  // Left as it was, it is the whole family, later branches included.
   assertEquals((await join("Kari", "berg@example.com")).follow, "all");
   assertEquals((await join("Odd", "Berg@example.com")).email, "berg@example.com");
 });

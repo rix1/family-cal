@@ -3,13 +3,19 @@ import { compactDate, compactStampUTC } from "./dates.ts";
 
 const encoder = new TextEncoder();
 
-/** Escape a TEXT value per RFC 5545 (backslash, semicolon, comma, newlines). */
+/**
+ * Escape a TEXT value per RFC 5545 (backslash, semicolon, comma, newlines).
+ * Other control characters aren't allowed at all, so a value can never end its
+ * own line. Every value that isn't a constant goes through here.
+ */
 export function escapeText(text: string): string {
   return text
     .replace(/\\/g, "\\\\")
     .replace(/;/g, "\\;")
     .replace(/,/g, "\\,")
-    .replace(/\r?\n/g, "\\n");
+    .replace(/\r\n|\r|\n/g, "\\n")
+    // deno-lint-ignore no-control-regex
+    .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
 }
 
 /**
@@ -60,7 +66,7 @@ export function toICalendar(events: CalEvent[], opts: CalendarOptions): string {
 
   for (const ev of events) {
     lines.push("BEGIN:VEVENT");
-    prop(`UID:${ev.uid}`);
+    prop(`UID:${escapeText(ev.uid)}`);
     lines.push(`DTSTAMP:${stamp}`);
     lines.push(`DTSTART;VALUE=DATE:${compactDate(ev.start)}`);
     if (ev.recurring) lines.push("RRULE:FREQ=YEARLY");

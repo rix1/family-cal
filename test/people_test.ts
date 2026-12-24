@@ -4,7 +4,9 @@ import {
   normalizePerson,
   updatePerson,
   ValidationError,
+  validationMessage,
 } from "../lib/people.ts";
+import { osloToday } from "../lib/dates.ts";
 import { assert, assertEquals } from "./asserts.ts";
 import { memoryStore, TEST_GROUPS, TEST_PEOPLE, TEST_VIEWERS } from "./fixtures.ts";
 
@@ -40,17 +42,52 @@ Deno.test("normalizePerson requires a known affiliation", () => {
   assert(threw, "expected ValidationError for an unknown affiliation");
 });
 
-Deno.test("normalizePerson accepts empty dates and rejects year-less MM-DD", () => {
+/** The translation key a rejected input points the reader to. */
+function problemWith(input: Record<string, unknown>): string | undefined {
+  try {
+    normalizePerson({ name: "Astrid", affiliation: "no", ...input }, groups);
+  } catch (error) {
+    if (error instanceof ValidationError) return error.key;
+    throw error;
+  }
+  return undefined;
+}
+
+Deno.test("normalizePerson accepts empty dates and a birthday without a year", () => {
   assertEquals(normalizePerson({ name: "B", born: "", affiliation: "no" }, groups).born, null);
   assertEquals(normalizePerson({ name: "C", affiliation: "no" }, groups).born, null);
+  assertEquals(
+    normalizePerson({ name: "A", born: "03-30", affiliation: "no" }, groups).born,
+    "03-30",
+  );
+  assertEquals(problemWith({ born: "02-29" }), undefined);
+});
 
-  let threw = false;
-  try {
-    normalizePerson({ name: "A", born: "03-30", affiliation: "no" }, groups);
-  } catch (e) {
-    threw = e instanceof ValidationError;
-  }
-  assert(threw, "year-less MM-DD births are no longer accepted");
+Deno.test("normalizePerson only accepts days on the calendar, in a sensible order", () => {
+  assertEquals(problemWith({ born: "1950-31-12" }), "validation.date.unreal");
+  assertEquals(problemWith({ born: "2023-02-31" }), "validation.date.unreal");
+  assertEquals(problemWith({ born: "2023-02-29" }), "validation.date.unreal");
+  assertEquals(problemWith({ born: "02-30" }), "validation.date.unreal");
+  assertEquals(problemWith({ born: "0019-05-05" }), "validation.date.yearRange");
+  assertEquals(problemWith({ born: "1950-5-1" }), "validation.date.incomplete");
+  assertEquals(problemWith({ born: 1950 }), "validation.date.incomplete");
+  assertEquals(problemWith({ born: `${osloToday().year + 1}-01-01` }), "validation.date.future");
+  assertEquals(problemWith({ died: `${osloToday().year + 1}-01-01` }), "validation.date.future");
+  assertEquals(problemWith({ died: "01-02" }), "validation.date.yearMissing");
+  assertEquals(
+    problemWith({ born: "1950-05-01", died: "1949-05-01" }),
+    "validation.date.beforeBirth",
+  );
+  assertEquals(problemWith({ born: "1950-05-01", died: "1950-05-01" }), undefined);
+  assertEquals(problemWith({ born: "05-01", died: "1950-01-01" }), undefined);
+});
+
+Deno.test("a rejected input is explained in the reader's language", () => {
+  const error = new ValidationError("name is required", { key: "validation.nameRequired" });
+  assertEquals(validationMessage(error, "nb"), "Skriv et navn.");
+  assertEquals(validationMessage(error, "en"), "Enter a name.");
+  // Without wording of its own it still never shows the technical message.
+  assert(!validationMessage(new ValidationError("raw detail"), "nb").includes("raw detail"));
 });
 
 Deno.test("normalizePerson rejects bad dates and empty names", () => {
@@ -69,16 +106,6 @@ Deno.test("normalizePerson rejects bad dates and empty names", () => {
     threw = e instanceof ValidationError;
   }
   assert(threw, "expected ValidationError for empty name");
-});
-
-Deno.test("normalizePerson rejects MM-DD as a death date", () => {
-  let threw = false;
-  try {
-    normalizePerson({ name: "X", died: "01-02", affiliation: "no" }, groups);
-  } catch (e) {
-    threw = e instanceof ValidationError;
-  }
-  assert(threw, "death date must be a full date");
 });
 
 Deno.test("applyPeople performs a full replace with audit", async () => {
@@ -109,7 +136,10 @@ Deno.test("applyPeople rejects duplicate ids", async () => {
   try {
     await applyPeople(
       store,
-      [{ id: "dup", name: "A", affiliation: "no" }, { id: "dup", name: "B", affiliation: "no" }],
+      [
+        { id: "solveig", name: "A", affiliation: "no" },
+        { id: "solveig", name: "B", affiliation: "no" },
+      ],
       "x",
     );
   } catch (e) {
@@ -138,17 +168,23 @@ Deno.test("addPerson creates one person, assigns an id, and audits a create", as
   );
 });
 
-Deno.test("addPerson rejects a duplicate id and an empty name", async () => {
+Deno.test("new people always get an id made on the server", async () => {
+  const store = await memoryStore(TEST_PEOPLE, TEST_GROUPS, TEST_VIEWERS);
+  const added = await addPerson(store, { id: "solveig", name: "Åse", affiliation: "no" }, "x");
+  assert(/^aase-[0-9a-f]{8}$/.test(added.id), added.id);
+  assertEquals((await store.getPerson("solveig"))?.name, "Solveig");
+
+  const [replaced] = await applyPeople(
+    store,
+    [{ id: "my-own-id", name: "Odd", affiliation: "no" }],
+    "x",
+  );
+  assert(/^odd-[0-9a-f]{8}$/.test(replaced.id), replaced.id);
+});
+
+Deno.test("addPerson rejects an empty name", async () => {
   const store = await memoryStore(TEST_PEOPLE, TEST_GROUPS, TEST_VIEWERS);
   let threw = false;
-  try {
-    await addPerson(store, { id: "solveig", name: "Clash", affiliation: "no" }, "x");
-  } catch (e) {
-    threw = e instanceof ValidationError;
-  }
-  assert(threw, "expected ValidationError for a colliding id");
-
-  threw = false;
   try {
     await addPerson(store, { name: "  ", affiliation: "no" }, "x");
   } catch (e) {

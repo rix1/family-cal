@@ -8,6 +8,7 @@ import {
   type PersonInput,
   updatePerson,
   ValidationError,
+  validationMessage,
 } from "@/lib/people.ts";
 import type { Store } from "@/lib/store.ts";
 import { define } from "@/utils.ts";
@@ -55,7 +56,9 @@ export const handler = define.handlers({
       const people = await applyPeople(store, payload.people ?? [], viewer.name);
       return json({ people });
     } catch (err) {
-      if (err instanceof ValidationError) return json({ error: err.message }, 400);
+      if (err instanceof ValidationError) {
+        return json({ error: validationMessage(err, ctx.state.locale) }, 400);
+      }
       throw err;
     }
   },
@@ -83,7 +86,9 @@ export const handler = define.handlers({
         group: sentinel ? await groupForResponse(store, person.affiliation) : undefined,
       });
     } catch (err) {
-      if (err instanceof ValidationError) return json({ error: err.message }, 400);
+      if (err instanceof ValidationError) {
+        return json({ error: validationMessage(err, ctx.state.locale) }, 400);
+      }
       throw err;
     }
   },
@@ -111,7 +116,9 @@ export const handler = define.handlers({
         group: sentinel ? await groupForResponse(store, person.affiliation) : undefined,
       });
     } catch (err) {
-      if (err instanceof ValidationError) return json({ error: err.message }, 400);
+      if (err instanceof ValidationError) {
+        return json({ error: validationMessage(err, ctx.state.locale) }, 400);
+      }
       throw err;
     }
   },

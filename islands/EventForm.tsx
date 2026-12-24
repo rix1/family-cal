@@ -1,5 +1,6 @@
 import { activeMention, insertMention, type MentionMatch } from "@/lib/mentions.ts";
-import { useNativeDatePicker } from "@/lib/native_dates.ts";
+import { DateField } from "@/components/DateField.tsx";
+import { type DateEntry, osloTodayKey, readDateEntry, toDateEntry } from "@/lib/dates.ts";
 import { t } from "@/lib/i18n.ts";
 import { EVENT_KINDS } from "@/lib/model.ts";
 import type { ViewEvent, ViewGroup, ViewPerson } from "@/lib/view_data.ts";
@@ -8,7 +9,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 interface EventDraft {
   kind: string;
   title: string;
-  date: string;
+  date: DateEntry;
   groups: string[];
   notes: string;
 }
@@ -27,8 +28,6 @@ interface Props {
   onSaved: (event: ViewEvent) => void;
   onCancel: () => void;
 }
-
-const dateValid = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value);
 
 function toViewEvent(saved: {
   id: string;
@@ -57,14 +56,14 @@ export function EventForm({ groups, people, saveUrl, onSaved, onCancel }: Props)
   const [draft, setDraft] = useState<EventDraft>(() => ({
     kind: EVENT_KINDS[0],
     title: "",
-    date: "",
+    date: toDateEntry(""),
     groups: [],
     notes: "",
   }));
   const [menu, setMenu] = useState<MentionMenu | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const nativeDates = useNativeDatePicker();
+  const [triedSaving, setTriedSaving] = useState(false);
   const titleInput = useRef<HTMLInputElement | null>(null);
   const notesInput = useRef<HTMLTextAreaElement | null>(null);
 
@@ -104,19 +103,26 @@ export function EventForm({ groups, people, saveUrl, onSaved, onCancel }: Props)
     });
   }
 
+  // The server checks the same rules again (`normalizeEvent`).
+  const date = readDateEntry(draft.date, "event", osloTodayKey());
+  const dateProblem = date.problem ?? (date.value ? null : "required");
+  const dateError = dateProblem ? t(`validation.date.${dateProblem}`) : null;
+
   async function save() {
-    if (!draft.title.trim()) return setError(t("eventForm.error.titleRequired"));
-    if (!dateValid(draft.date.trim())) {
-      return setError(t("eventForm.error.dateFormat"));
+    setTriedSaving(true);
+    setError("");
+    if (!draft.title.trim()) return setError(t("validation.titleRequired"));
+    if (dateError) {
+      document.getElementById("event-form-date-day")?.focus();
+      return;
     }
-    if (!draft.groups.length) return setError(t("eventForm.error.groupRequired"));
+    if (!draft.groups.length) return setError(t("validation.branchRequired"));
 
     setSaving(true);
-    setError("");
     const eventInput = {
       kind: draft.kind,
       title: draft.title,
-      date: draft.date.trim(),
+      date: date.value,
       groups: draft.groups,
       notes: draft.notes,
     };
@@ -128,7 +134,12 @@ export function EventForm({ groups, people, saveUrl, onSaved, onCancel }: Props)
       });
       const body = await response.json();
       if (!response.ok) {
-        setError(body.error || t("common.error.saveFailed", { status: response.status }));
+        // A 400 says in words what to correct; other statuses carry technical text.
+        setError(
+          response.status === 400 && body.error
+            ? body.error
+            : t("common.error.saveFailed", { status: response.status }),
+        );
         return;
       }
       onSaved(toViewEvent(body.event));
@@ -169,19 +180,15 @@ export function EventForm({ groups, people, saveUrl, onSaved, onCancel }: Props)
           placeholder="Bryllupsdag"
         />
       </label>
-      <label class="grid gap-1.5 font-medium">
-        {t("eventForm.date")}
-        <input
-          type={nativeDates ? "date" : "text"}
-          value={draft.date}
-          onInput={(event) => setDraft({ ...draft, date: event.currentTarget.value })}
-          placeholder="1992-06-27"
-          class="input tabular-nums"
-        />
-        <span class="text-sm font-normal text-ink-3">
-          {t("eventForm.dateHint")}
-        </span>
-      </label>
+      <DateField
+        id="event-form-date"
+        legend={t("eventForm.date")}
+        entry={draft.date}
+        onChange={(entry) => setDraft({ ...draft, date: entry })}
+        hint={t("eventForm.dateHint")}
+        error={dateError}
+        showError={triedSaving}
+      />
       <fieldset>
         <legend class="font-medium">{t("eventForm.groups")}</legend>
         <p class="mt-1 text-sm text-ink-3">{t("eventForm.groupsHint")}</p>

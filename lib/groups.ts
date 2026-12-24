@@ -101,22 +101,25 @@ export async function ensureBranch(
   label: string,
 ): Promise<GroupInfo> {
   const trimmed = label.trim();
-  if (!trimmed) throw new ValidationError("new branch needs a name");
-  const key = slug(trimmed);
+  if (!trimmed) {
+    throw new ValidationError("new branch needs a name", { key: "validation.branchNameRequired" });
+  }
+  const wanted = slug(trimmed);
   const { group, created } = await findOrAddGroup(
     store,
-    (groups) =>
-      groups.find(
-        (group) =>
-          !isPersonalGroup(group) &&
-          (group.key === key ||
-            group.label.toLocaleLowerCase("nb") === trimmed.toLocaleLowerCase("nb")),
-      ),
-    (groups) => ({
-      key,
-      label: trimmed,
-      color: nextFreeColor(groups.filter((g) => !isPersonalGroup(g)).map((g) => g.color)),
-    }),
+    // Compare labels, never stored keys: a key keeps the spelling it was made
+    // with, so it may stand for a different name than the same slug would today.
+    (groups) => groups.find((group) => !isPersonalGroup(group) && slug(group.label) === wanted),
+    (groups) => {
+      const taken = new Set(groups.map(({ key }) => key));
+      let key = wanted;
+      for (let n = 2; taken.has(key); n++) key = `${wanted}-${n}`;
+      return {
+        key,
+        label: trimmed,
+        color: nextFreeColor(groups.filter((g) => !isPersonalGroup(g)).map((g) => g.color)),
+      };
+    },
   );
   await followGroup(store, viewer, group.key);
   if (!created) return group;

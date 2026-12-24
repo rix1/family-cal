@@ -1,9 +1,9 @@
-import { ageAtDate } from "@/lib/dates.ts";
+import { ageAtDate, occurrenceInYear, splitDate } from "@/lib/dates.ts";
 import { t } from "@/lib/i18n.ts";
 import type { ViewEvent, ViewPerson } from "@/lib/view_data.ts";
-import { compareDateKeys, compareMonthDayKeys } from "@/lib/calendar/dates.ts";
+import { compareMonthDayKeys } from "@/lib/calendar/dates.ts";
 import { occasionLabel } from "@/lib/calendar/labels.ts";
-import { ageOn, hasYear, milestone, monthDayOf } from "@/lib/calendar/people.ts";
+import { ageOn, milestone } from "@/lib/calendar/people.ts";
 
 export type CalendarEvent =
   | {
@@ -69,47 +69,40 @@ export function buildRawEvents(
 
   for (let year = startYear; year <= endYear; year++) {
     for (const person of people) {
-      if (person.date) {
-        const md = monthDayOf(person);
-        const date = `${year}-${md}`;
-        if (!hasYear(person) || date >= person.date) {
-          const age = ageOn(person, year);
-          out.push({
-            date,
-            type: "birthday",
-            name: person.name,
-            person,
-            age,
-            flare: milestone(age),
-          });
-        }
+      const birthday = occurrenceInYear(person.date, year);
+      if (birthday) {
+        const age = ageOn(person, year);
+        out.push({
+          date: birthday,
+          type: "birthday",
+          name: person.name,
+          person,
+          age,
+          flare: milestone(age),
+        });
       }
-      if (person.died) {
-        const diedMonthDay = person.died.slice(5);
-        const memorialDate = `${year}-${diedMonthDay}`;
-        if (memorialDate >= person.died) {
-          out.push({
-            date: memorialDate,
-            type: "memorial",
-            name: t("calendar.inMemoryOf", { name: person.name }),
-            person,
-          });
-        }
+      const remembrance = occurrenceInYear(person.died, year);
+      if (remembrance) {
+        out.push({
+          date: remembrance,
+          type: "memorial",
+          name: t("calendar.inMemoryOf", { name: person.name }),
+          person,
+        });
       }
     }
 
     for (const occasion of occasions) {
-      const hasYr = occasion.date.length === 10;
-      const md = hasYr ? occasion.date.slice(5) : occasion.date;
-      const date = `${year}-${md}`;
-      if (hasYr && date < occasion.date) continue;
+      const date = occurrenceInYear(occasion.date, year);
+      if (!date) continue;
+      const since = splitDate(occasion.date)?.year ?? null;
       out.push({
         date,
         type: "occasion",
         kind: occasion.kind,
         name: occasion.title,
         occasion,
-        years: hasYr ? year - Number(occasion.date.slice(0, 4)) : null,
+        years: since === null ? null : year - since,
       });
     }
   }
@@ -237,20 +230,20 @@ export function sortTableRows(rows: TableRow[], sort: TableSort): TableRow[] {
       return dir * compareMonthDayKeys(a.date, b.date) || byName(a, b);
     }
     if (sort.key === "next") {
-      return dir * compareDateKeys(a.nextDate, b.nextDate) || byName(a, b);
+      return dir * a.nextDate.localeCompare(b.nextDate) || byName(a, b);
     }
     // Ageless rows (holidays, remembrances) sink to the bottom either direction.
     if (a.age === null || b.age === null) {
       if (a.age === b.age) return byName(a, b);
       return a.age === null ? 1 : -1;
     }
-    return dir * (a.age - b.age) || -dir * compareDateKeys(a.date, b.date) || byName(a, b);
+    return dir * (a.age - b.age) || -dir * a.date.localeCompare(b.date) || byName(a, b);
   });
 }
 
 // `dropToday` skips the "… today" variant where a relative label already says it.
 export function ageText(event: BirthdayEvent, todayKey: string, dropToday = false): string {
-  if (event.age == null) return "";
+  if (!event.age) return ""; // birth year unknown, or the day of birth itself
   const age = event.age;
   if (event.person.died) return t("calendar.age.wouldHaveTurned", { age });
   if (event.date < todayKey) return t("calendar.age.turned", { age });

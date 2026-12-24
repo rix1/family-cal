@@ -1,9 +1,7 @@
 import { EVENT_KINDS, type EventKind, type FamilyEvent, isPersonalGroup } from "./model.ts";
 import { slug } from "./dates.ts";
-import { ValidationError } from "./people.ts";
+import { ValidationError, validDate } from "./people.ts";
 import type { Store } from "./store.ts";
-
-const DATE_FULL = /^\d{4}-\d{2}-\d{2}$/;
 
 export const eventKindLabels: Record<EventKind, string> = {
   wedding: "Wedding",
@@ -13,7 +11,6 @@ export const eventKindLabels: Record<EventKind, string> = {
 };
 
 export interface FamilyEventInput {
-  id?: string;
   kind?: string;
   title?: string;
   date?: string;
@@ -21,28 +18,36 @@ export interface FamilyEventInput {
   notes?: string;
 }
 
-/** Validate and normalize one input into a FamilyEvent, assigning an id if missing. */
+/** Validate and normalize one input into a new FamilyEvent with a server-made id. */
 export function normalizeEvent(input: FamilyEventInput, knownGroups: Set<string>): FamilyEvent {
   const kind = (input.kind ?? "") as EventKind;
   if (!EVENT_KINDS.includes(kind)) {
-    throw new ValidationError(`unknown event kind "${String(input.kind)}"`);
+    throw new ValidationError(`unknown event kind "${String(input.kind)}"`, {
+      key: "validation.eventKind",
+    });
   }
 
   const title = (input.title ?? "").trim();
-  if (!title) throw new ValidationError("title is required");
+  if (!title) throw new ValidationError("title is required", { key: "validation.titleRequired" });
 
-  const date = (input.date ?? "").trim();
-  if (!DATE_FULL.test(date)) {
-    throw new ValidationError(`invalid date "${date}" (use YYYY-MM-DD)`);
+  const date = validDate(input.date, "event");
+  if (!date) {
+    throw new ValidationError("date is required", { key: "validation.date.required" });
   }
 
   const groups = Array.isArray(input.groups) ? input.groups.filter(Boolean) : [];
-  if (!groups.length) throw new ValidationError("at least one group is required");
+  if (!groups.length) {
+    throw new ValidationError("at least one group is required", {
+      key: "validation.branchRequired",
+    });
+  }
   for (const group of groups) {
-    if (!knownGroups.has(group)) throw new ValidationError(`unknown group "${group}"`);
+    if (!knownGroups.has(group)) {
+      throw new ValidationError(`unknown group "${group}"`, { key: "validation.branchUnknown" });
+    }
   }
 
-  const id = input.id?.trim() || `${kind}-${slug(title)}-${crypto.randomUUID().slice(0, 8)}`;
+  const id = `${kind}-${slug(title)}-${crypto.randomUUID().slice(0, 8)}`;
 
   return { id, kind, title, date, groups, notes: (input.notes ?? "").trim() };
 }

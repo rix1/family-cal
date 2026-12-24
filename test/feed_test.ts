@@ -75,3 +75,19 @@ Deno.test("buildFeed holiday window scales with past/future years", async () => 
   // Only 2026 holidays in a single-year window: New Year's Day appears once.
   assertEquals((wide.match(/New Year's Day/g) ?? []).length, 1);
 });
+
+Deno.test("the ETag moves when the 29 February window does, at new year in Oslo", async () => {
+  const person = (born: string) => ({ ...TEST_PEOPLE[0], id: "kari", name: "Kari", born });
+  // An empty holiday window, so only the birthday can move the tag.
+  const at = (now: string) => ({ now: new Date(now), pastYears: 0, futureYears: -1 });
+  const before = at("2026-12-31T22:30:00Z");
+  const after = at("2026-12-31T23:30:00Z");
+
+  const leap = await memoryStore([person("2000-02-29")], TEST_GROUPS, []);
+  assert(!(await buildFeed(leap, before)).includes("UID:bday-kari.2037@"));
+  assertStringIncludes(await buildFeed(leap, after), "UID:bday-kari.2037@");
+  assert(await feedEtag(leap, before) !== await feedEtag(leap, after), "the tag must change");
+
+  const ordinary = await memoryStore([person("2000-02-28")], TEST_GROUPS, []);
+  assertEquals(await feedEtag(ordinary, before), await feedEtag(ordinary, after));
+});

@@ -1,14 +1,21 @@
 import { NEW_BRANCH_PREFIX, PERSONAL_AFFILIATION } from "@/lib/groups.ts";
 import { activeMention, insertMention, type MentionMatch } from "@/lib/mentions.ts";
-import { useNativeDatePicker } from "@/lib/native_dates.ts";
+import { DateField } from "@/components/DateField.tsx";
+import {
+  type DateEntry,
+  diedBeforeBorn,
+  osloTodayKey,
+  readDateEntry,
+  toDateEntry,
+} from "@/lib/dates.ts";
 import { t } from "@/lib/i18n.ts";
 import type { ViewGroup, ViewPerson } from "@/lib/view_data.ts";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 
 interface PersonDraft {
   name: string;
-  born: string;
-  died: string;
+  born: DateEntry;
+  died: DateEntry;
   affiliation: string;
   notes: string;
 }
@@ -44,9 +51,6 @@ interface AffiliationOption {
   kind: "branch" | "personal" | "new";
 }
 
-const birthDateValid = (value: string) => value === "" || /^\d{4}-\d{2}-\d{2}$/.test(value);
-const deathDateValid = (value: string) => value === "" || /^\d{4}-\d{2}-\d{2}$/.test(value);
-
 function toViewPerson(saved: {
   id: string;
   name: string;
@@ -81,15 +85,15 @@ export function PersonForm(
     .map(([key]) => key);
   const [draft, setDraft] = useState<PersonDraft>(() => ({
     name: person?.name ?? "",
-    born: person?.date ?? "",
-    died: person?.died ?? "",
+    born: toDateEntry(person?.date),
+    died: toDateEntry(person?.died),
     affiliation: person?.affiliation ?? branchKeys[0] ?? "",
     notes: person?.notes ?? "",
   }));
   const [menu, setMenu] = useState<MentionMenu | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const nativeDates = useNativeDatePicker();
+  const [triedSaving, setTriedSaving] = useState(false);
   const nameInput = useRef<HTMLInputElement | null>(null);
   const notesInput = useRef<HTMLTextAreaElement | null>(null);
 
@@ -190,22 +194,32 @@ export function PersonForm(
     });
   }
 
+  // The server checks the same rules again (`normalizePerson`).
+  const today = osloTodayKey();
+  const born = readDateEntry(draft.born, "birth", today);
+  const died = readDateEntry(draft.died, "death", today);
+  const bornError = born.problem ? t(`validation.date.${born.problem}`) : null;
+  const diedError = died.problem
+    ? t(`validation.date.${died.problem}`)
+    : !born.problem && diedBeforeBorn(born.value, died.value)
+    ? t("validation.date.beforeBirth")
+    : null;
+
   async function save() {
-    if (!draft.name.trim()) return setError(t("personForm.error.nameRequired"));
-    if (!birthDateValid(draft.born)) {
-      return setError(t("personForm.error.bornFormat"));
+    setTriedSaving(true);
+    setError("");
+    if (!draft.name.trim()) return setError(t("validation.nameRequired"));
+    if (bornError || diedError) {
+      document.getElementById(`person-form-${bornError ? "born" : "died"}-day`)?.focus();
+      return;
     }
-    if (!deathDateValid(draft.died)) {
-      return setError(t("personForm.error.diedFormat"));
-    }
-    if (!draft.affiliation) return setError(t("personForm.error.groupRequired"));
+    if (!draft.affiliation) return setError(t("validation.branchRequired"));
 
     setSaving(true);
-    setError("");
     const personInput = {
       name: draft.name,
-      born: draft.born || null,
-      died: draft.died || null,
+      born: born.value || null,
+      died: died.value || null,
       affiliation: draft.affiliation,
       notes: draft.notes,
     };
@@ -219,7 +233,12 @@ export function PersonForm(
       });
       const body = await response.json();
       if (!response.ok) {
-        setError(body.error || t("common.error.saveFailed", { status: response.status }));
+        // A 400 says in words what to correct; other statuses carry technical text.
+        setError(
+          response.status === 400 && body.error
+            ? body.error
+            : t("common.error.saveFailed", { status: response.status }),
+        );
         return;
       }
       onSaved(toViewPerson(body.person), body.group ?? undefined);
@@ -247,38 +266,23 @@ export function PersonForm(
           class="input"
         />
       </label>
-      {editing && (
-        <label class="grid gap-1.5 font-medium">
-          {t("personForm.id")}
-          <input
-            value={person!.id}
-            readOnly
-            class="input bg-inset font-mono text-ink-2"
-          />
-        </label>
-      )}
-      <div class="grid grid-cols-2 gap-3">
-        <label class="grid gap-1.5 font-medium">
-          {t("personForm.born")}
-          <input
-            type={nativeDates ? "date" : "text"}
-            value={draft.born}
-            onInput={(event) => setDraft({ ...draft, born: event.currentTarget.value })}
-            placeholder="YYYY-MM-DD"
-            class="input min-w-0"
-          />
-        </label>
-        <label class="grid gap-1.5 font-medium">
-          {t("personForm.died")}
-          <input
-            type={nativeDates ? "date" : "text"}
-            value={draft.died}
-            onInput={(event) => setDraft({ ...draft, died: event.currentTarget.value })}
-            placeholder="YYYY-MM-DD"
-            class="input min-w-0"
-          />
-        </label>
-      </div>
+      <DateField
+        id="person-form-born"
+        legend={t("personForm.born")}
+        entry={draft.born}
+        onChange={(entry) => setDraft({ ...draft, born: entry })}
+        hint={t("personForm.bornHint")}
+        error={bornError}
+        showError={triedSaving}
+      />
+      <DateField
+        id="person-form-died"
+        legend={t("personForm.died")}
+        entry={draft.died}
+        onChange={(entry) => setDraft({ ...draft, died: entry })}
+        error={diedError}
+        showError={triedSaving}
+      />
       <div class="relative grid gap-1.5 font-medium">
         <label for="person-form-affiliation">{t("personForm.group")}</label>
         <input

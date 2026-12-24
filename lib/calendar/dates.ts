@@ -1,12 +1,10 @@
+import { dateKey, osloTodayKey, splitDate } from "@/lib/dates.ts";
 import { dateLocale, t } from "@/lib/i18n.ts";
 
 export const dayMs = 86_400_000;
 
 export function toKey(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  return dateKey({ year: date.getFullYear(), month: date.getMonth() + 1, day: date.getDate() });
 }
 
 export function parseDate(key: string): Date {
@@ -14,28 +12,17 @@ export function parseDate(key: string): Date {
   return new Date(year, month - 1, day);
 }
 
-export function compareDateKeys(a: string, b: string): number {
-  const partsA = a.split("-").map(Number);
-  const partsB = b.split("-").map(Number);
-  const fullA = partsA.length === 3;
-  const fullB = partsB.length === 3;
-  const timeA = fullA
-    ? new Date(partsA[0], partsA[1] - 1, partsA[2]).getTime()
-    : new Date(9999, partsA[0] - 1, partsA[1]).getTime();
-  const timeB = fullB
-    ? new Date(partsB[0], partsB[1] - 1, partsB[2]).getTime()
-    : new Date(9999, partsB[0] - 1, partsB[1]).getTime();
-  return timeA - timeB;
+/**
+ * Oslo's calendar day as a `Date` at local midnight, for month arithmetic and
+ * formatting. A relative abroad sees the same "today" as everyone else.
+ */
+export function todayDate(now = new Date()): Date {
+  return parseDate(osloTodayKey(now));
 }
 
+/** Order by day of the year, ignoring the year (which may be missing). */
 export function compareMonthDayKeys(a: string, b: string): number {
-  const partsA = a.split("-").map(Number);
-  const partsB = b.split("-").map(Number);
-  const monthA = partsA.length === 3 ? partsA[1] : partsA[0];
-  const dayA = partsA.length === 3 ? partsA[2] : partsA[1];
-  const monthB = partsB.length === 3 ? partsB[1] : partsB[0];
-  const dayB = partsB.length === 3 ? partsB[2] : partsB[1];
-  return monthA - monthB || dayA - dayB;
+  return a.slice(-5).localeCompare(b.slice(-5));
 }
 
 export function addDays(date: Date, days: number): Date {
@@ -91,21 +78,22 @@ export function shortDate(date: string): string {
   );
 }
 
-/** Render a stored date for reading; tolerates legacy year-less MM-DD values. */
+/** Render a stored date for reading: "15. januar 2026", or "15. januar" without a year. */
 export function formatPersonDate(value: string | null | undefined): string {
   // "Unknown" is a stored data sentinel — compare literally, translate only the display.
   if (!value || value === "Unknown") return t("common.unknown");
-  const parts = value.split("-").map(Number);
-  if (parts.length === 3) {
-    const [year, month, day] = parts;
-    return fullDateFormat().format(new Date(year, month - 1, day));
-  }
-  const [month, day] = parts;
-  return dayMonthFormat().format(new Date(2000, month - 1, day));
+  const parts = splitDate(value);
+  if (!parts) return value; // impossible date from old data: show it, so it gets fixed
+  const { year, month, day } = parts;
+  return year === null
+    ? dayMonthFormat().format(new Date(2000, month - 1, day))
+    : fullDateFormat().format(new Date(year, month - 1, day));
 }
 
 export function formatTableDate(value: string): string {
-  return value.length === 10 ? tableDateFormat().format(parseDate(value)) : formatPersonDate(value);
+  return splitDate(value)?.year != null
+    ? tableDateFormat().format(parseDate(value))
+    : formatPersonDate(value);
 }
 
 /** "i dag" / "om 3 dager" / "for 2 dager siden" relative to `todayKey`. */

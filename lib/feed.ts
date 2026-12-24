@@ -1,7 +1,14 @@
 import type { Store } from "./store.ts";
 import type { CalEvent, Viewer } from "./model.ts";
+import { osloToday } from "./dates.ts";
 import { toICalendar } from "./ical.ts";
-import { birthdayEvents, holidayEvents, memorialEvents, occasionEvents } from "./events.ts";
+import {
+  birthdayEvents,
+  holidayEvents,
+  leapDayWindow,
+  memorialEvents,
+  occasionEvents,
+} from "./events.ts";
 
 export interface FeedOptions {
   calName?: string;
@@ -32,7 +39,8 @@ async function assembleFeed(
   opts: FeedOptions,
 ): Promise<{ calName: string; events: CalEvent[] }> {
   const now = opts.now ?? new Date();
-  const year = now.getUTCFullYear();
+  const { year } = osloToday(now);
+  const leapDays = leapDayWindow(now);
   const startYear = year - (opts.pastYears ?? 1);
   const endYear = year + (opts.futureYears ?? 3);
 
@@ -48,9 +56,9 @@ async function assembleFeed(
   }
 
   const events = [
-    ...birthdayEvents(people),
-    ...memorialEvents(people),
-    ...occasionEvents(occasions),
+    ...birthdayEvents(people, leapDays),
+    ...memorialEvents(people, leapDays),
+    ...occasionEvents(occasions, leapDays),
     ...holidayEvents(startYear, endYear),
   ];
 

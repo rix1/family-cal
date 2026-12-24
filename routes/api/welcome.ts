@@ -1,7 +1,7 @@
 import { getStore } from "@/lib/db.ts";
 import { json } from "@/lib/http.ts";
 import { setNewsletterPreference } from "@/lib/newsletter.ts";
-import { ValidationError } from "@/lib/people.ts";
+import { ValidationError, validationMessage } from "@/lib/people.ts";
 import { sessionViewer } from "@/lib/viewer_auth.ts";
 import { define } from "@/utils.ts";
 
@@ -28,7 +28,9 @@ export const handler = define.handlers({
       try {
         await setNewsletterPreference(store, viewer);
       } catch (err) {
-        if (err instanceof ValidationError) return json({ error: err.message }, 400);
+        if (err instanceof ValidationError) {
+          return json({ error: validationMessage(err, ctx.state.locale) }, 400);
+        }
         throw err;
       }
       return json({ subscribed: true });

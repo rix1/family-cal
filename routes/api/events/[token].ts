@@ -2,7 +2,7 @@ import { getStore } from "@/lib/db.ts";
 import { addEvent, type FamilyEventInput } from "@/lib/family_events.ts";
 import { json } from "@/lib/http.ts";
 import { viewerIsActive } from "@/lib/model.ts";
-import { ValidationError } from "@/lib/people.ts";
+import { ValidationError, validationMessage } from "@/lib/people.ts";
 import { define } from "@/utils.ts";
 
 export const handler = define.handlers({
@@ -22,7 +22,9 @@ export const handler = define.handlers({
     try {
       return json({ event: await addEvent(store, payload.event ?? {}, viewer.name) });
     } catch (err) {
-      if (err instanceof ValidationError) return json({ error: err.message }, 400);
+      if (err instanceof ValidationError) {
+        return json({ error: validationMessage(err, ctx.state.locale) }, 400);
+      }
       throw err;
     }
   },

@@ -6,7 +6,7 @@
  */
 
 import { render } from "@deno/gfm";
-import { pad2, splitDate } from "./dates.ts";
+import { observedDay, pad2, splitDate } from "./dates.ts";
 import type { EmailMessage, EmailSender } from "./email.ts";
 import { fillNewsletterEmail } from "./newsletter_email.ts";
 import type { IntroWriter, WriteEvent } from "./intro_writer.ts";
@@ -22,6 +22,8 @@ import {
 import { ValidationError } from "./people.ts";
 import type { Store } from "./store.ts";
 
+export { osloToday } from "./dates.ts";
+
 // --- Email ---
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -29,30 +31,17 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export function normalizeEmail(value: unknown): string {
   const email = typeof value === "string" ? value.trim().toLowerCase() : "";
   if (!EMAIL.test(email)) {
-    throw new ValidationError(`invalid email "${String(value)}"`);
+    throw new ValidationError(`invalid email "${String(value)}"`, { key: "validation.email" });
   }
   return email;
 }
 
-// --- Months in the Europe/Oslo timezone ---
+// --- Months ---
 
 export interface MonthRef {
   year: number;
   /** 1–12. */
   month: number;
-}
-
-const osloFormatter = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "Europe/Oslo",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-});
-
-/** Calendar date in Europe/Oslo for an instant (en-CA formats as YYYY-MM-DD). */
-export function osloToday(now = new Date()): { year: number; month: number; day: number } {
-  const [year, month, day] = osloFormatter.format(now).split("-").map(Number);
-  return { year, month, day };
 }
 
 export function monthKey(ref: MonthRef): string {
@@ -119,8 +108,9 @@ export function draftRecipients(viewers: Viewer[], draft: NewsletterDraft): View
 export interface MonthBirthday {
   personId: string;
   name: string;
+  /** The day it is celebrated this year (`observedDay`). */
   day: number;
-  /** The age turned this year, when the birth year is known. */
+  /** The age turned this year; null for a newborn or when the birth year is unknown. */
   age: number | null;
   deceased: boolean;
 }
@@ -147,11 +137,12 @@ export function birthdaysForMonth(
     const parts = splitDate(person.born);
     if (!parts || parts.month !== month.month) continue;
     const age = parts.year !== null ? month.year - parts.year : null;
+    if (age !== null && age < 0) continue;
     out.push({
       personId: person.id,
       name: person.name,
-      day: parts.day,
-      age: age !== null && age >= 0 ? age : null,
+      day: observedDay(parts, month.year),
+      age: age || null,
       deceased: Boolean(person.died),
     });
   }
@@ -163,6 +154,7 @@ export function birthdaysForMonth(
 export interface MonthRemembrance {
   personId: string;
   name: string;
+  /** With `year`, the date of death itself, so 29 February stays 29 February. */
   day: number;
   year: number;
   yearsSince: number;

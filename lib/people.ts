@@ -1,12 +1,33 @@
 import type { Person } from "./model.ts";
-import { slug } from "./dates.ts";
+import { type DateKind, dateProblem, diedBeforeBorn, osloTodayKey, slug } from "./dates.ts";
+import { type Locale, translate } from "./i18n.ts";
 import type { Store } from "./store.ts";
 
-const DATE_FULL = /^\d{4}-\d{2}-\d{2}$/;
+export interface ValidationErrorOptions extends ErrorOptions {
+  /** Translation key for what a member should read. The message itself is for logs and admins. */
+  key?: string;
+  params?: Record<string, string | number>;
+}
 
-export class ValidationError extends Error {}
+/** Input the user can correct. Member-facing routes show `validationMessage(error, locale)`. */
+export class ValidationError extends Error {
+  readonly key?: string;
+  readonly params?: Record<string, string | number>;
+
+  constructor(message: string, { key, params, ...options }: ValidationErrorOptions = {}) {
+    super(message, options);
+    this.key = key;
+    this.params = params;
+  }
+}
+
+/** The error in the reader's language; a general sentence when it has no wording of its own. */
+export function validationMessage(error: ValidationError, locale: Locale): string {
+  return translate(locale, error.key ?? "validation.generic", error.params);
+}
 
 export interface PersonInput {
+  /** Only matched against existing people in a bulk save; new people always get a server-made id. */
   id?: string;
   name?: string;
   born?: string | null;
@@ -15,39 +36,56 @@ export interface PersonInput {
   notes?: string;
 }
 
-function normBirth(value: unknown): string | null {
-  if (value == null || value === "") return null;
-  if (typeof value !== "string" || !DATE_FULL.test(value)) {
-    throw new ValidationError(`invalid date "${String(value)}" (use YYYY-MM-DD or empty)`);
+/** A checked date, or null when empty. Throws with a localized reason. */
+export function validDate(value: unknown, kind: DateKind, today = osloTodayKey()): string | null {
+  const date = typeof value === "string" ? value.trim() : value;
+  if (date == null || date === "") return null;
+  const problem = typeof date === "string" ? dateProblem(date, kind, today) : "incomplete";
+  if (problem) {
+    throw new ValidationError(`invalid ${kind} date "${String(value)}" (${problem})`, {
+      key: `validation.date.${problem}`,
+    });
   }
-  return value;
+  return date as string;
 }
 
-function normDeath(value: unknown): string | null {
-  if (value == null || value === "") return null;
-  if (typeof value !== "string" || !DATE_FULL.test(value)) {
-    throw new ValidationError(`invalid death date "${String(value)}" (use YYYY-MM-DD or empty)`);
-  }
-  return value;
-}
-
-/** Validate and normalize one input into a Person, assigning an id if missing. */
-export function normalizePerson(input: PersonInput, knownGroups: Set<string>): Person {
+/**
+ * Validate and normalize one input into a Person. The id is the caller's to
+ * decide: an existing person's, or a fresh one by default. `input.id` is ignored.
+ */
+export function normalizePerson(
+  input: PersonInput,
+  knownGroups: Set<string>,
+  id?: string,
+): Person {
   const name = (input.name ?? "").trim();
-  if (!name) throw new ValidationError("name is required");
+  if (!name) throw new ValidationError("name is required", { key: "validation.nameRequired" });
 
   const affiliation = (input.affiliation ?? "").trim();
-  if (!affiliation) throw new ValidationError(`${name} needs a group affiliation`);
-  if (!knownGroups.has(affiliation)) {
-    throw new ValidationError(`unknown group "${affiliation}" for ${name}`);
+  if (!affiliation) {
+    throw new ValidationError(`${name} needs a group affiliation`, {
+      key: "validation.branchRequired",
+    });
   }
-  const id = input.id?.trim() || `${slug(name)}-${crypto.randomUUID().slice(0, 8)}`;
+  if (!knownGroups.has(affiliation)) {
+    throw new ValidationError(`unknown group "${affiliation}" for ${name}`, {
+      key: "validation.branchUnknown",
+    });
+  }
+
+  const born = validDate(input.born, "birth");
+  const died = validDate(input.died, "death");
+  if (diedBeforeBorn(born, died)) {
+    throw new ValidationError(`${name} died before being born`, {
+      key: "validation.date.beforeBirth",
+    });
+  }
 
   return {
-    id,
+    id: id ?? `${slug(name)}-${crypto.randomUUID().slice(0, 8)}`,
     name,
-    born: normBirth(input.born),
-    died: normDeath(input.died),
+    born,
+    died,
     affiliation,
     notes: (input.notes ?? "").trim(),
   };
@@ -65,7 +103,15 @@ export async function applyPeople(
   if (!Array.isArray(inputs)) throw new ValidationError("expected an array of people");
 
   const knownGroups = new Set((await store.listGroups()).map((g) => g.key));
-  const next = inputs.map((i) => normalizePerson(i, knownGroups));
+  const current = await store.listPeople();
+  const currentById = new Map(current.map((p) => [p.id, p]));
+  const next = inputs.map((input) =>
+    normalizePerson(
+      input,
+      knownGroups,
+      input.id && currentById.has(input.id) ? input.id : undefined,
+    )
+  );
 
   const ids = new Set<string>();
   for (const p of next) {
@@ -73,8 +119,6 @@ export async function applyPeople(
     ids.add(p.id);
   }
 
-  const current = await store.listPeople();
-  const currentById = new Map(current.map((p) => [p.id, p]));
   const at = new Date().toISOString();
 
   for (const p of current) {
@@ -127,7 +171,6 @@ export async function addPerson(
 ): Promise<Person> {
   const knownGroups = new Set((await store.listGroups()).map((group) => group.key));
   const next = normalizePerson(input, knownGroups);
-  if (await store.getPerson(next.id)) throw new ValidationError(`duplicate id "${next.id}"`);
   await store.upsertPerson(next);
   await store.appendAudit({
     at: new Date().toISOString(),
@@ -148,10 +191,12 @@ export async function updatePerson(
   actor: string,
 ): Promise<Person> {
   const current = await store.getPerson(id);
-  if (!current) throw new ValidationError("person not found");
+  if (!current) {
+    throw new ValidationError("person not found", { key: "validation.personNotFound" });
+  }
 
   const knownGroups = new Set((await store.listGroups()).map((group) => group.key));
-  const next = normalizePerson({ ...input, id }, knownGroups);
+  const next = normalizePerson(input, knownGroups, id);
   await store.upsertPerson(next);
   if (JSON.stringify(current) !== JSON.stringify(next)) {
     await store.appendAudit({

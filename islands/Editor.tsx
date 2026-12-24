@@ -1,4 +1,5 @@
 import type { GroupInfo, Person } from "@/lib/model.ts";
+import { type DateKind, dateProblem, osloTodayKey } from "@/lib/dates.ts";
 import { activeMention, insertMention, type MentionMatch } from "@/lib/mentions.ts";
 import { useEffect, useRef, useState } from "preact/hooks";
 
@@ -28,8 +29,9 @@ interface MentionMenu {
 }
 
 const storageKey = "family-calendar-editor-draft";
-const birthDateValid = (v: string) => v === "" || /^\d{4}-\d{2}-\d{2}$/.test(v);
-const deathDateValid = (v: string) => v === "" || /^\d{4}-\d{2}-\d{2}$/.test(v);
+const dateValid = (v: string, kind: DateKind) => !v || !dateProblem(v, kind, osloTodayKey());
+const birthDateValid = (v: string) => dateValid(v, "birth");
+const deathDateValid = (v: string) => dateValid(v, "death");
 
 function toRow(p: Person, fallbackGroup = ""): Row {
   return {
@@ -558,7 +560,9 @@ export function Editor({
       </section>
 
       <p class="mt-3 text-sm text-ink-3">
-        Born and Died take a full <code>YYYY-MM-DD</code> date or blank. Type <code>@</code>{" "}
+        Born takes <code>YYYY-MM-DD</code>, or <code>MM-DD</code>{" "}
+        when the year is unknown. Died takes a full date. Both may be blank. Type <code>@</code>
+        {" "}
         in notes to link another person.
       </p>
 

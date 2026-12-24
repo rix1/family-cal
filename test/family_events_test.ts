@@ -1,9 +1,10 @@
-import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
+import { osloToday } from "@/lib/dates.ts";
 import { addEvent, normalizeEvent } from "@/lib/family_events.ts";
 import { occasionEvents } from "@/lib/events.ts";
 import { ValidationError } from "@/lib/people.ts";
 import type { FamilyEvent, Person } from "@/lib/model.ts";
 import { calendarViewData } from "@/lib/view_data.ts";
+import { assert, assertEquals, assertRejects } from "./asserts.ts";
 import { memoryStore } from "./fixtures.ts";
 
 const people: Person[] = [
@@ -28,44 +29,29 @@ Deno.test("normalizeEvent validates and assigns an id", () => {
   assertEquals(event.groups, ["no", "dk"]);
   assert(event.id.startsWith("wedding-bryllupsdag-"));
 
-  assertThrows(
-    () => normalizeEvent({ kind: "party", title: "x", date: "01-01", groups: ["no"] }, knownGroups),
-    ValidationError,
-  );
-  // Year-less MM-DD dates are no longer accepted.
-  assertThrows(
-    () =>
-      normalizeEvent({ kind: "wedding", title: "x", date: "06-27", groups: ["no"] }, knownGroups),
-    ValidationError,
-  );
-  assertThrows(
-    () =>
-      normalizeEvent(
-        { kind: "wedding", title: "", date: "2018-08-04", groups: ["no"] },
-        knownGroups,
-      ),
-    ValidationError,
-  );
-  assertThrows(
-    () =>
-      normalizeEvent(
-        { kind: "wedding", title: "x", date: "2018-8-4", groups: ["no"] },
-        knownGroups,
-      ),
-    ValidationError,
-  );
-  assertThrows(
-    () =>
-      normalizeEvent({ kind: "wedding", title: "x", date: "2018-08-04", groups: [] }, knownGroups),
-    ValidationError,
-  );
-  assertThrows(
-    () =>
-      normalizeEvent(
-        { kind: "wedding", title: "x", date: "2018-08-04", groups: ["nope"] },
-        knownGroups,
-      ),
-    ValidationError,
+  const valid = { kind: "wedding", title: "x", date: "2018-08-04", groups: ["no"] };
+  const problemWith = (input: Record<string, unknown>) => {
+    try {
+      normalizeEvent({ ...valid, ...input }, knownGroups);
+    } catch (error) {
+      if (error instanceof ValidationError) return error.key;
+      throw error;
+    }
+  };
+  assertEquals(problemWith({}), undefined);
+  assertEquals(problemWith({ kind: "party" }), "validation.eventKind");
+  assertEquals(problemWith({ title: "" }), "validation.titleRequired");
+  assertEquals(problemWith({ groups: [] }), "validation.branchRequired");
+  assertEquals(problemWith({ groups: ["nope"] }), "validation.branchUnknown");
+  assertEquals(problemWith({ date: "" }), "validation.date.required");
+  assertEquals(problemWith({ date: "06-27" }), "validation.date.yearMissing");
+  assertEquals(problemWith({ date: "2018-8-4" }), "validation.date.incomplete");
+  assertEquals(problemWith({ date: "2018-02-30" }), "validation.date.unreal");
+  // A wedding can be planned, but not a lifetime ahead.
+  assertEquals(problemWith({ date: `${osloToday().year + 1}-06-01` }), undefined);
+  assertEquals(
+    problemWith({ date: `${osloToday().year + 80}-06-01` }),
+    "validation.date.yearRange",
   );
 });
 
@@ -122,7 +108,15 @@ Deno.test("addEvent validates, stores and audits a new event", async () => {
   );
   const event = await addEvent(
     store,
-    { kind: "wedding", title: "Bryllup", date: "1998-06-04", groups: ["no"], notes: "@solveig" },
+    {
+      // Not part of the input type, and ignored when a client sends it anyway.
+      ...{ id: "my-own-id" },
+      kind: "wedding",
+      title: "Bryllup",
+      date: "1998-06-04",
+      groups: ["no"],
+      notes: "@solveig",
+    },
     "Editor",
   );
   assert(event.id.startsWith("wedding-bryllup-"));

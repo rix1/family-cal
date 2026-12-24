@@ -137,9 +137,9 @@ const entryOf = (entries: FeedEntry[], text: string) => {
 
 async function story(
   server: Server,
+  findings: Findings,
   { adminLink, unsubscribe }: Awaited<ReturnType<typeof prepare>>,
-): Promise<Findings> {
-  const findings = new Findings();
+): Promise<void> {
   const device = (name: string) => new Browser(name, server, findings);
 
   // --- Getting in ---
@@ -397,7 +397,6 @@ async function story(
       if (!opened) findings.faults.add(`${route.file} was never opened. Is there a link to it?`);
     }
   });
-  return findings;
 }
 
 /** Every page in `routes`, with the addresses it answers. */
@@ -422,10 +421,16 @@ await runScript(async () => {
     throw new Error("The one thing to choose is the folder with the build, _fresh unless given.");
   }
   await withServer(build, prepare, async (server, prepared) => {
-    const findings = await story(server, prepared);
-    const faults = [...findings.faults];
+    const findings = new Findings();
+    const stopped: string[] = [];
+    try {
+      await story(server, findings, prepared);
+    } catch (error) {
+      stopped.push(error instanceof Error ? error.message : String(error));
+    }
+    const faults = [...stopped, ...findings.faults];
     if (server.log()) faults.push(`The server wrote in its log:\n${server.log()}`);
-    if (faults.length) throw new Error(`\nFaults:\n${faults.join("\n")}`);
+    if (faults.length) throw new Error(`\n${faults.join("\n")}`);
     console.log(`All well: ${findings.opened.size} pages and ${findings.files.size} files.`);
   });
 });

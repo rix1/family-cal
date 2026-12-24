@@ -1,6 +1,6 @@
 import { EventForm } from "@/islands/EventForm.tsx";
 import { PersonForm, type SavedGroup } from "@/islands/PersonForm.tsx";
-import { type AddChoice, AddChooser } from "@/components/calendar/AddChooser.tsx";
+import { AddChooser } from "@/components/calendar/AddChooser.tsx";
 import { groupBadgeClass } from "@/lib/group_colors.ts";
 import { t } from "@/lib/i18n.ts";
 import type { ViewEvent, ViewGroup, ViewPerson } from "@/lib/view_data.ts";
@@ -10,25 +10,19 @@ import { relativeLabel } from "@/lib/calendar/dates.ts";
 import type { PersonDetail } from "@/lib/calendar/people.ts";
 import { LinkedNotes, PersonDate, plainNotes } from "@/components/calendar/text.tsx";
 import { useFocusTrap } from "@/components/useFocusTrap.ts";
+import type { SheetView } from "@/components/calendar/useSheet.ts";
 import { useSwipeDismiss } from "@/components/calendar/useSwipeDismiss.ts";
 
 /**
  * The slide-over that shows a person's details and doubles as the add/edit
- * form: `editing` swaps the body in place for the selected person, `adding` /
- * `addingEvent` open it empty, and `choosing` shows the person-or-event
- * chooser step first. The open/closing animation state stays in the Calendar
- * island, which owns the timers and focus management.
+ * form: `view` says which, and changing it swaps the body in place. The
+ * open/closing state lives with `useSheet` in the Calendar island.
  */
 export function PersonSheet({
+  view,
   open,
   closing,
-  person,
   detail,
-  adding,
-  addingEvent,
-  choosing,
-  addChoice,
-  editing,
   groups,
   people,
   personalKey,
@@ -37,26 +31,18 @@ export function PersonSheet({
   editUrl,
   todayKey,
   personLookup,
-  onOpenPerson,
+  onView,
   onClose,
-  onEditPerson,
   onPersonSaved,
   onEventSaved,
-  onCancelForm,
   onShowInTimeline,
-  onAddChoice,
-  onContinueAdd,
   closeButtonRef,
 }: {
+  view: SheetView;
   open: boolean;
   closing: boolean;
-  person: ViewPerson | null;
+  /** Derived facts about the person shown; null while adding. */
   detail: PersonDetail | null;
-  adding: boolean;
-  addingEvent: boolean;
-  choosing: boolean;
-  addChoice: AddChoice;
-  editing: boolean;
   groups: Record<string, ViewGroup>;
   people: ViewPerson[];
   personalKey: string | null;
@@ -66,18 +52,16 @@ export function PersonSheet({
   todayKey: string;
   /** Roster keyed by lowercased person id, for resolving @-mentions. */
   personLookup: Map<string, ViewPerson>;
-  onOpenPerson: (person: ViewPerson) => void;
+  onView: (view: SheetView) => void;
   onClose: () => void;
-  onEditPerson: () => void;
   onPersonSaved: (saved: ViewPerson, newGroup?: SavedGroup) => void;
   onEventSaved: (saved: ViewEvent) => void;
-  onCancelForm: () => void;
   onShowInTimeline: (person: ViewPerson) => void;
-  onAddChoice: (choice: AddChoice) => void;
-  onContinueAdd: () => void;
   closeButtonRef: Ref<HTMLButtonElement>;
 }) {
+  const person = "person" in view ? view.person : null;
   const group = person ? groups[person.affiliation] : undefined;
+  const onOpenPerson = (next: ViewPerson) => onView({ kind: "person", person: next });
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const sheetRef = useRef<HTMLElement | null>(null);
   const titleRef = useRef<HTMLHeadingElement | null>(null);
@@ -87,19 +71,20 @@ export function PersonSheet({
   // Swapping the body (chooser to form, one person to another) removes the
   // control that had focus. Start the new content from its title instead of
   // dropping the reader back at the top of the page behind.
-  const view = choosing
-    ? "choose"
-    : addingEvent
-    ? "add-event"
-    : adding
-    ? "add-person"
-    : `${editing ? "edit" : "show"}-${person?.id}`;
   useEffect(() => {
     const sheet = sheetRef.current;
     if (!open || !sheet) return;
     sheet.scrollTop = 0;
     if (!sheet.contains(document.activeElement)) titleRef.current?.focus();
-  }, [view]);
+  }, [view.kind, person?.id]);
+
+  const heading = {
+    person: { kicker: t("calendar.person"), title: person?.name },
+    edit: { kicker: t("calendar.editPerson"), title: person?.name },
+    choose: { kicker: t("addChooser.kicker"), title: t("addChooser.title") },
+    "add-person": { kicker: t("personForm.add"), title: t("calendar.newPerson") },
+    "add-event": { kicker: t("eventForm.submit"), title: t("calendar.newEvent") },
+  }[view.kind];
 
   return (
     <div
@@ -122,32 +107,16 @@ export function PersonSheet({
         <div class="mx-auto mb-4 h-1 w-10 rounded-full bg-line-2 sm:hidden" />
         <div class="flex items-start justify-between gap-4">
           <div class="min-w-0">
-            <p class="kicker">
-              {choosing
-                ? t("addChooser.kicker")
-                : addingEvent
-                ? t("eventForm.submit")
-                : adding
-                ? t("personForm.add")
-                : editing
-                ? t("calendar.editPerson")
-                : t("calendar.person")}
-            </p>
+            <p class="kicker">{heading.kicker}</p>
             <h2
               ref={titleRef}
               id="person-detail-title"
               tabIndex={-1}
               class="mt-1 text-xl font-semibold tracking-tight outline-none"
             >
-              {choosing
-                ? t("addChooser.title")
-                : addingEvent
-                ? t("calendar.newEvent")
-                : adding
-                ? t("calendar.newPerson")
-                : person?.name}
+              {heading.title}
             </h2>
-            {!adding && !addingEvent && !editing && group && (
+            {view.kind === "person" && group && (
               <span class={`badge mt-1.5 ${groupBadgeClass(group.color)}`}>
                 {group.label}
               </span>
@@ -174,36 +143,36 @@ export function PersonSheet({
           </button>
         </div>
 
-        {choosing
+        {view.kind === "choose"
           ? (
             <AddChooser
-              canPerson={Boolean(saveUrl)}
-              canEvent={Boolean(eventsSaveUrl)}
-              choice={addChoice}
-              onChoice={onAddChoice}
-              onContinue={onContinueAdd}
+              choices={[
+                ...(saveUrl ? ["person" as const] : []),
+                ...(eventsSaveUrl ? ["event" as const] : []),
+              ]}
+              onChoose={(choice) => onView({ kind: `add-${choice}` })}
             />
           )
-          : addingEvent && eventsSaveUrl
+          : view.kind === "add-event" && eventsSaveUrl
           ? (
             <EventForm
               groups={groups}
               people={people}
               saveUrl={eventsSaveUrl}
               onSaved={onEventSaved}
-              onCancel={onCancelForm}
+              onCancel={() => onView({ kind: "choose" })}
             />
           )
-          : (editing || adding) && saveUrl
+          : (view.kind === "edit" || view.kind === "add-person") && saveUrl
           ? (
             <PersonForm
-              person={adding ? null : person}
+              person={person}
               groups={groups}
               personalKey={personalKey}
               people={people}
               saveUrl={saveUrl}
               onSaved={onPersonSaved}
-              onCancel={onCancelForm}
+              onCancel={() => onView(person ? { kind: "person", person } : { kind: "choose" })}
             />
           )
           : person && detail
@@ -320,7 +289,7 @@ export function PersonSheet({
                     <button
                       type="button"
                       class="btn btn-ghost w-full"
-                      onClick={onEditPerson}
+                      onClick={() => onView({ kind: "edit", person })}
                     >
                       {t("calendar.editPerson")}
                     </button>

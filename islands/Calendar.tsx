@@ -1,47 +1,35 @@
 import { AppHeader, MenuIcon } from "@/components/AppHeader.tsx";
 import type { SavedGroup } from "@/islands/PersonForm.tsx";
-import { localizedMonthNames, nextOccurrence, occurrenceInYear } from "@/lib/dates.ts";
+import { nextOccurrence, osloTodayKey } from "@/lib/dates.ts";
 import { retainAvailable, toggleSelection } from "@/lib/filter_selection.ts";
-import { dateLocale, t } from "@/lib/i18n.ts";
+import { t } from "@/lib/i18n.ts";
 import type { CalendarViewData, ViewEvent, ViewPerson } from "@/lib/view_data.ts";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import {
-  addDays,
-  firstOfMonthOffset,
-  longDateFormat,
-  monthFormat,
-  todayDate,
-  toKey,
-} from "@/lib/calendar/dates.ts";
-import { ageOn, hasYear, personDetail } from "@/lib/calendar/people.ts";
-import {
-  type BirthdayEvent,
-  buildRawEvents,
-  buildTableRows,
-  type CalendarEvent,
-  filterEvents,
-  sortTableRows,
-  type TableSort,
-  type TableSortKey,
-} from "@/lib/calendar/events.ts";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { addDays, firstOfMonthOffset, parseDate, toKey } from "@/lib/calendar/dates.ts";
+import { missingBirthdays, recentBirthdays, upcomingBirthdays } from "@/lib/calendar/birthdays.ts";
+import { buildRawEvents, filterEvents } from "@/lib/calendar/events.ts";
 import { typeLabel } from "@/lib/calendar/labels.ts";
-import { FilterDropdown } from "@/components/calendar/FilterDropdown.tsx";
-import {
-  CheckIcon,
-  DiceIcon,
-  ListIcon,
-  SlidersIcon,
-  TableIcon,
-  TypeIcon,
-} from "@/components/calendar/icons.tsx";
-import { type AddChoice } from "@/components/calendar/AddChooser.tsx";
+import { personDetail } from "@/lib/calendar/people.ts";
+import { searchEvents, searchPeople } from "@/lib/calendar/search.ts";
+import { timelineMonths } from "@/lib/calendar/timeline.ts";
+import { ActionBar } from "@/components/calendar/ActionBar.tsx";
+import { MissingBirthdays, QuizLink, RecentlyCelebrated } from "@/components/calendar/Extras.tsx";
+import { FindBar, type ListView } from "@/components/calendar/FindBar.tsx";
+import { GettingStarted } from "@/components/calendar/GettingStarted.tsx";
+import { PlusIcon, SearchIcon } from "@/components/calendar/icons.tsx";
+import { PeopleList, SearchResults } from "@/components/calendar/PeopleList.tsx";
 import { PersonSheet } from "@/components/calendar/PersonSheet.tsx";
-import { CalendarTable } from "@/components/calendar/table.tsx";
-import { DayGroup, SummaryCard, type TimelineContext } from "@/components/calendar/timeline.tsx";
-import { weekCells, YearHeatmap } from "@/components/calendar/YearHeatmap.tsx";
+import { Timeline } from "@/components/calendar/timeline.tsx";
+import { ComingUp, Today, TODAY_HEADING_ID } from "@/components/calendar/Today.tsx";
+import { useSheet } from "@/components/calendar/useSheet.ts";
+import { useTimelineWindow } from "@/components/calendar/useTimelineWindow.ts";
 
-const monthBatchSize = 12;
-const maxPastMonths = 120;
+const UPCOMING_COUNT = 6;
+const RECENT_COUNT = 4;
+const RECENT_DAYS = 60;
+
+/** "Gått bort" is opt-in, so the calendar is about celebrating by default. */
+const shownByDefault = (type: string) => type !== "memorial";
 
 interface CalendarProps extends CalendarViewData {
   viewerName: string;
@@ -60,6 +48,12 @@ interface CalendarProps extends CalendarViewData {
   checklistDismissed?: boolean;
 }
 
+/**
+ * The front page. Top to bottom: today, the next birthdays, search and filter,
+ * and the timeline; everything else comes after, or beside it on a wide screen.
+ * Today and the next birthdays always cover everyone you follow. Search does
+ * too; the filter only narrows the timeline and the list of people.
+ */
 export function Calendar({
   viewerName,
   groups: initialGroups,
@@ -82,179 +76,88 @@ export function Calendar({
   const [followedGroups, setFollowedGroups] = useState(initialFollowedGroups);
   const [personalKey, setPersonalKey] = useState(initialPersonalKey);
   const [people, setPeople] = useState(initialPeople);
-  const [checklistDismissed, setChecklistDismissed] = useState(initialChecklistDismissed);
   const [occasions, setOccasions] = useState(initialOccasions);
+  const [checklistDismissed, setChecklistDismissed] = useState(initialChecklistDismissed);
   const [query, setQuery] = useState("");
-  const allTypes = useMemo(
-    () =>
-      Array.from(
-        new Set([
-          ...people.map((p) => p.type || "birthday"),
-          ...(people.some((person) => person.died) ? ["memorial"] : []),
-          ...occasions.map((occasion) => occasion.kind),
-          "holiday",
-        ]),
-      ),
-    [people, occasions],
-  );
-  // Only the groups you follow have data; default the filter to them.
-  const [activeGroups, setActiveGroups] = useState<Set<string>>(
-    () => new Set(followedGroups),
-  );
-  const followed = useMemo(() => new Set(followedGroups), [followedGroups]);
-  // "Gått bort" (the memorial key) is opt-in: it gates remembrance days
-  // and the birthdays of those who have passed, so the default view stays
-  // celebratory. The show-dropdown toggles it back on.
-  const [activeTypes, setActiveTypes] = useState<Set<string>>(
-    () => new Set(allTypes.filter((type) => type !== "memorial")),
-  );
-  const [firstMonthOffset, setFirstMonthOffset] = useState(0);
-  const [renderedMonthCount, setRenderedMonthCount] = useState(24);
-  const [viewMode, setViewMode] = useState<"timeline" | "table">("timeline");
-  const [tableSort, setTableSort] = useState<TableSort>({
-    key: "age",
-    dir: -1,
-  });
+  const [listView, setListView] = useState<ListView>("calendar");
   const [toast, setToast] = useState("");
-  const [showTodayFab, setShowTodayFab] = useState(false);
-  const [selectedPerson, setSelectedPerson] = useState<ViewPerson | null>(null);
-  const [personClosing, setPersonClosing] = useState(false);
-  const [personOpen, setPersonOpen] = useState(false);
-  // The detail slide-over doubles as the add/edit form: `editing` swaps its body
-  // in place for the selected person, `adding` opens it for a brand-new person.
-  // The add flow starts on a chooser step (`choosingAdd`) that picks between
-  // the person and event forms; continuing swaps the body in place.
-  const [editing, setEditing] = useState(false);
-  const [adding, setAdding] = useState(false);
-  const [addingEvent, setAddingEvent] = useState(false);
-  const [choosingAdd, setChoosingAdd] = useState(false);
-  const [addChoice, setAddChoice] = useState<AddChoice>("person");
-  const closePersonButton = useRef<HTMLButtonElement | null>(null);
-  const personTrigger = useRef<HTMLElement | null>(null);
-  const pendingScrollToPerson = useRef<ViewPerson | null>(null);
-  const restoreScroll = useRef<{ y: number; height: number } | null>(null);
-  const closePersonTimer = useRef<number | null>(null);
+  const searchInput = useRef<HTMLInputElement | null>(null);
+  const sheet = useSheet();
+  const timeline = useTimelineWindow();
 
-  const today = useMemo(() => todayDate(), []);
-  const todayKey = toKey(today);
+  // Phones keep a page open for days. Coming back to it on a new day must not
+  // show yesterday as today. The day is Oslo's, on the server and in the browser.
+  const [todayKey, setTodayKey] = useState(() => osloTodayKey());
+  useEffect(() => {
+    const refresh = () => setTodayKey(osloTodayKey());
+    document.addEventListener("visibilitychange", refresh);
+    return () => document.removeEventListener("visibilitychange", refresh);
+  }, []);
+  const today = useMemo(() => parseDate(todayKey), [todayKey]);
   const currentYear = today.getFullYear();
 
-  const personLookup = useMemo(
-    () => new Map(people.map((person) => [person.id.toLowerCase(), person])),
-    [people],
+  const allTypes = useMemo(
+    () => [
+      ...new Set([
+        "birthday",
+        ...(people.some((person) => person.died) ? ["memorial"] : []),
+        ...occasions.map((occasion) => occasion.kind),
+        "holiday",
+      ]),
+    ],
+    [people, occasions],
   );
-
+  const [activeTypes, setActiveTypes] = useState(() => new Set(allTypes.filter(shownByDefault)));
+  const [activeGroups, setActiveGroups] = useState(() => new Set(followedGroups));
   useEffect(() => {
     setActiveTypes((current) => retainAvailable(current, allTypes));
   }, [allTypes]);
   useEffect(() => {
     setActiveGroups((current) => retainAvailable(current, Object.keys(groups)));
   }, [groups]);
+  const filtered = allTypes.some((type) => activeTypes.has(type) !== shownByDefault(type)) ||
+    followedGroups.some((key) => key in groups && !activeGroups.has(key));
 
-  function monthDate(offset: number) {
-    return firstOfMonthOffset(today, offset);
-  }
+  const personLookup = useMemo(
+    () => new Map(people.map((person) => [person.id.toLowerCase(), person])),
+    [people],
+  );
 
+  // One year back and one ahead at the least, so what's next and what's just
+  // been are always there, whatever stretch the timeline shows.
+  const { range } = timeline;
   const rawEvents = useMemo(() => {
-    const start = monthDate(firstMonthOffset);
-    const end = monthDate(firstMonthOffset + renderedMonthCount - 1);
-    const startYear = Math.min(currentYear - 1, start.getFullYear());
-    return buildRawEvents(people, holidays, occasions, startYear, end.getFullYear());
-  }, [people, holidays, occasions, firstMonthOffset, renderedMonthCount]);
-
-  const events = useMemo(
-    () => filterEvents(rawEvents, activeGroups, activeTypes, query),
-    [rawEvents, activeGroups, activeTypes, query],
-  );
-
-  const tableRows = useMemo(() => buildTableRows(events, todayKey), [events, todayKey]);
-  const sortedTableRows = useMemo(
-    () => sortTableRows(tableRows, tableSort),
-    [tableRows, tableSort],
-  );
-
-  function loadPastEvents() {
-    if (firstMonthOffset <= -maxPastMonths) return;
-    const delta = Math.min(monthBatchSize, maxPastMonths + firstMonthOffset);
-    if (delta <= 0) return;
-    restoreScroll.current = {
-      y: globalThis.scrollY,
-      height: document.documentElement.scrollHeight,
-    };
-    setFirstMonthOffset((n) => n - delta);
-    setRenderedMonthCount((n) => n + delta);
-  }
-
-  useLayoutEffect(() => {
-    const restore = restoreScroll.current;
-    if (!restore) return;
-    const nextHeight = document.documentElement.scrollHeight;
-    const nextY = restore.y + (nextHeight - restore.height);
-    const previousBehavior = document.documentElement.style.scrollBehavior;
-    document.documentElement.style.scrollBehavior = "auto";
-    globalThis.scrollTo(0, nextY);
-    document.documentElement.style.scrollBehavior = previousBehavior;
-    restoreScroll.current = null;
-  }, [firstMonthOffset, renderedMonthCount]);
-
-  useEffect(() => {
-    if (viewMode !== "timeline") return;
-    function onScroll() {
-      const nearBottom = globalThis.innerHeight + globalThis.scrollY >
-        document.documentElement.scrollHeight - 1200;
-      if (nearBottom) setRenderedMonthCount((n) => n + monthBatchSize);
-    }
-    globalThis.addEventListener("scroll", onScroll, { passive: true });
-    requestAnimationFrame(onScroll);
-    return () => globalThis.removeEventListener("scroll", onScroll);
-  }, [viewMode]);
-
-  // "I dag" lives in a floating button instead of the (crowded) header; it
-  // fades in once today's marker leaves the viewport in either direction —
-  // scrolled ahead or back into past months — and one tap returns to it.
-  useEffect(() => {
-    if (viewMode !== "timeline") {
-      setShowTodayFab(false);
-      return;
-    }
-    function onScroll() {
-      const marker = document.querySelector(`#day-${todayKey}`);
-      if (!marker) return;
-      const rect = marker.getBoundingClientRect();
-      // 120px ≈ the sticky app header plus the month header above the cards.
-      setShowTodayFab(rect.bottom < 120 || rect.top > globalThis.innerHeight);
-    }
-    globalThis.addEventListener("scroll", onScroll, { passive: true });
-    globalThis.addEventListener("resize", onScroll);
-    onScroll();
-    return () => {
-      globalThis.removeEventListener("scroll", onScroll);
-      globalThis.removeEventListener("resize", onScroll);
-    };
-  }, [viewMode, todayKey]);
-
-  // The island renders "timeline" on the server; only flip after hydration.
-  useEffect(() => {
-    try {
-      if (localStorage.getItem("family-cal:view") === "table") setViewMode("table");
-    } catch { /* storage unavailable */ }
-  }, []);
-
-  function switchViewMode(mode: "timeline" | "table") {
-    setViewMode(mode);
-    try {
-      localStorage.setItem("family-cal:view", mode);
-    } catch { /* storage unavailable */ }
-  }
-
-  function toggleTableSort(key: TableSortKey) {
-    setTableSort((current) =>
-      current.key === key
-        ? { key, dir: current.dir === 1 ? -1 : 1 }
-        // Fresh column: age starts oldest-first, date and name ascending.
-        : { key, dir: key === "age" ? -1 : 1 }
+    const start = firstOfMonthOffset(today, range.first).getFullYear();
+    const end = firstOfMonthOffset(today, range.first + range.count - 1).getFullYear();
+    return buildRawEvents(
+      people,
+      holidays,
+      occasions,
+      Math.min(currentYear - 1, start),
+      Math.max(currentYear + 1, end),
     );
-  }
+  }, [people, holidays, occasions, today, range]);
+
+  const upcoming = upcomingBirthdays(rawEvents, todayKey, UPCOMING_COUNT);
+  const recentStart = toKey(addDays(today, -RECENT_DAYS));
+  const recent = recentBirthdays(rawEvents, recentStart, todayKey, RECENT_COUNT);
+  const missing = missingBirthdays(people);
+
+  const months = useMemo(
+    () => timelineMonths(filterEvents(rawEvents, activeGroups, activeTypes), range, today),
+    [rawEvents, activeGroups, activeTypes, range, today],
+  );
+  const listedPeople = useMemo(
+    () =>
+      people
+        .filter((person) => activeGroups.has(person.affiliation))
+        .filter((person) => !person.died || activeTypes.has("memorial"))
+        .sort((a, b) => a.name.localeCompare(b.name, "nb")),
+    [people, activeGroups, activeTypes],
+  );
+
+  const searching = query.trim() !== "";
+  const showingTimeline = !searching && listView === "calendar";
 
   useEffect(() => {
     if (!toast) return;
@@ -262,151 +165,8 @@ export function Calendar({
     return () => clearTimeout(timer);
   }, [toast]);
 
-  // The sheet shows for a selected person (detail/edit) or while adding. Drive
-  // the entry animation and scroll lock off this single "is it on screen" flag
-  // so switching detail <-> edit or person <-> person never re-animates.
-  const sheetShown = Boolean(selectedPerson) || adding || addingEvent || choosingAdd;
-  useEffect(() => {
-    if (!sheetShown) return;
-    const raf = requestAnimationFrame(() => {
-      setPersonOpen(true);
-      closePersonButton.current?.focus();
-    });
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") closeSheet();
-    }
-    globalThis.addEventListener("keydown", onKeyDown);
-    return () => {
-      cancelAnimationFrame(raf);
-      document.body.style.overflow = previousOverflow;
-      globalThis.removeEventListener("keydown", onKeyDown);
-      personTrigger.current?.focus({ preventScroll: true });
-    };
-  }, [sheetShown]);
-
-  useEffect(() => {
-    return () => {
-      if (closePersonTimer.current !== null) clearTimeout(closePersonTimer.current);
-    };
-  }, []);
-
-  const upcoming = events.filter(
-    (e) => e.type === "birthday" && !e.person.died && e.date >= todayKey,
-  );
-  const nextWindow = upcoming
-    .filter((e) => e.date <= toKey(addDays(today, 120)))
-    .slice(0, 6) as BirthdayEvent[];
-  const recent = events
-    .filter(
-      (e) =>
-        e.type === "birthday" &&
-        !e.person.died &&
-        e.date < todayKey &&
-        e.date >= toKey(addDays(today, -90)),
-    )
-    .reverse()
-    .slice(0, 5) as BirthdayEvent[];
-  // Whose birthday is today — a gentle prompt for reflection, not an action.
-  const birthdaysToday = people.filter(
-    (p) => activeGroups.has(p.affiliation) && occurrenceInYear(p.date, currentYear) === todayKey,
-  );
-  // Incomplete birth dates: no date at all, or a month-day with the year still unknown.
-  const missing = people.filter((p) => !hasYear(p) && activeGroups.has(p.affiliation));
-  const birthdayPeopleThisYear = people.filter((person) =>
-    !person.died && activeGroups.has(person.affiliation) &&
-    occurrenceInYear(person.date, currentYear)
-  );
-  const birthdaysCelebratedThisYear =
-    birthdayPeopleThisYear.filter((person) =>
-      occurrenceInYear(person.date, currentYear)! <= todayKey
-    ).length;
-  const birthdaysRemainingThisYear = Math.max(
-    birthdayPeopleThisYear.length - birthdaysCelebratedThisYear,
-    0,
-  );
-  const birthdayProgressPercent = birthdayPeopleThisYear.length
-    ? Math.round((birthdaysCelebratedThisYear / birthdayPeopleThisYear.length) * 100)
-    : 0;
-
-  const yearEventMap = useMemo(() => {
-    const map = new Map<string, string[]>();
-    const add = (date: string, label: string) => {
-      const list = map.get(date);
-      if (list) list.push(label);
-      else map.set(date, [label]);
-    };
-    for (const person of people) {
-      if (!activeGroups.has(person.affiliation)) continue;
-      const birthday = occurrenceInYear(person.date, currentYear);
-      if (birthday && !person.died) add(birthday, `🎂 ${person.name}`);
-      const remembrance = occurrenceInYear(person.died, currentYear);
-      if (remembrance) add(remembrance, t("calendar.inMemoryOf", { name: person.name }));
-    }
-    for (const occasion of occasions) {
-      if (!occasion.groups.some((group) => activeGroups.has(group))) continue;
-      const date = occurrenceInYear(occasion.date, currentYear);
-      if (date) add(date, occasion.title);
-    }
-    return map;
-  }, [people, occasions, activeGroups, currentYear]);
-
-  const heatmapCells = useMemo(
-    () => weekCells(currentYear, yearEventMap, todayKey),
-    [currentYear, yearEventMap, todayKey],
-  );
-
-  function openPerson(person: ViewPerson) {
-    if (closePersonTimer.current !== null) {
-      clearTimeout(closePersonTimer.current);
-      closePersonTimer.current = null;
-    }
-    // Only capture the focus origin on a fresh open; navigating between people
-    // keeps the original trigger so focus lands back there when the sheet closes.
-    if (!sheetShown) {
-      personTrigger.current = document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    }
-    setPersonClosing(false);
-    setEditing(false);
-    setAdding(false);
-    setAddingEvent(false);
-    setChoosingAdd(false);
-    setSelectedPerson(person);
-  }
-
-  // One entry point for adding anything: the sheet opens on the chooser step,
-  // and continuing swaps in the matching form in place — no re-animation.
-  function openAdd() {
-    if (closePersonTimer.current !== null) {
-      clearTimeout(closePersonTimer.current);
-      closePersonTimer.current = null;
-    }
-    personTrigger.current = document.activeElement instanceof HTMLElement
-      ? document.activeElement
-      : null;
-    setPersonClosing(false);
-    setEditing(false);
-    setAdding(false);
-    setAddingEvent(false);
-    setSelectedPerson(null);
-    setAddChoice(saveUrl ? "person" : "event");
-    setChoosingAdd(true);
-  }
-
-  function continueAdd() {
-    setChoosingAdd(false);
-    if (addChoice === "person") setAdding(true);
-    else setAddingEvent(true);
-  }
-
-  // Swap the open sheet's body to the edit form in place — no re-animation.
-  function openEditPerson() {
-    setEditing(true);
-  }
+  const openPerson = (person: ViewPerson) => sheet.show({ kind: "person", person });
+  const openAdd = saveUrl || eventsSaveUrl ? () => sheet.show({ kind: "choose" }) : undefined;
 
   function onPersonSaved(saved: ViewPerson, newGroup?: SavedGroup) {
     setPeople((current) =>
@@ -424,9 +184,7 @@ export function Calendar({
       setActiveGroups((current) => new Set(current).add(key));
       if (newGroup.kind === "personal") setPersonalKey(key);
     }
-    setEditing(false);
-    setAdding(false);
-    setSelectedPerson(saved); // sheet stays open; body swaps back to the detail view
+    openPerson(saved); // the sheet stays open; its body swaps to the detail view
     // A brand-new list or branch is the teachable moment — say what it means.
     setToast(
       newGroup?.kind === "personal"
@@ -440,620 +198,218 @@ export function Calendar({
   function onEventSaved(saved: ViewEvent) {
     setOccasions((current) => [...current, saved]);
     setToast(t("calendar.toast.added", { title: saved.title }));
-    closeSheet();
+    sheet.close();
   }
 
-  function cancelForm() {
-    if (adding || addingEvent) {
-      // The add forms are only reached through the chooser — step back to it.
-      setAdding(false);
-      setAddingEvent(false);
-      setChoosingAdd(true);
-    } else setEditing(false); // back to the detail view in place
-  }
-
-  function closeSheet() {
-    if (!sheetShown || personClosing) return;
-    setPersonOpen(false);
-    setPersonClosing(true);
-    closePersonTimer.current = setTimeout(() => {
-      setSelectedPerson(null);
-      setAdding(false);
-      setAddingEvent(false);
-      setChoosingAdd(false);
-      setEditing(false);
-      setPersonClosing(false);
-      closePersonTimer.current = null;
-    }, 190);
-  }
-
+  // "Show in timeline": bring the timeline up with the right month in it, and
+  // scroll once the sheet has closed and the page can move again.
+  const scrollTarget = useRef<ViewPerson | null>(null);
   function showPersonInTimeline(person: ViewPerson) {
     const next = nextOccurrence(person.date, todayKey);
     if (!next) return;
-    const targetYear = Number(next.slice(0, 4));
-    const targetMonth = Number(next.slice(5, 7)) - 1;
-    const monthsAhead = (targetYear - currentYear) * 12 + (targetMonth - today.getMonth());
-    if (monthsAhead >= firstMonthOffset + renderedMonthCount) {
-      setRenderedMonthCount(monthsAhead - firstMonthOffset + 1);
-    }
-    pendingScrollToPerson.current = person;
-    closeSheet();
-  }
-
-  useEffect(() => {
-    const person = pendingScrollToPerson.current;
-    if (!person || selectedPerson) return;
-    const next = nextOccurrence(person.date, todayKey);
-    if (!next) return;
-    const target = document.querySelector(`#event-${person.id}-${next}`) ||
-      document.querySelector(`#day-${next}`);
-    if (!target) return;
-    pendingScrollToPerson.current = null;
-    requestAnimationFrame(() => target.scrollIntoView({ block: "center", behavior: "smooth" }));
-  }, [selectedPerson, renderedMonthCount]);
-
-  function scrollToToday() {
-    const target = document.querySelector(`#day-${todayKey}`) ||
-      document.querySelector(`#month-${todayKey.slice(0, 7)}`);
-    target?.scrollIntoView({ block: "start", behavior: "smooth" });
-  }
-
-  const selectedDetail = selectedPerson
-    ? personDetail(selectedPerson, people, currentYear, todayKey)
-    : null;
-
-  const timelineCtx: TimelineContext = {
-    todayKey,
-    groups,
-    personLookup,
-    onOpenPerson: openPerson,
-  };
-
-  // The default forward view trims the current month to today onward; once past
-  // months are loaded the current month is mid-timeline, so show all of it.
-  const pastLoaded = firstMonthOffset < 0;
-  const months = [];
-  for (let offset = firstMonthOffset; offset < firstMonthOffset + renderedMonthCount; offset++) {
-    const d = monthDate(offset);
-    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-    const isCurrent = key === todayKey.slice(0, 7);
-    const monthEvents = events.filter(
-      (e) => e.date.slice(0, 7) === key && (!isCurrent || pastLoaded || e.date >= todayKey),
+    const [year, month] = next.split("-").map(Number);
+    timeline.include((year - currentYear) * 12 + (month - 1 - today.getMonth()));
+    setQuery("");
+    setListView("calendar");
+    // Whoever was asked for has to be there, whatever the filter hides.
+    setActiveGroups((current) => new Set(current).add(person.affiliation));
+    setActiveTypes((current) =>
+      new Set(current).add("birthday").add(person.died ? "memorial" : "birthday")
     );
-    if (!monthEvents.length && !isCurrent) continue;
-    const byDay = new Map<string, CalendarEvent[]>();
-    if (isCurrent) byDay.set(todayKey, []);
-    for (const event of monthEvents) {
-      if (!byDay.has(event.date)) byDay.set(event.date, []);
-      byDay.get(event.date)!.push(event);
-    }
-    months.push({
-      key,
-      date: d,
-      events: monthEvents,
-      // today is seeded first for its empty-state slot; sort so it lands in date order.
-      days: [...byDay.entries()].sort((a, b) => a[0].localeCompare(b[0])),
-    });
+    scrollTarget.current = person;
+    sheet.close();
   }
+  useEffect(() => {
+    const person = scrollTarget.current;
+    if (!person || sheet.view) return;
+    scrollTarget.current = null;
+    const next = nextOccurrence(person.date, todayKey);
+    const target = document.getElementById(`event-${person.id}-${next}`) ??
+      document.getElementById(`day-${next}`);
+    requestAnimationFrame(() => target?.scrollIntoView({ block: "center", behavior: "smooth" }));
+  }, [sheet.view]);
+
+  function goToSearch() {
+    // Focus first, inside the tap, or iPhones won't bring up the keyboard.
+    searchInput.current?.focus({ preventScroll: true });
+    searchInput.current?.closest("section")?.scrollIntoView({ block: "start" });
+  }
+
+  function goToToday() {
+    globalThis.scrollTo({ top: 0, behavior: "smooth" });
+    document.getElementById(TODAY_HEADING_ID)?.focus({ preventScroll: true });
+  }
+
+  function dismissChecklist() {
+    setChecklistDismissed(true);
+    fetch("/api/welcome", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "dismiss-checklist" }),
+    }).catch(() => {/* worst case: the card shows again */});
+  }
+
+  const list = { groups, todayKey, onOpenPerson: openPerson };
 
   return (
     <>
       <AppHeader
-        title={longDateFormat().format(today)}
         viewerName={viewerName}
         current="calendar"
         adminUrl={editUrl}
         logoutUrl={logoutUrl}
         menuChildren={
-          <>
-            {(saveUrl || eventsSaveUrl) && (
-              <button type="button" onClick={openAdd}>
-                <MenuIcon>
-                  <circle cx="12" cy="12" r="9" />
-                  <path d="M12 8.5v7M8.5 12h7" />
-                </MenuIcon>
-                {t("calendar.addMenu")}
-              </button>
-            )}
-            <a href="/calendar/?welcome=1">
-              <MenuIcon>
-                <path d="M20 12a8 8 0 1 1-2.5-5.8M18.8 3V8.2H14" />
-              </MenuIcon>
-              {t("calendar.showTour")}
-            </a>
-          </>
+          <a href="/calendar/?welcome=1">
+            <MenuIcon>
+              <path d="M20 12a8 8 0 1 1-2.5-5.8M18.8 3V8.2H14" />
+            </MenuIcon>
+            {t("calendar.showTour")}
+          </a>
         }
-      />
-
-      <main class="mx-auto max-w-5xl px-4 pb-20 pt-6">
-        {
-          /* Today's birthdays get a full-width banner up top — on mobile the
-           "I fokus" card sits below the fold, and this shouldn't be missed. */
-        }
-        {birthdaysToday.length > 0 && (
-          <section class="mb-4 grid gap-2">
-            {birthdaysToday.map((p) => {
-              const gone = Boolean(p.died);
-              const age = ageOn(p, currentYear);
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => openPerson(p)}
-                  class={`group flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left ${
-                    gone
-                      ? "border border-line bg-inset text-ink"
-                      : "bg-accent text-on-accent shadow-pop"
-                  }`}
-                >
-                  <span
-                    class={`grid size-10 shrink-0 place-items-center rounded-full ${
-                      gone ? "bg-surface text-ink-2" : "bg-on-accent/15"
-                    }`}
-                  >
-                    <TypeIcon type={gone ? "memorial" : "birthday"} class="size-5" />
-                  </span>
-                  <span class="min-w-0 flex-1">
-                    <span class="block font-semibold leading-snug">
-                      {gone
-                        ? t("calendar.remembering", { name: p.name })
-                        : t("calendar.todayBirthday", { name: p.name })}
-                      {!gone && age != null && (
-                        <span class="font-normal text-on-accent">
-                          {` · ${t("calendar.age.turns", { age })}`}
-                        </span>
-                      )}
-                    </span>
-                    <span
-                      class={`mt-0.5 block leading-snug ${gone ? "text-ink-2" : "text-on-accent"}`}
-                    >
-                      {gone
-                        ? t("calendar.rememberingHint")
-                        : t("calendar.birthdayPrompt", { name: p.name })}
-                    </span>
-                  </span>
-                  <span
-                    class="shrink-0 transition-transform group-hover:translate-x-0.5"
-                    aria-hidden="true"
-                  >
-                    →
-                  </span>
-                </button>
-              );
-            })}
-          </section>
+      >
+        <button
+          type="button"
+          onClick={goToSearch}
+          aria-label={t("calendar.search")}
+          class="btn btn-ghost min-w-11 px-2.5"
+        >
+          <SearchIcon class="size-5" />
+          <span class="max-sm:hidden">{t("calendar.search")}</span>
+        </button>
+        {openAdd && (
+          <button type="button" onClick={openAdd} class="btn btn-primary max-sm:hidden">
+            <PlusIcon /> {t("calendar.add")}
+          </button>
         )}
-        {followedGroups.length === 0 && (
-          <div class="mb-4 flex items-center gap-3 rounded-xl border border-accent/40 bg-accent-soft px-4 py-3 text-accent-2">
-            <svg
-              class="size-5 shrink-0"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <circle cx="12" cy="12" r="9" />
-              <path d="M12 8v5M12 16v.01" />
-            </svg>
-            <p class="leading-relaxed">
-              <span class="font-semibold">{t("calendar.noGroups.title")}</span>{" "}
-              {t("calendar.noGroups.before")}{" "}
-              <a href="/profile/" class="font-semibold underline underline-offset-2">
-                {t("about.profileLink")}
-              </a>.
-            </p>
-          </div>
-        )}
-        <section class="mb-4 grid gap-3 sm:grid-cols-3">
-          <article class="card p-5">
-            <p class="kicker">{t("calendar.thisYear")}</p>
-            <p class="mt-3 text-3xl font-semibold tabular-nums tracking-tight">
-              {birthdaysCelebratedThisYear}
-              <span class="font-normal text-ink-3">/{birthdayPeopleThisYear.length}</span>
-            </p>
-            <p class="mt-1 text-ink-2">{t("calendar.birthdaysCelebrated")}</p>
-            <div
-              class="mt-4 h-1 overflow-hidden rounded-full bg-inset"
-              aria-hidden="true"
-            >
-              <div
-                class="h-full rounded-full bg-accent"
-                style={{ width: `${birthdayProgressPercent}%` }}
-              />
-            </div>
-            <p class="mt-3 text-sm text-ink-3">
-              {birthdaysRemainingThisYear === 0
-                ? t("calendar.allBehind")
-                : birthdaysRemainingThisYear === 1
-                ? t("calendar.stillAhead.one")
-                : t("calendar.stillAhead.other", { count: birthdaysRemainingThisYear })}
-            </p>
+      </AppHeader>
 
-            {
-              /* Year heatmap experiment: delete this <div> plus YearHeatmap.tsx
-                and the heatmap memos above to remove it cleanly. */
-            }
-            <div class="mt-6 flex gap-1.5">
-              <div class="flex flex-col justify-between">
-                <span class="text-sm text-ink-3">
-                  {localizedMonthNames(dateLocale(), "short")[0]}
-                </span>
-                <span class="text-sm text-ink-3">
-                  {localizedMonthNames(dateLocale(), "short")[11]}
-                </span>
-              </div>
-              <YearHeatmap cells={heatmapCells} />
-            </div>
-          </article>
-          <article class="card p-5 sm:col-span-2">
-            <div class="flex items-baseline justify-between gap-3">
-              <p class="kicker">{t("calendar.nextUp")}</p>
-              <p class="text-sm text-ink-3">{t("calendar.next120")}</p>
-            </div>
-            {
-              /* Explicit grid-cols-1: minmax(0,1fr) lets rows shrink below their
-               min-content, so a wide row can never push the page sideways. */
-            }
-            <div class="mt-3 grid grid-cols-1 gap-1 sm:grid-cols-2">
-              {nextWindow.length
-                ? (
-                  nextWindow.map((event, i) => (
-                    <SummaryCard
-                      key={`${event.date}-${event.person.id}`}
-                      event={event}
-                      highlight={i === 0}
-                      ctx={timelineCtx}
-                    />
-                  ))
-                )
-                : (
-                  <p class="text-ink-2">
-                    {t("calendar.emptyNext120")}
-                  </p>
-                )}
-            </div>
-          </article>
-        </section>
-
-        <section class="mb-6 grid gap-3 lg:grid-cols-[1fr_0.72fr]">
-          <article class="card p-5">
-            <p class="kicker">{t("calendar.recentlyCelebrated")}</p>
-            <div class="mt-3 grid grid-cols-1 gap-1">
-              {recent.length
-                ? (
-                  recent.map((event) => (
-                    <SummaryCard
-                      key={`${event.date}-${event.person.id}`}
-                      event={event}
-                      variant="recent"
-                      ctx={timelineCtx}
-                    />
-                  ))
-                )
-                : (
-                  <p class="text-ink-2">
-                    {t("calendar.emptyLast90")}
-                  </p>
-                )}
-            </div>
-          </article>
-          <article class="card flex flex-col gap-4 p-5">
-            <p class="kicker">{t("calendar.inFocus")}</p>
-            {missing.length > 0 && (
-              <div>
-                <p class="font-medium">
-                  {missing.length === 1
-                    ? t("calendar.missingDates.one")
-                    : t("calendar.missingDates.other", { count: missing.length })}
-                </p>
-                <p class="mt-0.5 text-sm text-ink-3">
-                  {t("calendar.missingHint")}
-                </p>
-                <div class="mt-2.5 flex flex-wrap gap-1.5">
-                  {missing.map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => openPerson(p)}
-                      class="rounded-full min-h-11 border border-line-2 bg-surface px-3.5 py-1 font-medium text-ink-2 hover:border-line-2 hover:text-ink"
-                    >
-                      {p.name}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-            {/* While the getting-started checklist is up, keep the card focused on it. */}
-            {checklistDismissed && (
-              <>
-                <a
-                  href="/recall/"
-                  class="group flex items-center gap-3 rounded-lg border border-line-2 px-3.5 py-3 transition-colors hover:bg-inset"
-                >
-                  <span class="grid size-9 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent-2">
-                    <DiceIcon class="size-4" />
-                  </span>
-                  <span class="min-w-0 flex-1">
-                    <span class="block font-medium">{t("calendar.recall")}</span>
-                    <span class="mt-0.5 block text-sm text-ink-3">
-                      {t("calendar.recallHint")}
-                    </span>
-                  </span>
-                  <span
-                    class="text-ink-3 transition-transform group-hover:translate-x-0.5"
-                    aria-hidden="true"
-                  >
-                    →
-                  </span>
-                </a>
-              </>
-            )}
-            {
-              /* mt-auto pins the small profile link to the card bottom once dismissed;
-               the checklist itself sits right under the content above it. */
-            }
-            <div class={checklistDismissed ? "mt-auto" : ""}>
-              {!checklistDismissed
-                ? (
-                  <div class="rounded-lg border border-accent/30 bg-accent-soft px-3.5 py-3">
-                    <div class="flex items-baseline justify-between gap-2">
-                      <p class="font-medium text-accent-2">
-                        {t("calendar.checklist.title")}
-                      </p>
-                      <button
-                        type="button"
-                        class="-my-2 min-h-11 px-1 text-sm font-medium text-ink-3 hover:text-ink"
-                        onClick={() => {
-                          setChecklistDismissed(true);
-                          fetch("/api/welcome", {
-                            method: "POST",
-                            headers: { "content-type": "application/json" },
-                            body: JSON.stringify({ action: "dismiss-checklist" }),
-                          }).catch(() => {/* worst case: the card shows again */});
-                        }}
-                      >
-                        {t("calendar.checklist.later")}
-                      </button>
-                    </div>
-                    <ul class="mt-2 grid gap-1">
-                      {[
-                        {
-                          label: t("calendar.checklist.groups"),
-                          done: followedGroups.length > 0,
-                        },
-                        {
-                          label: t("calendar.checklist.feed"),
-                          done: false,
-                        },
-                        ...(subscribed === undefined ? [] : [{
-                          label: t("calendar.checklist.email"),
-                          done: subscribed,
-                        }]),
-                      ].map((item) => (
-                        <li key={item.label}>
-                          <a
-                            href="/profile/"
-                            class="group flex min-h-11 items-center gap-2.5 rounded-md px-1.5 py-1 hover:bg-surface/60"
-                          >
-                            {item.done
-                              ? (
-                                <span class="grid size-5 shrink-0 place-items-center rounded-full bg-accent text-on-accent">
-                                  <CheckIcon class="size-3" />
-                                </span>
-                              )
-                              : (
-                                <span class="size-5 shrink-0 rounded-full border-2 border-accent/40" />
-                              )}
-                            <span
-                              class={item.done
-                                ? "text-ink-3 line-through decoration-ink-3/50"
-                                : "font-medium text-ink"}
-                            >
-                              {item.label}
-                            </span>
-                            {!item.done && (
-                              <span
-                                class="ml-auto text-ink-3 transition-transform group-hover:translate-x-0.5"
-                                aria-hidden="true"
-                              >
-                                →
-                              </span>
-                            )}
-                          </a>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )
-                : (
-                  <a
-                    href="/profile/"
-                    class="group flex items-center gap-3 rounded-lg border border-line-2 px-3.5 py-3 transition-colors hover:bg-inset"
-                  >
-                    <span class="grid size-9 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent-2">
-                      <SlidersIcon class="size-4" />
-                    </span>
-                    <span class="min-w-0 flex-1">
-                      <span class="block font-medium">{t("calendar.settings")}</span>
-                      <span class="mt-0.5 block text-sm text-ink-3">
-                        {subscribed === undefined
-                          ? t("calendar.profileSummary")
-                          : t("calendar.profileSummary.newsletter")}
-                      </span>
-                    </span>
-                    <span
-                      class="text-ink-3 transition-transform group-hover:translate-x-0.5"
-                      aria-hidden="true"
-                    >
-                      →
-                    </span>
-                  </a>
-                )}
-            </div>
-          </article>
-        </section>
-
-        <section class="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <label class="relative block w-full lg:max-w-xs">
-            <svg
-              class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-3"
-              viewBox="0 0 16 16"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linecap="round"
-              aria-hidden="true"
-            >
-              <circle cx="7" cy="7" r="4.5" />
-              <path d="M10.5 10.5L14 14" />
-            </svg>
-            <input
-              type="search"
-              value={query}
-              onInput={(e) => setQuery((e.currentTarget as HTMLInputElement).value)}
-              placeholder={t("calendar.searchPlaceholder")}
-              class="input pl-9"
-            />
-          </label>
-          <div class="flex flex-wrap items-center gap-2">
-            <FilterDropdown
-              label={t("calendar.show")}
-              sections={[
-                {
-                  heading: t("calendar.filter.events"),
-                  options: allTypes.map((type) => ({ key: type, label: typeLabel(type) })),
-                  active: activeTypes,
-                  onToggle: (type) => setActiveTypes((current) => toggleSelection(current, type)),
-                },
-                {
-                  heading: t("calendar.filter.groups"),
-                  options: Object.entries(groups).map(([key, group]) => ({
-                    key,
-                    label: group.label,
-                    disabled: !followed.has(key),
-                  })),
-                  active: activeGroups,
-                  onToggle: (key) => setActiveGroups((current) => toggleSelection(current, key)),
-                  footer: (
-                    <p class="text-sm leading-relaxed text-ink-3">
-                      {t("calendar.filter.groupsFooter")}{" "}
-                      <a
-                        href="/profile/"
-                        class="font-medium text-accent-2 underline underline-offset-2"
-                      >
-                        {t("about.profileLink")}
-                      </a>.
-                    </p>
-                  ),
-                },
-              ]}
-            />
-            <div
-              role="group"
-              aria-label={t("calendar.viewSwitch")}
-              class="flex items-center gap-0.5 rounded-lg border border-line bg-surface p-0.5"
-            >
-              <button
-                type="button"
-                aria-label={t("calendar.viewTimeline")}
-                aria-pressed={viewMode === "timeline" ? "true" : "false"}
-                onClick={() => switchViewMode("timeline")}
-                class={`grid size-11 place-items-center rounded-md ${
-                  viewMode === "timeline" ? "bg-inset text-ink" : "text-ink-3 hover:text-ink"
-                }`}
-              >
-                <ListIcon />
-              </button>
-              <button
-                type="button"
-                aria-label={t("calendar.viewTable")}
-                aria-pressed={viewMode === "table" ? "true" : "false"}
-                onClick={() => switchViewMode("table")}
-                class={`grid size-11 place-items-center rounded-md ${
-                  viewMode === "table" ? "bg-inset text-ink" : "text-ink-3 hover:text-ink"
-                }`}
-              >
-                <TableIcon />
-              </button>
-            </div>
-          </div>
-        </section>
-
-        {viewMode === "table" && (
-          <CalendarTable
-            rows={sortedTableRows}
-            groups={groups}
-            sort={tableSort}
-            onToggleSort={toggleTableSort}
-            personLookup={personLookup}
+      <main class="mx-auto grid max-w-5xl grid-cols-1 gap-x-10 gap-y-10 px-4 pb-28 pt-5 sm:pb-20 sm:pt-8 lg:grid-cols-[minmax(0,1fr)_19rem]">
+        <div>
+          <Today
+            events={rawEvents.filter((event) => event.date === todayKey)}
+            todayKey={todayKey}
             onOpenPerson={openPerson}
           />
-        )}
 
-        <div class={viewMode === "table" ? "hidden" : "mb-6 flex justify-center"}>
-          <button
-            type="button"
-            onClick={loadPastEvents}
-            disabled={firstMonthOffset <= -maxPastMonths}
-            class="btn btn-ghost"
-          >
-            {firstMonthOffset <= -maxPastMonths ? t("calendar.noMorePast") : t("calendar.loadPast")}
-          </button>
+          {followedGroups.length === 0
+            ? (
+              <p class="mt-6 rounded-xl border border-accent/40 bg-accent-soft px-4 py-3 leading-relaxed text-accent-2">
+                <span class="font-semibold">{t("calendar.noGroups.title")}</span>{" "}
+                {t("calendar.noGroups.before")}{" "}
+                <a href="/profile/" class="font-semibold underline underline-offset-2">
+                  {t("about.profileLink")}
+                </a>.
+              </p>
+            )
+            : <ComingUp events={upcoming} todayKey={todayKey} onOpenPerson={openPerson} />}
+
+          <FindBar
+            inputRef={searchInput}
+            query={query}
+            onQuery={setQuery}
+            view={listView}
+            onView={setListView}
+            filtered={filtered}
+            filters={[
+              {
+                heading: t("calendar.filter.events"),
+                options: allTypes.map((type) => ({ key: type, label: typeLabel(type) })),
+                active: activeTypes,
+                onToggle: (type) => setActiveTypes((current) => toggleSelection(current, type)),
+              },
+              {
+                heading: t("calendar.filter.groups"),
+                options: Object.entries(groups).map(([key, group]) => ({
+                  key,
+                  label: group.label,
+                  disabled: !followedGroups.includes(key),
+                })),
+                active: activeGroups,
+                onToggle: (key) => setActiveGroups((current) => toggleSelection(current, key)),
+                footer: (
+                  <p class="text-sm leading-relaxed text-ink-3">
+                    {t("calendar.filter.groupsFooter")}{" "}
+                    <a
+                      href="/profile/"
+                      class="font-medium text-accent-2 underline underline-offset-2"
+                    >
+                      {t("about.profileLink")}
+                    </a>.
+                  </p>
+                ),
+              },
+            ]}
+          />
+
+          {searching && (
+            <SearchResults
+              {...list}
+              query={query}
+              people={searchPeople(people, query)}
+              events={searchEvents(rawEvents, query, todayKey)}
+              onClear={() => {
+                setQuery("");
+                searchInput.current?.focus();
+              }}
+              onAdd={openAdd}
+            />
+          )}
+
+          {!searching && listView === "people" && (
+            <div class="mt-4">
+              <PeopleList {...list} people={listedPeople} />
+            </div>
+          )}
+
+          {showingTimeline && (
+            <div class="mt-4">
+              {timeline.canShowEarlier && (
+                <button
+                  type="button"
+                  onClick={timeline.showEarlier}
+                  class="btn btn-ghost mb-4 w-full"
+                >
+                  {t("calendar.showEarlier")}
+                </button>
+              )}
+              <Timeline
+                months={months}
+                ctx={{ todayKey, groups, personLookup, onOpenPerson: openPerson }}
+              />
+              <button type="button" onClick={timeline.showLater} class="btn btn-ghost mt-8 w-full">
+                {t("calendar.showLater")}
+              </button>
+            </div>
+          )}
         </div>
 
-        <section class={viewMode === "table" ? "hidden" : "space-y-8"}>
-          {months.length
-            ? (
-              months.map((m) => (
-                <section
-                  key={m.key}
-                  id={`month-${m.key}`}
-                  style={{ scrollMarginTop: "var(--header-h)" }}
-                >
-                  <div class="sticky top-[var(--header-h)] z-10 -mx-4 border-b border-line bg-page/85 px-4 py-2.5 backdrop-blur-md">
-                    <div class="mx-auto flex max-w-5xl items-baseline justify-between">
-                      <h2 class="text-base font-semibold">
-                        {monthFormat().format(m.date)}
-                      </h2>
-                      <span class="text-sm tabular-nums text-ink-3">
-                        {m.events.length}{" "}
-                        {m.events.length === 1 ? t("calendar.eventOne") : t("calendar.eventOther")}
-                      </span>
-                    </div>
-                  </div>
-                  <div class="mt-4 space-y-4">
-                    {m.days.map(([date, dayEvents]) => (
-                      <DayGroup key={date} dateKey={date} dayEvents={dayEvents} ctx={timelineCtx} />
-                    ))}
-                  </div>
-                </section>
-              ))
-            )
-            : (
-              <p class="rounded-xl border border-dashed border-line-2 p-6 text-center text-sm text-ink-3">
-                {t("calendar.emptyTimeline")}
-              </p>
-            )}
-          <div class="py-6 text-center text-sm text-ink-3">
-            {t("calendar.scrollMore")}
-          </div>
-        </section>
+        <aside class="grid content-start gap-6" aria-label={t("calendar.more")}>
+          {!checklistDismissed && (
+            <GettingStarted
+              followsGroups={followedGroups.length > 0}
+              subscribed={subscribed}
+              onDismiss={dismissChecklist}
+            />
+          )}
+          <RecentlyCelebrated events={recent} todayKey={todayKey} onOpenPerson={openPerson} />
+          {saveUrl && (
+            <MissingBirthdays
+              people={missing}
+              onPick={(person) => sheet.show({ kind: "edit", person })}
+            />
+          )}
+          <QuizLink />
+        </aside>
       </main>
 
-      {sheetShown && (
+      {sheet.view && (
         <PersonSheet
-          open={personOpen}
-          closing={personClosing}
-          person={selectedPerson}
-          detail={selectedDetail}
-          adding={adding}
-          addingEvent={addingEvent}
-          choosing={choosingAdd}
-          addChoice={addChoice}
-          editing={editing}
+          view={sheet.view}
+          open={sheet.open}
+          closing={sheet.closing}
+          detail={"person" in sheet.view
+            ? personDetail(sheet.view.person, people, currentYear, todayKey)
+            : null}
           groups={groups}
           people={people}
           personalKey={personalKey}
@@ -1062,35 +418,21 @@ export function Calendar({
           editUrl={editUrl}
           todayKey={todayKey}
           personLookup={personLookup}
-          onOpenPerson={openPerson}
-          onClose={closeSheet}
-          onEditPerson={openEditPerson}
+          onView={sheet.show}
+          onClose={sheet.close}
           onPersonSaved={onPersonSaved}
           onEventSaved={onEventSaved}
-          onCancelForm={cancelForm}
           onShowInTimeline={showPersonInTimeline}
-          onAddChoice={setAddChoice}
-          onContinueAdd={continueAdd}
-          closeButtonRef={closePersonButton}
+          closeButtonRef={sheet.closeButton}
         />
       )}
 
-      <button
-        type="button"
-        onClick={scrollToToday}
-        class={`today-fab btn btn-primary fixed right-4 z-30 rounded-full shadow-pop ${
-          showTodayFab ? "visible" : ""
-        }`}
-        aria-hidden={!showTodayFab}
-        tabIndex={showTodayFab ? 0 : -1}
-      >
-        {t("calendar.today")}
-      </button>
+      <ActionBar onAdd={openAdd} onToday={goToToday} />
 
       <div
         role="status"
         aria-live="polite"
-        class={`toast fixed bottom-4 left-1/2 z-50 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 ${
+        class={`toast fixed bottom-20 left-1/2 z-50 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 sm:bottom-4 ${
           toast ? "visible" : ""
         }`}
       >

@@ -20,17 +20,41 @@ Deliberate rules, in priority order:
   `surface` (cards), `inset` (quiet rows, fact boxes, hover states). 1px `line` borders and a
   whisper of shadow; real shadows only on popovers and the person sheet.
 - **Typography carries hierarchy.** System sans; semibold headings with slightly tight tracking;
-  uppercase 11px "kicker" labels for section headings; tabular numerals on every date and count.
+  14px semibold "kicker" labels in sentence case for section headings; tabular numerals on every
+  date and count.
 - **No emoji in the UI.** All iconography — event-type glyphs (cake, candle, rings), milestone
   spark, search, chevrons, close, brand — is stroke SVG. The one exception is iCal feed/export
   titles (e.g. `🎂 Name`), which are content delivered into external calendars, not app chrome.
+- **Outlines you can see.** Form fields, chips and switches are drawn with `--field` (3:1 or more).
+  `line` and `line-2` are for decoration only.
 - **One shape scale.** Controls 8px, cards 12px, sheet 16px; pills only for toggles (chips),
   badges, and the account chip.
 - Shared component classes: `.btn` (+`-primary/-ghost/-danger/-sm`), `.input`, `.card`, `.chip`,
-  `.badge`, `.kicker`, `.menu`, `.data-table`, `.sheet`, `.toast` — calendar and admin draw from
+  `.badge`, `.switch`, `.kicker`, `.menu`, `.data-table`, `.sheet`, `.toast` — calendar and admin draw from
   the same set so the app reads as one product.
 - Brand mark: an eight-point "celebration spark" in an accent rounded square, used in the header
   and on access/invite/error pages.
+
+## Readability
+
+Readers range from a child to an 85-year-old on a phone. These are requirements, not taste:
+
+- **Two sizes for text.** Running text, form fields and buttons are 16px (the default, no class).
+  Secondary text is 14px (`text-sm`). Nothing is smaller: `text-xs` is removed from the theme.
+- **Contrast.** Every text color reaches 4.5:1 on every surface, in both themes. Never fade text
+  with an alpha (`text-ink/60`); pick `ink-2` or `ink-3`.
+- **Targets.** Everything you tap is at least 44px high (`min-h-11`, built into `.btn`, `.input`,
+  `.chip`, `.menu` and `.switch`), except links inside a sentence.
+- **Text size follows the reader.** Sizes and heights are rem, and boxes with text use min-heights.
+- **Long names wrap.** Names are not cut off; a page never scrolls sideways at 320px.
+- **Keyboard and screen readers.** One focus ring for everything, focus stays inside an open sheet
+  (`useFocusTrap`) and returns to where it came from, icon-only controls have an `aria-label`, and
+  nothing is told only on hover (no `title` attributes).
+  Write `aria-checked`, `aria-pressed` and friends as `"true"`/`"false"` strings: a boolean loses its
+  value in server-rendered HTML.
+
+`test/readability_test.ts` computes the contrast of the token pairs and fails on smaller or faded
+text.
 
 ## Interaction
 

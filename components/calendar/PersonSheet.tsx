@@ -5,10 +5,11 @@ import { groupBadgeClass } from "@/lib/group_colors.ts";
 import { t } from "@/lib/i18n.ts";
 import type { ViewEvent, ViewGroup, ViewPerson } from "@/lib/view_data.ts";
 import type { Ref } from "preact";
-import { useRef } from "preact/hooks";
+import { useEffect, useRef } from "preact/hooks";
 import { relativeLabel } from "@/lib/calendar/dates.ts";
 import type { PersonDetail } from "@/lib/calendar/people.ts";
 import { LinkedNotes, PersonDate, plainNotes } from "@/components/calendar/text.tsx";
+import { useFocusTrap } from "@/components/useFocusTrap.ts";
 import { useSwipeDismiss } from "@/components/calendar/useSwipeDismiss.ts";
 
 /**
@@ -79,7 +80,27 @@ export function PersonSheet({
   const group = person ? groups[person.affiliation] : undefined;
   const backdropRef = useRef<HTMLDivElement | null>(null);
   const sheetRef = useRef<HTMLElement | null>(null);
+  const titleRef = useRef<HTMLHeadingElement | null>(null);
   useSwipeDismiss(sheetRef, backdropRef, onClose);
+  useFocusTrap(sheetRef);
+
+  // Swapping the body (chooser to form, one person to another) removes the
+  // control that had focus. Start the new content from its title instead of
+  // dropping the reader back at the top of the page behind.
+  const view = choosing
+    ? "choose"
+    : addingEvent
+    ? "add-event"
+    : adding
+    ? "add-person"
+    : `${editing ? "edit" : "show"}-${person?.id}`;
+  useEffect(() => {
+    const sheet = sheetRef.current;
+    if (!open || !sheet) return;
+    sheet.scrollTop = 0;
+    if (!sheet.contains(document.activeElement)) titleRef.current?.focus();
+  }, [view]);
+
   return (
     <div
       ref={backdropRef}
@@ -100,7 +121,7 @@ export function PersonSheet({
       >
         <div class="mx-auto mb-4 h-1 w-10 rounded-full bg-line-2 sm:hidden" />
         <div class="flex items-start justify-between gap-4">
-          <div>
+          <div class="min-w-0">
             <p class="kicker">
               {choosing
                 ? t("addChooser.kicker")
@@ -112,7 +133,12 @@ export function PersonSheet({
                 ? t("calendar.editPerson")
                 : t("calendar.person")}
             </p>
-            <h2 id="person-detail-title" class="mt-1 text-xl font-semibold tracking-tight">
+            <h2
+              ref={titleRef}
+              id="person-detail-title"
+              tabIndex={-1}
+              class="mt-1 text-xl font-semibold tracking-tight outline-none"
+            >
               {choosing
                 ? t("addChooser.title")
                 : addingEvent
@@ -130,12 +156,12 @@ export function PersonSheet({
           <button
             ref={closeButtonRef}
             type="button"
-            class="grid size-8 shrink-0 place-items-center rounded-full border border-line-2 bg-surface text-ink-2 hover:bg-inset hover:text-ink"
+            class="-mr-1.5 -mt-1.5 grid size-11 shrink-0 place-items-center rounded-full border border-line-2 bg-surface text-ink-2 hover:bg-inset hover:text-ink"
             onClick={onClose}
             aria-label={t("common.close")}
           >
             <svg
-              class="size-3.5"
+              class="size-4"
               viewBox="0 0 14 14"
               fill="none"
               stroke="currentColor"
@@ -183,7 +209,7 @@ export function PersonSheet({
           : person && detail
           ? (
             <>
-              <dl class="mt-6 grid grid-cols-2 gap-2 text-sm">
+              <dl class="mt-6 grid grid-cols-2 gap-2">
                 <div class="rounded-lg bg-inset p-3">
                   <dt class="kicker">{t("personForm.born")}</dt>
                   <dd class="mt-1 font-medium tabular-nums">
@@ -240,7 +266,7 @@ export function PersonSheet({
 
               <div class="mt-2 rounded-lg bg-inset p-3">
                 <p class="kicker">{t("common.notes")}</p>
-                <p class="mt-1.5 whitespace-pre-wrap text-sm leading-6 text-ink-2">
+                <p class="mt-1.5 whitespace-pre-wrap leading-6 text-ink-2">
                   {person.notes
                     ? (
                       <LinkedNotes
@@ -264,16 +290,17 @@ export function PersonSheet({
                         <button
                           type="button"
                           onClick={() => onOpenPerson(mentioner)}
-                          class="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-sm hover:bg-inset"
-                          title={mentioner.notes}
+                          class="flex min-h-11 w-full items-center gap-3 rounded-md px-1.5 py-1.5 text-left hover:bg-inset"
                         >
-                          <span class="shrink-0 font-medium">{mentioner.name}</span>
-                          {mentioner.notes && (
-                            <span class="min-w-0 flex-1 truncate text-xs text-ink-3">
-                              {plainNotes(mentioner.notes, personLookup)}
-                            </span>
-                          )}
-                          <span class="ml-auto shrink-0 tabular-nums text-ink-3">
+                          <span class="min-w-0 flex-1">
+                            <span class="block font-medium">{mentioner.name}</span>
+                            {mentioner.notes && (
+                              <span class="line-clamp-2 text-sm text-ink-3">
+                                {plainNotes(mentioner.notes, personLookup)}
+                              </span>
+                            )}
+                          </span>
+                          <span class="shrink-0 tabular-nums text-ink-3">
                             {age === null
                               ? "—"
                               : age === 1

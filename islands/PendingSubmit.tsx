@@ -51,7 +51,7 @@ export function PendingSubmit(
           )
           : label}
       </button>
-      {pending && pendingHint && <p class="text-xs text-ink-3">{pendingHint}</p>}
+      {pending && pendingHint && <p class="text-sm text-ink-3">{pendingHint}</p>}
     </div>
   );
 }

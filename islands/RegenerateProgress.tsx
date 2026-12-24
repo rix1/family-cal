@@ -117,7 +117,7 @@ export function RegenerateProgress({ label, class: cls = "btn btn-danger" }: Pro
       </button>
 
       {running && (
-        <ol class="grid gap-2 text-sm" aria-live="polite">
+        <ol class="grid gap-2" aria-live="polite">
           {STEPS.map((step, index) => {
             const state = stepState(index, reached);
             return (
@@ -132,7 +132,7 @@ export function RegenerateProgress({ label, class: cls = "btn btn-danger" }: Pro
                 {step.key === "written" && hasLog && (
                   <button
                     type="button"
-                    class="text-xs font-medium text-accent-2 underline underline-offset-2 hover:text-accent"
+                    class="text-sm font-medium text-accent-2 underline underline-offset-2 hover:text-accent"
                     onClick={() => setDrawerOpen(true)}
                   >
                     show progress
@@ -144,7 +144,7 @@ export function RegenerateProgress({ label, class: cls = "btn btn-danger" }: Pro
         </ol>
       )}
 
-      {error && <p class="text-sm text-danger">Could not generate: {error}</p>}
+      {error && <p class="text-danger">Could not generate: {error}</p>}
 
       {drawerOpen && (
         <ModelLogDrawer
@@ -206,7 +206,7 @@ function ModelLogDrawer(
         <div class="flex items-center justify-between gap-3">
           <div>
             <p class="kicker">Local model</p>
-            <p class="text-sm text-ink-2">
+            <p class="text-ink-2">
               {done ? "Finished." : "Streaming live — chain-of-thought included."}
             </p>
           </div>
@@ -215,22 +215,22 @@ function ModelLogDrawer(
 
         {request && (
           <div class="mt-4 grid gap-1">
-            <p class="text-xs font-medium text-ink-2">
+            <p class="text-sm font-medium text-ink-2">
               POST <span class="font-mono">{request.endpoint}</span>
             </p>
-            <pre class="max-h-40 overflow-auto rounded-lg bg-inset p-3 font-mono text-[11px] leading-relaxed text-ink-2">{JSON.stringify(request.body, null, 2)}</pre>
+            <pre class="max-h-40 overflow-auto rounded-lg bg-inset p-3 font-mono text-sm leading-relaxed text-ink-2">{JSON.stringify(request.body, null, 2)}</pre>
           </div>
         )}
 
-        <p class="mt-4 text-xs font-medium text-ink-2">
+        <p class="mt-4 text-sm font-medium text-ink-2">
           Thinking{close === -1 && log ? " (live)" : ""}
         </p>
-        <pre class="mt-1 max-h-40 shrink-0 overflow-auto whitespace-pre-wrap rounded-lg bg-inset p-3 font-mono text-[11px] leading-relaxed text-ink-3">{thinking || (log ? "Model answered directly — no reasoning trace." : "Waiting for the first token…")}</pre>
+        <pre class="mt-1 max-h-40 shrink-0 overflow-auto whitespace-pre-wrap rounded-lg bg-inset p-3 font-mono text-sm leading-relaxed text-ink-3">{thinking || (log ? "Model answered directly — no reasoning trace." : "Waiting for the first token…")}</pre>
 
-        <p class="mt-4 text-xs font-medium text-ink-2">Final answer</p>
+        <p class="mt-4 text-sm font-medium text-ink-2">Final answer</p>
         <pre
           ref={logRef}
-          class="mt-1 min-h-0 flex-1 overflow-auto whitespace-pre-wrap rounded-lg bg-inset p-3 font-mono text-[11px] leading-relaxed text-ink"
+          class="mt-1 min-h-0 flex-1 overflow-auto whitespace-pre-wrap rounded-lg bg-inset p-3 font-mono text-sm leading-relaxed text-ink"
         >{answer || (close === -1 ? "…" : "")}</pre>
       </aside>
     </div>
@@ -241,7 +241,7 @@ function StepIcon({ state }: { state: StepState }) {
   if (state === "done") {
     return (
       <span
-        class="grid size-4 shrink-0 place-items-center rounded-full bg-accent text-[10px] font-bold text-on-accent"
+        class="grid size-5 shrink-0 place-items-center rounded-full bg-accent text-sm font-bold text-on-accent"
         aria-hidden="true"
       >
         ✓
@@ -251,10 +251,10 @@ function StepIcon({ state }: { state: StepState }) {
   if (state === "active") {
     return (
       <span
-        class="size-4 shrink-0 animate-spin rounded-full border-2 border-ink-3 border-t-transparent"
+        class="size-5 shrink-0 animate-spin rounded-full border-2 border-ink-3 border-t-transparent"
         aria-hidden="true"
       />
     );
   }
-  return <span class="size-4 shrink-0 rounded-full border-2 border-line" aria-hidden="true" />;
+  return <span class="size-5 shrink-0 rounded-full border-2 border-line" aria-hidden="true" />;
 }

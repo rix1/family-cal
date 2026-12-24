@@ -445,7 +445,7 @@ export function Editor({
                       placeholder="Name"
                     />
                     {row.id && (
-                      <span class="mt-1 block truncate font-mono text-[10px] text-ink-3">
+                      <span class="mt-1 block truncate font-mono text-sm text-ink-3">
                         {row.id}
                       </span>
                     )}
@@ -521,7 +521,7 @@ export function Editor({
                           <button
                             key={person.id}
                             type="button"
-                            class={`flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm ${
+                            class={`flex w-full items-center justify-between gap-3 min-h-11 px-3 py-2 text-left text-sm ${
                               suggestionIndex === mentionMenu.activeIndex
                                 ? "bg-accent-soft text-accent-2"
                                 : "hover:bg-inset"
@@ -530,7 +530,7 @@ export function Editor({
                             onClick={() => chooseMention(person)}
                           >
                             <span class="font-medium">{person.name}</span>
-                            <span class="font-mono text-xs text-ink-3">@{person.id}</span>
+                            <span class="font-mono text-sm text-ink-3">@{person.id}</span>
                           </button>
                         ))}
                       </div>
@@ -557,13 +557,14 @@ export function Editor({
         )}
       </section>
 
-      <p class="mt-3 text-xs text-ink-3">
+      <p class="mt-3 text-sm text-ink-3">
         Born and Died take a full <code>YYYY-MM-DD</code> date or blank. Type <code>@</code>{" "}
         in notes to link another person.
       </p>
 
       <div
         role="status"
+        aria-live="polite"
         class={`toast fixed bottom-4 left-1/2 z-30 -translate-x-1/2 ${toast ? "visible" : ""}`}
       >
         {toast}

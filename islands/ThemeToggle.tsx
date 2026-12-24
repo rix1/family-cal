@@ -26,7 +26,6 @@ export function ThemeToggle() {
       type="button"
       onClick={toggleTheme}
       aria-label={dark ? t("theme.useLight") : t("theme.useDark")}
-      title={dark ? t("theme.useLight") : t("theme.useDark")}
     >
       {dark
         ? (

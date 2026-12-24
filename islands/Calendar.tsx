@@ -263,7 +263,7 @@ export function Calendar({
 
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(""), 3200);
+    const timer = setTimeout(() => setToast(""), 6000);
     return () => clearTimeout(timer);
   }, [toast]);
 
@@ -288,7 +288,7 @@ export function Calendar({
       cancelAnimationFrame(raf);
       document.body.style.overflow = previousOverflow;
       globalThis.removeEventListener("keydown", onKeyDown);
-      personTrigger.current?.focus();
+      personTrigger.current?.focus({ preventScroll: true });
     };
   }, [sheetShown]);
 
@@ -614,15 +614,13 @@ export function Calendar({
                         ? t("calendar.remembering", { name: p.name })
                         : t("calendar.todayBirthday", { name: p.name })}
                       {!gone && age != null && (
-                        <span class="font-normal text-on-accent/80">
+                        <span class="font-normal text-on-accent">
                           {` · ${t("calendar.age.turns", { age })}`}
                         </span>
                       )}
                     </span>
                     <span
-                      class={`mt-0.5 block text-sm leading-snug ${
-                        gone ? "text-ink-2" : "text-on-accent/80"
-                      }`}
+                      class={`mt-0.5 block leading-snug ${gone ? "text-ink-2" : "text-on-accent"}`}
                     >
                       {gone
                         ? t("calendar.rememberingHint")
@@ -641,7 +639,7 @@ export function Calendar({
           </section>
         )}
         {followedGroups.length === 0 && (
-          <div class="mb-4 flex items-center gap-3 rounded-xl border border-accent/40 bg-accent-soft px-4 py-3 text-sm text-accent-2">
+          <div class="mb-4 flex items-center gap-3 rounded-xl border border-accent/40 bg-accent-soft px-4 py-3 text-accent-2">
             <svg
               class="size-5 shrink-0"
               viewBox="0 0 24 24"
@@ -671,7 +669,7 @@ export function Calendar({
               {birthdaysCelebratedThisYear}
               <span class="font-normal text-ink-3">/{birthdayPeopleThisYear.length}</span>
             </p>
-            <p class="mt-1 text-sm text-ink-2">{t("calendar.birthdaysCelebrated")}</p>
+            <p class="mt-1 text-ink-2">{t("calendar.birthdaysCelebrated")}</p>
             <div
               class="mt-4 h-1 overflow-hidden rounded-full bg-inset"
               aria-hidden="true"
@@ -695,10 +693,10 @@ export function Calendar({
             }
             <div class="mt-6 flex gap-1.5">
               <div class="flex flex-col justify-between">
-                <span class="text-[0.625rem] text-ink-3">
+                <span class="text-sm text-ink-3">
                   {localizedMonthNames(dateLocale(), "short")[0]}
                 </span>
-                <span class="text-[0.625rem] text-ink-3">
+                <span class="text-sm text-ink-3">
                   {localizedMonthNames(dateLocale(), "short")[11]}
                 </span>
               </div>
@@ -708,7 +706,7 @@ export function Calendar({
           <article class="card p-5 sm:col-span-2">
             <div class="flex items-baseline justify-between gap-3">
               <p class="kicker">{t("calendar.nextUp")}</p>
-              <p class="text-xs text-ink-3">{t("calendar.next120")}</p>
+              <p class="text-sm text-ink-3">{t("calendar.next120")}</p>
             </div>
             {
               /* Explicit grid-cols-1: minmax(0,1fr) lets rows shrink below their
@@ -727,7 +725,7 @@ export function Calendar({
                   ))
                 )
                 : (
-                  <p class="text-sm text-ink-2">
+                  <p class="text-ink-2">
                     {t("calendar.emptyNext120")}
                   </p>
                 )}
@@ -751,7 +749,7 @@ export function Calendar({
                   ))
                 )
                 : (
-                  <p class="text-sm text-ink-2">
+                  <p class="text-ink-2">
                     {t("calendar.emptyLast90")}
                   </p>
                 )}
@@ -761,12 +759,12 @@ export function Calendar({
             <p class="kicker">{t("calendar.inFocus")}</p>
             {missing.length > 0 && (
               <div>
-                <p class="text-sm font-medium">
+                <p class="font-medium">
                   {missing.length === 1
                     ? t("calendar.missingDates.one")
                     : t("calendar.missingDates.other", { count: missing.length })}
                 </p>
-                <p class="mt-0.5 text-xs text-ink-3">
+                <p class="mt-0.5 text-sm text-ink-3">
                   {t("calendar.missingHint")}
                 </p>
                 <div class="mt-2.5 flex flex-wrap gap-1.5">
@@ -775,8 +773,7 @@ export function Calendar({
                       key={p.id}
                       type="button"
                       onClick={() => openPerson(p)}
-                      class="rounded-full border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink-2 hover:border-line-2 hover:text-ink"
-                      title={p.notes}
+                      class="rounded-full min-h-11 border border-line-2 bg-surface px-3.5 py-1 font-medium text-ink-2 hover:border-line-2 hover:text-ink"
                     >
                       {p.name}
                     </button>
@@ -789,14 +786,14 @@ export function Calendar({
               <>
                 <a
                   href="/recall/"
-                  class="group flex items-center gap-3 rounded-lg border border-line-2 px-3.5 py-3 text-sm transition-colors hover:bg-inset"
+                  class="group flex items-center gap-3 rounded-lg border border-line-2 px-3.5 py-3 transition-colors hover:bg-inset"
                 >
                   <span class="grid size-9 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent-2">
                     <DiceIcon class="size-4" />
                   </span>
                   <span class="min-w-0 flex-1">
                     <span class="block font-medium">{t("calendar.recall")}</span>
-                    <span class="mt-0.5 block text-xs text-ink-3">
+                    <span class="mt-0.5 block text-sm text-ink-3">
                       {t("calendar.recallHint")}
                     </span>
                   </span>
@@ -818,12 +815,12 @@ export function Calendar({
                 ? (
                   <div class="rounded-lg border border-accent/30 bg-accent-soft px-3.5 py-3">
                     <div class="flex items-baseline justify-between gap-2">
-                      <p class="text-sm font-medium text-accent-2">
+                      <p class="font-medium text-accent-2">
                         {t("calendar.checklist.title")}
                       </p>
                       <button
                         type="button"
-                        class="text-xs font-medium text-ink-3 hover:text-ink"
+                        class="-my-2 min-h-11 px-1 text-sm font-medium text-ink-3 hover:text-ink"
                         onClick={() => {
                           setChecklistDismissed(true);
                           fetch("/api/welcome", {
@@ -854,7 +851,7 @@ export function Calendar({
                         <li key={item.label}>
                           <a
                             href="/profile/"
-                            class="group flex items-center gap-2.5 rounded-md px-1.5 py-1 text-sm hover:bg-surface/60"
+                            class="group flex min-h-11 items-center gap-2.5 rounded-md px-1.5 py-1 hover:bg-surface/60"
                           >
                             {item.done
                               ? (
@@ -889,14 +886,14 @@ export function Calendar({
                 : (
                   <a
                     href="/profile/"
-                    class="group flex items-center gap-3 rounded-lg border border-line-2 px-3.5 py-3 text-sm transition-colors hover:bg-inset"
+                    class="group flex items-center gap-3 rounded-lg border border-line-2 px-3.5 py-3 transition-colors hover:bg-inset"
                   >
                     <span class="grid size-9 shrink-0 place-items-center rounded-lg bg-accent-soft text-accent-2">
                       <SlidersIcon class="size-4" />
                     </span>
                     <span class="min-w-0 flex-1">
                       <span class="block font-medium">{t("calendar.settings")}</span>
-                      <span class="mt-0.5 block text-xs text-ink-3">
+                      <span class="mt-0.5 block text-sm text-ink-3">
                         {t("calendar.profileSummary")}
                       </span>
                     </span>
@@ -954,7 +951,7 @@ export function Calendar({
                   active: activeGroups,
                   onToggle: (key) => setActiveGroups((current) => toggleSelection(current, key)),
                   footer: (
-                    <p class="text-xs leading-relaxed text-ink-3">
+                    <p class="text-sm leading-relaxed text-ink-3">
                       {t("calendar.filter.groupsFooter")}{" "}
                       <a
                         href="/profile/"
@@ -974,10 +971,10 @@ export function Calendar({
             >
               <button
                 type="button"
-                title={t("calendar.viewTimeline")}
-                aria-pressed={viewMode === "timeline"}
+                aria-label={t("calendar.viewTimeline")}
+                aria-pressed={viewMode === "timeline" ? "true" : "false"}
                 onClick={() => switchViewMode("timeline")}
-                class={`grid size-8 place-items-center rounded-md ${
+                class={`grid size-11 place-items-center rounded-md ${
                   viewMode === "timeline" ? "bg-inset text-ink" : "text-ink-3 hover:text-ink"
                 }`}
               >
@@ -985,10 +982,10 @@ export function Calendar({
               </button>
               <button
                 type="button"
-                title={t("calendar.viewTable")}
-                aria-pressed={viewMode === "table"}
+                aria-label={t("calendar.viewTable")}
+                aria-pressed={viewMode === "table" ? "true" : "false"}
                 onClick={() => switchViewMode("table")}
-                class={`grid size-8 place-items-center rounded-md ${
+                class={`grid size-11 place-items-center rounded-md ${
                   viewMode === "table" ? "bg-inset text-ink" : "text-ink-3 hover:text-ink"
                 }`}
               >
@@ -1014,7 +1011,7 @@ export function Calendar({
             type="button"
             onClick={loadPastEvents}
             disabled={firstMonthOffset <= -maxPastMonths}
-            class="btn btn-ghost btn-sm"
+            class="btn btn-ghost"
           >
             {firstMonthOffset <= -maxPastMonths ? t("calendar.noMorePast") : t("calendar.loadPast")}
           </button>
@@ -1027,14 +1024,14 @@ export function Calendar({
                 <section
                   key={m.key}
                   id={`month-${m.key}`}
-                  style={{ scrollMarginTop: "64px" }}
+                  style={{ scrollMarginTop: "var(--header-h)" }}
                 >
-                  <div class="sticky top-[57px] z-10 -mx-4 border-b border-line bg-page/85 px-4 py-2.5 backdrop-blur-md">
+                  <div class="sticky top-[var(--header-h)] z-10 -mx-4 border-b border-line bg-page/85 px-4 py-2.5 backdrop-blur-md">
                     <div class="mx-auto flex max-w-5xl items-baseline justify-between">
                       <h2 class="text-base font-semibold">
                         {monthFormat().format(m.date)}
                       </h2>
-                      <span class="text-xs tabular-nums text-ink-3">
+                      <span class="text-sm tabular-nums text-ink-3">
                         {m.events.length}{" "}
                         {m.events.length === 1 ? t("calendar.eventOne") : t("calendar.eventOther")}
                       </span>
@@ -1105,7 +1102,8 @@ export function Calendar({
 
       <div
         role="status"
-        class={`toast fixed bottom-4 left-1/2 z-30 max-w-[calc(100%-2rem)] -translate-x-1/2 ${
+        aria-live="polite"
+        class={`toast fixed bottom-4 left-1/2 z-50 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 ${
           toast ? "visible" : ""
         }`}
       >

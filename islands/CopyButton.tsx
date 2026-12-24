@@ -19,7 +19,7 @@ export function CopyButton({ value, label = "Copy" }: Props) {
   }
 
   return (
-    <button type="button" onClick={copy} class="btn btn-ghost btn-sm shrink-0">
+    <button type="button" onClick={copy} class="btn btn-ghost shrink-0">
       {copied ? "Copied" : label}
     </button>
   );

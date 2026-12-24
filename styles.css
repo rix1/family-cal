@@ -10,6 +10,10 @@
 /* ---------------------------------------------------------------------------
    Design tokens. The whole app reads from these semantic variables; dark mode
    only swaps the values, so no per-component overrides exist anywhere.
+
+   Every text color reaches 4.5:1 on every surface it is used on, in both
+   themes, and `--field` (outlines of form controls) reaches 3:1.
+   test/contrast_test.ts fails when a change here breaks that.
 --------------------------------------------------------------------------- */
 :root {
   color-scheme: light;
@@ -18,17 +22,18 @@
   --surface: #fffefb;
   --inset: #edebe3;
   --ink: #211f1a;
-  --ink-2: #5d594e;
-  --ink-3: #8e8a7d;
+  --ink-2: #4f4b41;
+  --ink-3: #6a665a;
   --line: #e4e2d9;
   --line-2: #cfccc0;
+  --field: #8a8678;
 
   --accent: #0e7466;
   --accent-2: #0a5249;
   --accent-soft: #dfefe9;
   --on-accent: #ffffff;
 
-  --gold: #8a6411;
+  --gold: #825d0e;
   --gold-soft: #f5ecd5;
   --norway: #36608d;
   --norway-soft: #e4ecf6;
@@ -52,7 +57,7 @@
   --gc-pink-soft: #f7e5ef;
   --gc-rose: #b23a2f;
   --gc-rose-soft: #f8e4e1;
-  --gc-amber: #8a6411;
+  --gc-amber: #825d0e;
   --gc-amber-soft: #f6ead2;
 
   --sh-card: 0 1px 2px rgb(33 31 26 / 0.05);
@@ -66,10 +71,11 @@ html[data-theme="dark"] {
   --surface: #1d1c19;
   --inset: #27251f;
   --ink: #eae8e1;
-  --ink-2: #a6a296;
-  --ink-3: #777265;
+  --ink-2: #bab6aa;
+  --ink-3: #9b9689;
   --line: #2e2c26;
   --line-2: #403d35;
+  --field: #7d786b;
 
   --accent: #38ad9b;
   --accent-2: #74d2c1;
@@ -106,6 +112,13 @@ html[data-theme="dark"] {
   --sh-pop: 0 4px 12px rgb(0 0 0 / 0.4), 0 16px 40px rgb(0 0 0 / 0.5);
 }
 
+/* Type floor: `text-sm` (14px) is the smallest size there is, for secondary text;
+   running text is the 16px default. Removing `text-xs` keeps it that way. All
+   sizes are rem, so they follow the reader's own browser text size. */
+@theme {
+  --text-xs: initial;
+}
+
 @theme inline {
   --color-page: var(--page);
   --color-surface: var(--surface);
@@ -115,6 +128,7 @@ html[data-theme="dark"] {
   --color-ink-3: var(--ink-3);
   --color-line: var(--line);
   --color-line-2: var(--line-2);
+  --color-field: var(--field);
   --color-accent: var(--accent);
   --color-accent-2: var(--accent-2);
   --color-accent-soft: var(--accent-soft);
@@ -150,6 +164,9 @@ html[data-theme="dark"] {
 @layer base {
   html {
     scroll-behavior: smooth;
+    /* Height of the sticky AppHeader including its border, for whatever sticks
+       or scrolls to a position below it. */
+    --header-h: calc(3.5rem + 1px);
   }
 
   body {
@@ -159,6 +176,14 @@ html[data-theme="dark"] {
     font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
     font-feature-settings: "ss01", "cv01";
     -webkit-font-smoothing: antialiased;
+    /* A long Norwegian name breaks rather than pushing the page sideways. */
+    overflow-wrap: break-word;
+  }
+
+  /* One focus ring for everything reached by keyboard. */
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
 
   ::selection {
@@ -173,12 +198,11 @@ html[data-theme="dark"] {
 }
 
 @layer components {
-  /* Small uppercase section label. */
+  /* Quiet section label: sentence case, since capitals are slower to read. */
   .kicker {
-    font-size: 0.6875rem;
+    font-size: 0.875rem;
     font-weight: 600;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    line-height: 1.25rem;
     color: var(--ink-3);
   }
 
@@ -209,27 +233,22 @@ html[data-theme="dark"] {
 
   .btn {
     display: inline-flex;
-    min-height: 2.25rem;
+    min-height: 2.75rem;
     align-items: center;
     justify-content: center;
     gap: 0.4rem;
-    white-space: nowrap;
     border: 1px solid transparent;
     border-radius: 0.5rem;
-    padding: 0.4375rem 0.875rem;
+    padding: 0.5rem 1rem;
     font: inherit;
-    font-size: 0.875rem;
+    font-size: 1rem;
     font-weight: 500;
-    line-height: 1.25rem;
+    line-height: 1.375rem;
+    text-align: center;
     color: var(--ink);
     text-decoration: none;
     cursor: pointer;
     transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
-  }
-
-  .btn:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
   }
 
   .btn:disabled {
@@ -266,22 +285,68 @@ html[data-theme="dark"] {
     background: var(--danger-soft);
   }
 
+  /* Narrower, for rows of actions in tables; still a full-height target. */
   .btn-sm {
-    min-height: 1.875rem;
-    border-radius: 0.4375rem;
-    padding: 0.1875rem 0.625rem;
-    font-size: 0.8125rem;
+    padding-inline: 0.75rem;
+    font-size: 0.875rem;
   }
 
+  /* On/off switch for a `<button role="switch" aria-checked>`. The button is the
+     44px target; the track and knob are drawn inside it. */
+  .switch {
+    position: relative;
+    display: inline-block;
+    width: 3.25rem;
+    height: 2.75rem;
+    flex: none;
+    border-radius: 0.5rem;
+  }
+
+  .switch::before,
+  .switch::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    border-radius: 999px;
+  }
+
+  .switch::before {
+    inset-inline: 0;
+    height: 1.75rem;
+    transform: translateY(-50%);
+    background: var(--field);
+    transition: background 120ms ease;
+  }
+
+  .switch::after {
+    left: 0.1875rem;
+    width: 1.375rem;
+    height: 1.375rem;
+    transform: translateY(-50%);
+    background: var(--surface);
+    transition: transform 120ms ease;
+  }
+
+  .switch[aria-checked="true"]::before {
+    background: var(--accent);
+  }
+
+  .switch[aria-checked="true"]::after {
+    transform: translate(1.5rem, -50%);
+  }
+
+  /* 16px or more: iPhones zoom the page in when a smaller field gets focus. */
   .input {
     width: 100%;
+    min-height: 2.75rem;
     box-sizing: border-box;
-    border: 1px solid var(--line-2);
+    border: 1px solid var(--field);
     border-radius: 0.5rem;
     background: var(--surface);
     padding: 0.5rem 0.75rem;
     font: inherit;
-    font-size: 0.875rem;
+    font-size: 1rem;
+    font-weight: 400;
     line-height: 1.45;
     color: var(--ink);
     transition: border-color 120ms ease, box-shadow 120ms ease;
@@ -292,9 +357,10 @@ html[data-theme="dark"] {
   }
 
   .input:focus {
-    outline: none;
+    outline: 2px solid var(--accent);
+    outline-offset: -1px;
     border-color: var(--accent);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent);
   }
 
   .input-invalid {
@@ -304,14 +370,13 @@ html[data-theme="dark"] {
 
   /* Native date inputs (touch devices). WebKit gives them an intrinsic
      width that overflows narrow grid cells and centers the value; make
-     them behave like the text inputs they replace. The min-height keeps
-     an empty field from collapsing (iOS renders no value node then). */
+     them behave like the text inputs they replace. The min-height on
+     .input keeps an empty field from collapsing (iOS renders no value
+     node then). */
   .input[type="date"] {
     -webkit-appearance: none;
     appearance: none;
     min-width: 0;
-    min-height: 2.3rem;
-    min-height: calc(1lh + 1rem + 2px);
   }
 
   .input[type="date"]::-webkit-date-and-time-value {
@@ -323,12 +388,13 @@ html[data-theme="dark"] {
     display: inline-flex;
     align-items: center;
     gap: 0.3rem;
-    border-radius: 999px;
-    padding: 0.1875rem 0.5625rem;
-    font-size: 0.6875rem;
+    max-width: 100%;
+    /* Half the one-line height: a pill, and still tidy if a long name wraps. */
+    border-radius: 0.8125rem;
+    padding: 0.1875rem 0.625rem;
+    font-size: 0.875rem;
     font-weight: 600;
-    line-height: 1rem;
-    white-space: nowrap;
+    line-height: 1.25rem;
   }
 
   /* Groups editor: a badge preview that tracks the row's checked color radio,
@@ -373,15 +439,16 @@ html[data-theme="dark"] {
   /* Toggleable filter/group pill driven by aria-pressed. */
   .chip {
     display: inline-flex;
+    min-height: 2.75rem;
     align-items: center;
     gap: 0.35rem;
     cursor: pointer;
-    border: 1px solid var(--line-2);
-    border-radius: 999px;
+    border: 1px solid var(--field);
+    border-radius: 1.375rem;
     background: var(--surface);
-    padding: 0.3125rem 0.75rem;
+    padding: 0.375rem 1rem;
     font: inherit;
-    font-size: 0.8125rem;
+    font-size: 1rem;
     font-weight: 500;
     color: var(--ink-2);
     transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
@@ -405,7 +472,13 @@ html[data-theme="dark"] {
     top: calc(100% + 0.5rem);
     z-index: 50;
     display: grid;
-    min-width: 13rem;
+    width: max-content;
+    min-width: 15rem;
+    max-width: calc(100vw - 2rem);
+    /* Never taller than what is left of a small or zoomed screen. */
+    max-height: calc(100vh - var(--header-h) - 1rem);
+    max-height: calc(100dvh - var(--header-h) - 1rem);
+    overflow-y: auto;
     border: 1px solid var(--line);
     border-radius: 0.75rem;
     background: var(--surface);
@@ -421,17 +494,18 @@ html[data-theme="dark"] {
   .menu button {
     display: flex;
     width: 100%;
+    min-height: 2.75rem;
     box-sizing: border-box;
     align-items: center;
     justify-content: flex-start;
-    gap: 0.625rem;
+    gap: 0.75rem;
     border: 0;
     border-radius: 0.5rem;
     background: transparent;
     padding: 0.5rem 0.625rem;
     color: var(--ink);
     font: inherit;
-    font-size: 0.8125rem;
+    font-size: 1rem;
     font-weight: 500;
     text-align: left;
     text-decoration: none;
@@ -464,13 +538,11 @@ html[data-theme="dark"] {
     color: var(--danger);
   }
 
-  /* Small uppercase caption that labels a group of menu items. */
+  /* Quiet caption that labels a group of menu items. */
   .menu-label {
     padding: 0.5rem 0.625rem 0.25rem;
-    font-size: 0.6875rem;
+    font-size: 0.875rem;
     font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
     color: var(--ink-3);
   }
 
@@ -482,8 +554,8 @@ html[data-theme="dark"] {
   }
 
   .menu svg {
-    width: 1rem;
-    height: 1rem;
+    width: 1.25rem;
+    height: 1.25rem;
     flex: none;
     fill: none;
     stroke: currentColor;
@@ -497,16 +569,14 @@ html[data-theme="dark"] {
     width: 100%;
     border-collapse: collapse;
     text-align: left;
-    font-size: 0.875rem;
+    font-size: 1rem;
   }
 
   .data-table th {
     padding: 0.625rem 1rem;
     border-bottom: 1px solid var(--line);
-    font-size: 0.6875rem;
+    font-size: 0.875rem;
     font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
     color: var(--ink-3);
   }
 
@@ -522,7 +592,7 @@ html[data-theme="dark"] {
 
   /* Rendered newsletter Markdown; styles are inlined on rich-text copy. */
   .md-preview {
-    font-size: 0.9375rem;
+    font-size: 1rem;
     line-height: 1.6;
     color: var(--ink);
   }
@@ -550,7 +620,7 @@ html[data-theme="dark"] {
   }
 
   .md-preview h3 {
-    font-size: 1rem;
+    font-size: 1.0625rem;
   }
 
   .md-preview > :first-child {
@@ -615,8 +685,8 @@ html[data-theme="dark"] {
     pointer-events: none;
     border-radius: 0.5rem;
     background: var(--ink);
-    padding: 0.625rem 1rem;
-    font-size: 0.875rem;
+    padding: 0.75rem 1rem;
+    font-size: 1rem;
     font-weight: 500;
     color: var(--page);
     box-shadow: var(--sh-pop);
@@ -659,7 +729,7 @@ html[data-theme="dark"] {
     background: var(--ink);
     padding: 0.375rem 0.625rem;
     color: var(--page);
-    font-size: 0.75rem;
+    font-size: 0.875rem;
     line-height: 1.35;
     pointer-events: none;
     box-shadow: var(--sh-pop);

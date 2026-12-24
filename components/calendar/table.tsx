@@ -28,7 +28,7 @@ function SortHeader({
       <button
         type="button"
         onClick={() => onToggle(sortKey)}
-        class={`inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wide ${
+        class={`inline-flex items-center gap-1 text-sm font-semibold ${
           active ? "text-ink" : "text-ink-3 hover:text-ink"
         }`}
       >
@@ -71,7 +71,7 @@ export function CalendarTable({
 }) {
   return (
     <section class="card overflow-x-auto" aria-label={t("calendar.upcoming")}>
-      <table class="w-full min-w-[34rem] text-sm">
+      <table class="w-full min-w-[34rem]">
         <thead>
           <tr class="border-b border-line">
             <SortHeader
@@ -127,7 +127,7 @@ export function CalendarTable({
                     {row.badge && <span class="badge bg-inset text-ink-2">{row.badge}</span>}
                   </div>
                   {row.note && (
-                    <p class="mt-0.5 text-xs text-ink-3">
+                    <p class="mt-0.5 text-sm text-ink-3">
                       <LinkedNotes
                         text={row.note}
                         personLookup={personLookup}

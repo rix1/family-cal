@@ -22,9 +22,8 @@ export function LanguageToggle({ variant = "menu" }: { variant?: "menu" | "compa
       <button
         type="button"
         onClick={switchLanguage}
-        class="btn btn-ghost h-9 px-2.5 text-xs font-semibold tracking-wide"
+        class="btn btn-ghost min-w-11 px-2.5 font-semibold"
         aria-label={t("lang.switchTo")}
-        title={t("lang.switchTo")}
         lang={next}
       >
         {next === "en" ? "EN" : "NO"}
@@ -37,7 +36,6 @@ export function LanguageToggle({ variant = "menu" }: { variant?: "menu" | "compa
       type="button"
       onClick={switchLanguage}
       aria-label={t("lang.switchTo")}
-      title={t("lang.switchTo")}
       lang={next}
     >
       <svg aria-hidden="true" viewBox="0 0 24 24">

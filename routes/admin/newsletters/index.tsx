@@ -128,7 +128,7 @@ export default define.page<typeof handlers>(({ data }) => (
       <div class="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 class="text-2xl font-semibold tracking-tight">Newsletters</h1>
-          <p class="mt-1 max-w-2xl text-sm text-ink-2">
+          <p class="mt-1 max-w-2xl text-ink-2">
             Monthly birthday emails in Norwegian. Drafts are prepared here per audience segment;
             review each one, then send it via Resend — every recipient gets their own copy.
           </p>
@@ -144,7 +144,7 @@ export default define.page<typeof handlers>(({ data }) => (
                 class="card absolute right-0 z-30 mt-2 grid w-[min(20rem,calc(100vw-2rem))] gap-4 p-4 shadow-pop"
               >
                 <input type="hidden" name="action" value="generate" />
-                <label class="grid gap-1.5 text-sm font-medium">
+                <label class="grid gap-1.5 font-medium">
                   Month
                   <input
                     type="month"
@@ -155,7 +155,7 @@ export default define.page<typeof handlers>(({ data }) => (
                     value={data.monthMin}
                     class="input"
                   />
-                  <span class="text-xs font-normal text-ink-3">
+                  <span class="text-sm font-normal text-ink-3">
                     One draft per subscriber segment with birthdays. Running this again for a month
                     that already has drafts adds more — delete unwanted ones instead.
                   </span>
@@ -167,14 +167,14 @@ export default define.page<typeof handlers>(({ data }) => (
             </details>
           )
           : (
-            <button
-              type="button"
-              disabled
-              title="No one has subscribed to the newsletter yet — ask a viewer to subscribe under their account menu first."
-              class="btn btn-primary"
-            >
-              Generate drafts
-            </button>
+            <div class="grid justify-items-start gap-1.5">
+              <button type="button" disabled class="btn btn-primary">
+                Generate drafts
+              </button>
+              <p class="max-w-xs text-sm text-ink-3">
+                Nobody subscribes yet. Drafts are written for subscribers only.
+              </p>
+            </div>
           )}
       </div>
 
@@ -188,7 +188,7 @@ export default define.page<typeof handlers>(({ data }) => (
       {data.deleted && <Toast message="Newsletter deleted." />}
       {data.unsubscribed && <Toast message="Subscriber removed." />}
       {Boolean(data.missing.length) && (
-        <p class="mt-6 rounded-xl border border-gold/40 bg-gold-soft px-4 py-3 text-sm font-medium text-gold">
+        <p class="mt-6 rounded-xl border border-gold/40 bg-gold-soft px-4 py-3 font-medium text-gold">
           A newsletter for {data.currentMonth}{" "}
           has not been created for segment{data.missing.length === 1 ? "" : "s"}
           : {data.missing.join(", ")}.
@@ -238,7 +238,7 @@ export default define.page<typeof handlers>(({ data }) => (
                     </a>
                     <ConfirmPopover
                       id={`confirm-del-${draft.id}`}
-                      triggerClass="inline-flex size-8 items-center justify-center rounded-md text-ink-3 transition hover:bg-danger-soft hover:text-danger"
+                      triggerClass="inline-flex size-11 items-center justify-center rounded-md text-ink-3 transition hover:bg-danger-soft hover:text-danger"
                       triggerLabel="Delete newsletter"
                       message="Delete this newsletter permanently? Generating the month again recreates it while the segment still has subscribers and birthdays."
                       confirmLabel="Delete newsletter"
@@ -294,7 +294,7 @@ export default define.page<typeof handlers>(({ data }) => (
                   <td class="text-right">
                     <ConfirmPopover
                       id={`confirm-unsub-${subscriber.token}`}
-                      triggerClass="inline-flex size-8 items-center justify-center rounded-md text-ink-3 transition hover:bg-danger-soft hover:text-danger"
+                      triggerClass="inline-flex size-11 items-center justify-center rounded-md text-ink-3 transition hover:bg-danger-soft hover:text-danger"
                       triggerLabel={`Remove ${subscriber.name} from the newsletter`}
                       message={`Remove ${subscriber.name} from the newsletter? They stop receiving it until they subscribe again.`}
                       confirmLabel="Remove subscriber"
@@ -332,10 +332,10 @@ export default define.page<typeof handlers>(({ data }) => (
         <div class="grid content-start gap-3">
           <section class="card p-5">
             <h2 class="text-lg font-semibold">Segments</h2>
-            <p class="mt-1 text-xs text-ink-3">
+            <p class="mt-1 text-sm text-ink-3">
               One newsletter is drafted per distinct group combination.
             </p>
-            <ul class="mt-3 grid gap-1.5 text-sm">
+            <ul class="mt-3 grid gap-1.5">
               {data.segments.map((segment) => (
                 <li class="flex items-center justify-between gap-3">
                   <span class="font-medium">{segment.key}</span>

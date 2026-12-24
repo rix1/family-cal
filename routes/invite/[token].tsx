@@ -108,7 +108,7 @@ export default define.page<typeof handlers>(({ data }) => (
         </p>
 
         <form method="post" class="mt-8 grid gap-6">
-          <label class="grid gap-2 text-sm font-medium">
+          <label class="grid gap-2 font-medium">
             {t("invite.name")}
             <input
               name="name"
@@ -120,7 +120,7 @@ export default define.page<typeof handlers>(({ data }) => (
             />
           </label>
 
-          <label class="grid gap-2 text-sm font-medium">
+          <label class="grid gap-2 font-medium">
             {t("invite.email")}
             <input
               type="email"
@@ -130,14 +130,14 @@ export default define.page<typeof handlers>(({ data }) => (
               class="input"
               placeholder={t("login.emailPlaceholder")}
             />
-            <span class="text-xs font-normal text-ink-3">
+            <span class="text-sm font-normal text-ink-3">
               {t("invite.emailHint")}
             </span>
           </label>
 
           <fieldset>
-            <legend class="text-sm font-medium">{t("invite.groups")}</legend>
-            <p class="mt-1 text-xs leading-relaxed text-ink-3">
+            <legend class="font-medium">{t("invite.groups")}</legend>
+            <p class="mt-1 text-sm leading-relaxed text-ink-3">
               {t("invite.groupsHint")}
             </p>
             <div class="mt-3">
@@ -150,7 +150,7 @@ export default define.page<typeof handlers>(({ data }) => (
           </button>
         </form>
 
-        <p class="mt-6 text-center text-xs text-ink-3">
+        <p class="mt-6 text-center text-sm text-ink-3">
           {t("invite.footer.before")}{" "}
           <a href="/about" class="font-medium text-accent-2 underline underline-offset-2">
             {t("invite.footer.link")}

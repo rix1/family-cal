@@ -131,7 +131,7 @@ export function WelcomeTour({
                 </div>
               )
               : (
-                <p class="mt-2 rounded-lg border border-dashed border-line-2 px-3.5 py-3 text-sm text-ink-3">
+                <p class="mt-2 rounded-lg border border-dashed border-line-2 px-3.5 py-3 text-ink-2">
                   {t("tour.welcome.noGroups")}
                 </p>
               )}
@@ -154,14 +154,14 @@ export function WelcomeTour({
             </p>
             <div class="mt-4 flex flex-wrap gap-2">
               <a
-                class="btn btn-primary btn-sm"
+                class="btn btn-primary"
                 href={googleUrl}
                 target="_blank"
                 rel="noopener noreferrer"
               >
                 {t("profile.feed.google")}
               </a>
-              <a class="btn btn-ghost btn-sm" href={webcalUrl}>
+              <a class="btn btn-ghost" href={webcalUrl}>
                 {t("profile.feed.apple")}
               </a>
             </div>
@@ -191,7 +191,7 @@ export function WelcomeTour({
             </p>
             {subscribed
               ? (
-                <p class="mt-4 rounded-lg border border-accent/40 bg-accent-soft px-3.5 py-2.5 text-sm font-medium text-accent-2">
+                <p class="mt-4 rounded-lg border border-accent/40 bg-accent-soft px-3.5 py-2.5 font-medium text-accent-2">
                   {t("tour.email.subscribed")}
                 </p>
               )
@@ -200,7 +200,7 @@ export function WelcomeTour({
                 <div class="mt-4">
                   <button
                     type="button"
-                    class="btn btn-primary btn-sm"
+                    class="btn btn-primary"
                     disabled={subscribing}
                     onClick={subscribe}
                   >
@@ -228,7 +228,7 @@ export function WelcomeTour({
               </p>
               {passkeyAdded
                 ? (
-                  <p class="mt-4 rounded-lg border border-accent/40 bg-accent-soft px-3.5 py-2.5 text-sm font-medium text-accent-2">
+                  <p class="mt-4 rounded-lg border border-accent/40 bg-accent-soft px-3.5 py-2.5 font-medium text-accent-2">
                     {t("profile.flash.passkeyAdded")}
                   </p>
                 )
@@ -236,7 +236,7 @@ export function WelcomeTour({
                   <div class="mt-4 flex">
                     <PasskeyButton
                       mode="register"
-                      class="btn btn-primary btn-sm"
+                      class="btn btn-primary"
                       onDone={() => setPasskeyAdded(true)}
                     />
                   </div>
@@ -298,7 +298,7 @@ export function WelcomeTour({
           <p class="kicker">{current.kicker}</p>
           <button
             type="button"
-            class="text-sm font-medium text-ink-3 hover:text-ink"
+            class="-my-2.5 min-h-11 px-1 font-medium text-ink-3 hover:text-ink"
             onClick={finish}
           >
             {t("tour.skip")}
@@ -307,7 +307,7 @@ export function WelcomeTour({
         <h2 id="welcome-tour-title" class="mt-2 text-xl font-semibold tracking-tight">
           {current.title}
         </h2>
-        <div class="mt-3 text-sm leading-relaxed text-ink-2">{current.body}</div>
+        <div class="mt-3 leading-relaxed text-ink-2">{current.body}</div>
 
         {last && (
           <p class="mt-5 text-sm text-ink-3">
@@ -319,7 +319,7 @@ export function WelcomeTour({
           </p>
         )}
 
-        <div class="mt-8 flex items-center justify-between gap-3">
+        <div class="mt-8 flex flex-wrap items-center justify-between gap-3">
           <div class="flex gap-1.5" aria-hidden="true">
             {steps.map((_, i) => (
               <span

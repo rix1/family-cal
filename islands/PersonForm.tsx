@@ -238,7 +238,7 @@ export function PersonForm(
         save();
       }}
     >
-      <label class="grid gap-1.5 text-sm font-medium">
+      <label class="grid gap-1.5 font-medium">
         {t("personForm.name")}
         <input
           ref={nameInput}
@@ -248,17 +248,17 @@ export function PersonForm(
         />
       </label>
       {editing && (
-        <label class="grid gap-1.5 text-sm font-medium">
+        <label class="grid gap-1.5 font-medium">
           {t("personForm.id")}
           <input
             value={person!.id}
             readOnly
-            class="input bg-inset font-mono text-xs text-ink-2"
+            class="input bg-inset font-mono text-ink-2"
           />
         </label>
       )}
       <div class="grid grid-cols-2 gap-3">
-        <label class="grid gap-1.5 text-sm font-medium">
+        <label class="grid gap-1.5 font-medium">
           {t("personForm.born")}
           <input
             type={nativeDates ? "date" : "text"}
@@ -268,7 +268,7 @@ export function PersonForm(
             class="input min-w-0"
           />
         </label>
-        <label class="grid gap-1.5 text-sm font-medium">
+        <label class="grid gap-1.5 font-medium">
           {t("personForm.died")}
           <input
             type={nativeDates ? "date" : "text"}
@@ -279,7 +279,7 @@ export function PersonForm(
           />
         </label>
       </div>
-      <div class="relative grid gap-1.5 text-sm font-medium">
+      <div class="relative grid gap-1.5 font-medium">
         <label for="person-form-affiliation">{t("personForm.group")}</label>
         <input
           id="person-form-affiliation"
@@ -327,7 +327,7 @@ export function PersonForm(
               <button
                 key={option.value}
                 type="button"
-                class={`flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm ${
+                class={`flex w-full items-center justify-between gap-3 min-h-11 px-3 py-2 text-left ${
                   index === affIndex ? "bg-accent-soft text-accent-2" : "hover:bg-inset"
                 }`}
                 onMouseDown={(event) => event.preventDefault()}
@@ -342,7 +342,7 @@ export function PersonForm(
                     : option.label}
                 </span>
                 {option.kind !== "branch" && (
-                  <span class="shrink-0 text-xs text-ink-3">
+                  <span class="shrink-0 text-sm text-ink-3">
                     {option.kind === "personal"
                       ? t("personForm.affiliation.tagPersonal")
                       : t("personForm.affiliation.tagNew")}
@@ -352,7 +352,7 @@ export function PersonForm(
             ))}
           </div>
         )}
-        <p class="text-xs font-normal leading-relaxed text-ink-3">
+        <p class="text-sm font-normal leading-relaxed text-ink-3">
           {selectedOption.kind === "personal"
             ? t("personForm.affiliation.hintPersonal")
             : selectedOption.kind === "new"
@@ -360,7 +360,7 @@ export function PersonForm(
             : t("personForm.affiliation.hintBranch")}
         </p>
       </div>
-      <div class="relative grid gap-1.5 text-sm font-medium">
+      <div class="relative grid gap-1.5 font-medium">
         <label for="person-form-notes">{t("common.notes")}</label>
         <textarea
           id="person-form-notes"
@@ -400,21 +400,21 @@ export function PersonForm(
               <button
                 key={p.id}
                 type="button"
-                class={`flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm ${
+                class={`flex w-full items-center justify-between gap-3 min-h-11 px-3 py-2 text-left ${
                   index === menu.activeIndex ? "bg-accent-soft text-accent-2" : "hover:bg-inset"
                 }`}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => choose(p)}
               >
                 <span class="font-medium">{p.name}</span>
-                <span class="font-mono text-xs text-ink-3">@{p.id}</span>
+                <span class="font-mono text-sm text-ink-3">@{p.id}</span>
               </button>
             ))}
           </div>
         )}
       </div>
       {error && (
-        <p class="rounded-lg bg-danger-soft px-3 py-2 text-sm font-medium text-danger">
+        <p class="rounded-lg bg-danger-soft px-3 py-2 font-medium text-danger">
           {error}
         </p>
       )}

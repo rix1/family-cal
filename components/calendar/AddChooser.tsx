@@ -48,7 +48,7 @@ export function AddChooser({
               type="button"
               aria-pressed={choice === option.key}
               onClick={() => onChoice(option.key)}
-              class={`rounded-[0.625rem] px-3 py-2 text-sm font-medium transition-colors ${
+              class={`rounded-[0.625rem] min-h-11 px-3 py-2 font-medium transition-colors ${
                 choice === option.key ? "bg-accent-soft text-accent-2" : "text-ink-3 hover:text-ink"
               }`}
             >
@@ -72,18 +72,18 @@ export function AddChooser({
               </svg>
             )}
         </span>
-        <p class="text-sm leading-relaxed text-ink-2">
+        <p class="leading-relaxed text-ink-2">
           {choice === "person" ? t("addChooser.person.body") : t("addChooser.event.body")}
         </p>
         {choice === "person" && (
-          <p class="text-xs leading-relaxed text-ink-3">
+          <p class="text-sm leading-relaxed text-ink-3">
             {t("addChooser.person.note")}
           </p>
         )}
       </div>
       <button
         type="button"
-        class="btn btn-primary min-h-12 rounded-full text-base"
+        class="btn btn-primary min-h-12 rounded-full"
         onClick={onContinue}
       >
         {choice === "person" ? t("personForm.add") : t("eventForm.submit")}

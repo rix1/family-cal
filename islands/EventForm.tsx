@@ -147,7 +147,7 @@ export function EventForm({ groups, people, saveUrl, onSaved, onCancel }: Props)
         save();
       }}
     >
-      <label class="grid gap-1.5 text-sm font-medium">
+      <label class="grid gap-1.5 font-medium">
         {t("eventForm.kind")}
         <select
           value={draft.kind}
@@ -159,7 +159,7 @@ export function EventForm({ groups, people, saveUrl, onSaved, onCancel }: Props)
           ))}
         </select>
       </label>
-      <label class="grid gap-1.5 text-sm font-medium">
+      <label class="grid gap-1.5 font-medium">
         {t("eventForm.title")}
         <input
           ref={titleInput}
@@ -169,7 +169,7 @@ export function EventForm({ groups, people, saveUrl, onSaved, onCancel }: Props)
           placeholder="Bryllupsdag"
         />
       </label>
-      <label class="grid gap-1.5 text-sm font-medium">
+      <label class="grid gap-1.5 font-medium">
         {t("eventForm.date")}
         <input
           type={nativeDates ? "date" : "text"}
@@ -178,13 +178,13 @@ export function EventForm({ groups, people, saveUrl, onSaved, onCancel }: Props)
           placeholder="1992-06-27"
           class="input tabular-nums"
         />
-        <span class="text-xs font-normal text-ink-3">
+        <span class="text-sm font-normal text-ink-3">
           {t("eventForm.dateHint")}
         </span>
       </label>
       <fieldset>
-        <legend class="text-sm font-medium">{t("eventForm.groups")}</legend>
-        <p class="mt-1 text-xs text-ink-3">{t("eventForm.groupsHint")}</p>
+        <legend class="font-medium">{t("eventForm.groups")}</legend>
+        <p class="mt-1 text-sm text-ink-3">{t("eventForm.groupsHint")}</p>
         <div class="mt-2 flex flex-wrap gap-2">
           {
             /* Branches only: events are shared family milestones; personal
@@ -205,7 +205,7 @@ export function EventForm({ groups, people, saveUrl, onSaved, onCancel }: Props)
             ))}
         </div>
       </fieldset>
-      <div class="relative grid gap-1.5 text-sm font-medium">
+      <div class="relative grid gap-1.5 font-medium">
         <label for="event-form-notes">{t("common.notes")}</label>
         <textarea
           id="event-form-notes"
@@ -245,21 +245,21 @@ export function EventForm({ groups, people, saveUrl, onSaved, onCancel }: Props)
               <button
                 key={p.id}
                 type="button"
-                class={`flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-sm ${
+                class={`flex w-full items-center justify-between gap-3 min-h-11 px-3 py-2 text-left ${
                   index === menu.activeIndex ? "bg-accent-soft text-accent-2" : "hover:bg-inset"
                 }`}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => choose(p)}
               >
                 <span class="font-medium">{p.name}</span>
-                <span class="font-mono text-xs text-ink-3">@{p.id}</span>
+                <span class="font-mono text-sm text-ink-3">@{p.id}</span>
               </button>
             ))}
           </div>
         )}
       </div>
       {error && (
-        <p class="rounded-lg bg-danger-soft px-3 py-2 text-sm font-medium text-danger">
+        <p class="rounded-lg bg-danger-soft px-3 py-2 font-medium text-danger">
           {error}
         </p>
       )}

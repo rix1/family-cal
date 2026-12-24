@@ -26,7 +26,7 @@ export function FilterDropdown({ label, sections }: { label: string; sections: F
     <details data-popover class="relative">
       <summary class="btn btn-ghost cursor-pointer list-none [&::-webkit-details-marker]:hidden">
         <span>{label}</span>
-        <span class="text-xs font-medium tabular-nums text-ink-3">
+        <span class="text-sm font-medium tabular-nums text-ink-3">
           {active}/{selectable}
         </span>
         <svg
@@ -53,13 +53,13 @@ export function FilterDropdown({ label, sections }: { label: string; sections: F
             key={section.heading}
             class={index === 0 ? "" : "mt-1 border-t border-line pt-1"}
           >
-            <div class="px-2.5 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-ink-3">
+            <div class="kicker px-2.5 pb-1 pt-1.5">
               {section.heading}
             </div>
             {section.options.map((option) => (
               <label
                 key={option.key}
-                class={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium ${
+                class={`flex min-h-11 items-center gap-3 rounded-lg px-2.5 py-2 font-medium ${
                   option.disabled
                     ? "cursor-not-allowed text-ink-3"
                     : "cursor-pointer hover:bg-inset"
@@ -70,7 +70,7 @@ export function FilterDropdown({ label, sections }: { label: string; sections: F
                   checked={section.active.has(option.key)}
                   disabled={option.disabled}
                   onChange={() => section.onToggle(option.key)}
-                  class="size-4 accent-accent"
+                  class="size-5 shrink-0 accent-accent"
                 />
                 <span>{option.label}</span>
               </label>

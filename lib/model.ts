@@ -169,10 +169,8 @@ export interface Viewer {
   newsletter?: NewsletterPreference;
   /** When the "Bursdag i morgen" mail was switched on. Absent = off. */
   remindersSince?: string;
-  /** Set once the welcome tour was finished or skipped; it never shows again. */
+  /** Set once the welcome screen was closed; it never shows again. */
   welcomedAt?: string;
-  /** Set when the getting-started checklist is dismissed ("I'll do this later"). */
-  checklistDismissedAt?: string;
   /** Set when the passkey offer after an email sign-in was declined; it isn't made again. */
   passkeyOfferDeclinedAt?: string;
 }

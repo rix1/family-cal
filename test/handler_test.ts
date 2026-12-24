@@ -576,7 +576,7 @@ routeTest("family members can redeem an active invite and sign in as admins", as
   assert(signup instanceof Response);
   assertEquals(signup.status, 303);
   const location = signup.headers.get("location") ?? "";
-  assertEquals(location, "/calendar/?welcome=1");
+  assertEquals(location, "/calendar/");
   const request = new Request("http://localhost/", {
     headers: { cookie: responseCookies(signup) },
   });
@@ -588,84 +588,28 @@ routeTest("family members can redeem an active invite and sign in as admins", as
   assertEquals(viewer?.isAdmin, true);
 });
 
-routeTest("welcome tour shows once and can subscribe to the monthly email", async () => {
+routeTest("the welcome screen shows until it is closed, on any device", async () => {
   const store = await getStore();
-  await addMember(
-    store,
-    member("fresh-member", "Fresh Member", {
-      email: "fresh@example.com",
-      follow: ["no"],
-      isAdmin: false,
-    }),
-  );
+  await addMember(store, member("fresh-member", "Fresh Member", { follow: ["no"] }));
   const cookie = "family_viewer=fresh-member";
+  const welcome = async () => {
+    const response = await calendarPageRoute.handlers.GET(
+      ctx("http://localhost/calendar/", { headers: { cookie } }),
+    );
+    assert(!(response instanceof Response));
+    return response.data.welcome;
+  };
+  const close = (headers: Record<string, string>) =>
+    welcomeRoute.handler.POST(ctx("http://localhost/api/welcome", { method: "POST", headers }));
 
-  // Any first visit shows the tour — invited and admin-issued viewers alike.
-  const withTour = await calendarPageRoute.handlers.GET(
-    ctx("http://localhost/calendar/", { headers: { cookie } }),
-  );
-  assert(!(withTour instanceof Response));
-  assert(withTour.data.welcome);
-  assertStringIncludes(withTour.data.welcome.feedUrl, ".ics");
-  assertEquals(withTour.data.welcome.hasEmail, true);
-
-  // Subscribing from the tour records the newsletter opt-in, once the newsletter is open to all.
-  await store.updateStages(() => ({ newsletter: "everyone" }));
-  const subscribe = await welcomeRoute.handler.POST(
-    ctx("http://localhost/api/welcome", {
-      method: "POST",
-      headers: { cookie, "content-type": "application/json" },
-      body: JSON.stringify({ action: "subscribe" }),
-    }),
-  );
-  assertEquals(subscribe.status, 200);
-  await subscribe.text();
-  assertEquals(
-    (await store.getViewer("fresh-member"))?.newsletter?.subscribedAt !== undefined,
-    true,
-  );
-
-  // Finishing stamps welcomedAt, so the tour stops auto-showing …
-  const done = await welcomeRoute.handler.POST(
-    ctx("http://localhost/api/welcome", {
-      method: "POST",
-      headers: { cookie, "content-type": "application/json" },
-      body: JSON.stringify({ action: "done" }),
-    }),
-  );
-  assertEquals(done.status, 200);
-  await done.text();
-  assert((await store.getViewer("fresh-member"))?.welcomedAt);
-
-  const again = await calendarPageRoute.handlers.GET(
-    ctx("http://localhost/calendar/", { headers: { cookie } }),
-  );
-  assert(!(again instanceof Response));
-  assertEquals(again.data.welcome, null);
-
-  // … but ?welcome=1 (the "Show welcome tour" menu item) replays it on demand.
-  const replay = await calendarPageRoute.handlers.GET(
-    ctx("http://localhost/calendar/?welcome=1", { headers: { cookie } }),
-  );
-  assert(!(replay instanceof Response));
-  assert(replay.data.welcome);
-
-  // Dismissing the getting-started checklist sticks on the viewer record.
-  assertEquals(again.data.checklistDismissed, false);
-  const dismiss = await welcomeRoute.handler.POST(
-    ctx("http://localhost/api/welcome", {
-      method: "POST",
-      headers: { cookie, "content-type": "application/json" },
-      body: JSON.stringify({ action: "dismiss-checklist" }),
-    }),
-  );
-  assertEquals(dismiss.status, 200);
-  await dismiss.text();
-  const afterDismiss = await calendarPageRoute.handlers.GET(
-    ctx("http://localhost/calendar/", { headers: { cookie } }),
-  );
-  assert(!(afterDismiss instanceof Response));
-  assertEquals(afterDismiss.data.checklistDismissed, true);
+  assertEquals(await welcome(), { offerPasskey: true });
+  assertEquals((await close({})).status, 401);
+  assert(await welcome());
+  assertEquals((await close({ cookie })).status, 200);
+  assertEquals(await welcome(), null);
+  const at = (await store.getViewer("fresh-member"))?.welcomedAt;
+  assertEquals((await close({ cookie })).status, 200);
+  assertEquals((await store.getViewer("fresh-member"))?.welcomedAt, at);
 });
 
 routeTest("an invite works without an email, and a couple can share one", async () => {

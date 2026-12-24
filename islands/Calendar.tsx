@@ -1,9 +1,8 @@
-import { AppHeader, MenuIcon } from "@/components/AppHeader.tsx";
+import { AppHeader } from "@/components/AppHeader.tsx";
 import type { SavedGroup } from "@/islands/PersonForm.tsx";
 import { nextOccurrence, osloTodayKey } from "@/lib/dates.ts";
 import { retainAvailable, toggleSelection } from "@/lib/filter_selection.ts";
 import { t } from "@/lib/i18n.ts";
-import { signInUrl } from "@/lib/return_path.ts";
 import type { CalendarViewData, ViewEvent, ViewPerson } from "@/lib/view_data.ts";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { addDays, firstOfMonthOffset, parseDate, toKey } from "@/lib/calendar/dates.ts";
@@ -16,13 +15,13 @@ import { timelineMonths } from "@/lib/calendar/timeline.ts";
 import { ActionBar } from "@/components/calendar/ActionBar.tsx";
 import { MissingBirthdays, QuizLink, RecentlyCelebrated } from "@/components/calendar/Extras.tsx";
 import { FindBar, type ListView } from "@/components/calendar/FindBar.tsx";
-import { GettingStarted } from "@/components/calendar/GettingStarted.tsx";
 import { PlusIcon, SearchIcon } from "@/components/calendar/icons.tsx";
 import { PeopleList, SearchResults } from "@/components/calendar/PeopleList.tsx";
 import { PrintLink } from "@/components/calendar/PrintLink.tsx";
 import { PersonSheet } from "@/components/calendar/PersonSheet.tsx";
 import { Timeline } from "@/components/calendar/timeline.tsx";
 import { ComingUp, Today, TODAY_HEADING_ID } from "@/components/calendar/Today.tsx";
+import { Welcome } from "@/components/calendar/Welcome.tsx";
 import { useSheet } from "@/components/calendar/useSheet.ts";
 import { useTimelineWindow } from "@/components/calendar/useTimelineWindow.ts";
 
@@ -42,14 +41,12 @@ interface CalendarProps extends CalendarViewData {
   /** Editor endpoint for adding a single event (`/api/events`). */
   eventsSaveUrl?: string;
   logoutUrl?: string;
-  /** Whether this viewer has opted into the monthly email. Undefined hides every mention of it. */
-  subscribed?: boolean;
   /** Groups this viewer follows; groups outside this set show disabled in the filter. */
   followedGroups: string[];
   /** The viewer's own personal-list key, or null until its first use creates it. */
   personalKey?: string | null;
-  /** Whether the getting-started checklist was dismissed ("I'll do this later"). */
-  checklistDismissed?: boolean;
+  /** Set until they have closed the welcome screen. */
+  welcome?: { offerPasskey: boolean } | null;
 }
 
 /**
@@ -69,10 +66,9 @@ export function Calendar({
   saveUrl,
   eventsSaveUrl,
   logoutUrl,
-  subscribed,
   followedGroups: initialFollowedGroups,
   personalKey: initialPersonalKey = null,
-  checklistDismissed: initialChecklistDismissed = false,
+  welcome = null,
 }: CalendarProps) {
   // Groups and the follow-list are state: saving a person can create a new
   // branch or the viewer's personal list, and both must appear (followed and
@@ -83,7 +79,8 @@ export function Calendar({
   const [people, setPeople] = useState(initialPeople);
   const [me, setMe] = useState(initialMe);
   const [occasions, setOccasions] = useState(initialOccasions);
-  const [checklistDismissed, setChecklistDismissed] = useState(initialChecklistDismissed);
+  const [welcoming, setWelcoming] = useState(welcome !== null);
+  const [signedOut, setSignedOut] = useState(false);
   const [query, setQuery] = useState("");
   const [listView, setListView] = useState<ListView>("calendar");
   const [toast, setToast] = useState("");
@@ -197,23 +194,26 @@ export function Calendar({
     );
   }
 
-  async function saveMe(personId: string | null) {
+  /** Returns whether it was saved; if not, the page says why. */
+  async function saveMe(personId: string | null): Promise<boolean> {
     try {
       const response = await fetch("/api/me", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ personId }),
       });
-      // Nothing typed here to lose, so sign-in can take over the page.
-      if (response.status === 401) return location.assign(signInUrl(location.pathname));
-      if (!response.ok) {
-        return setToast(t("common.error.saveFailed", { status: response.status }));
+      setSignedOut(response.status === 401);
+      if (response.ok) {
+        setMe(personId);
+        return true;
       }
-      setMe(personId);
-      setToast(t(personId ? "me.saved" : "me.removed"));
+      if (response.status !== 401) {
+        setToast(t("common.error.saveFailed", { status: response.status }));
+      }
     } catch {
       setToast(t("common.error.network"));
     }
+    return false;
   }
 
   function onEventSaved(saved: ViewEvent) {
@@ -261,13 +261,12 @@ export function Calendar({
     document.getElementById(TODAY_HEADING_ID)?.focus({ preventScroll: true });
   }
 
-  function dismissChecklist() {
-    setChecklistDismissed(true);
-    fetch("/api/welcome", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "dismiss-checklist" }),
-    }).catch(() => {/* worst case: the card shows again */});
+  function closeWelcome() {
+    setWelcoming(false);
+    document.getElementById(TODAY_HEADING_ID)?.focus({ preventScroll: true });
+    // Closing it can also be leaving the page, through one of its links.
+    fetch("/api/welcome", { method: "POST", keepalive: true })
+      .catch(() => {/* worst case: it shows once more */});
   }
 
   const list = { groups, todayKey, onOpenPerson: openPerson };
@@ -279,17 +278,7 @@ export function Calendar({
         current="calendar"
         adminUrl={editUrl}
         logoutUrl={logoutUrl}
-        menuChildren={
-          <>
-            <PrintLink />
-            <a href="/calendar/?welcome=1">
-              <MenuIcon>
-                <path d="M20 12a8 8 0 1 1-2.5-5.8M18.8 3V8.2H14" />
-              </MenuIcon>
-              {t("calendar.showTour")}
-            </a>
-          </>
-        }
+        menuChildren={<PrintLink />}
       >
         <button
           type="button"
@@ -408,13 +397,6 @@ export function Calendar({
         </div>
 
         <aside class="grid content-start gap-6" aria-label={t("calendar.more")}>
-          {!checklistDismissed && (
-            <GettingStarted
-              followsGroups={followedGroups.length > 0}
-              subscribed={subscribed}
-              onDismiss={dismissChecklist}
-            />
-          )}
           <RecentlyCelebrated events={recent} todayKey={todayKey} onOpenPerson={openPerson} />
           {saveUrl && (
             <MissingBirthdays
@@ -437,7 +419,10 @@ export function Calendar({
           groups={groups}
           people={people}
           me={me}
-          onMe={saveMe}
+          onMe={async (personId) => {
+            if (await saveMe(personId)) setToast(t(personId ? "me.saved" : "me.removed"));
+          }}
+          signedOut={signedOut}
           personalKey={personalKey}
           saveUrl={saveUrl}
           eventsSaveUrl={eventsSaveUrl}
@@ -450,6 +435,18 @@ export function Calendar({
           onEventSaved={onEventSaved}
           onShowInTimeline={showPersonInTimeline}
           closeButtonRef={sheet.closeButton}
+        />
+      )}
+
+      {welcoming && (
+        <Welcome
+          viewerName={viewerName}
+          people={people}
+          me={me}
+          onMe={saveMe}
+          signedOut={signedOut}
+          offerPasskey={welcome?.offerPasskey ?? false}
+          onClose={closeWelcome}
         />
       )}
 

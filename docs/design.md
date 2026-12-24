@@ -80,6 +80,29 @@ is one column, in this order:
 - The add sheet asks what to add and goes straight to that form.
 - Coming back to a page left open on an earlier day moves "today" along.
 
+## The first visit
+
+One screen, once, however they got in. It says what this is, that everyone can add and correct, and
+suggests one thing to do: find yourself in the list ("Dette er meg"), since that makes the rest
+personal. The search starts with the name they joined with. Two quiet links lead on: birthdays in the
+phone's own calendar, and signing in with face, finger or screen lock. Closing it is one large button,
+and nothing asks again. `welcomedAt` on the member remembers it across devices.
+
+Everything else a newcomer may wonder about is in "Hjelp" (`/about`), which quotes buttons by the name
+they have in the translations. It takes nothing from the calendar, so visitors can read it too.
+
+## Voice
+
+Plain, warm and short, the way you would explain it to a relative. "Du", one thought per sentence, and
+what to do rather than how it works.
+
+- One word for each thing: "gren" for a branch of the family, "Mine folk" for your own list,
+  "kalenderabonnement" for the birthdays in another calendar app, "den som inviterte deg" for whom to ask.
+- Never "gruppe", "feed", "sync", "token", "økt" or "passnøkkel"; for the last, say "ansikt, finger
+  eller skjermlås".
+- No exclamation marks, no dashes for effect, and no selling.
+- `translations/en.json` says the same in the same tone. `test/i18n_test.ts` looks for the words above.
+
 ## Content Rules
 
 - Birthdays lead with the person, then the age they turn and when.

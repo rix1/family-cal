@@ -57,14 +57,6 @@ export function ArrowUpIcon({ class: cls = "size-4" }: { class?: string }) {
 }
 
 /* Check mark for confirmed states. */
-export function CheckIcon({ class: cls = "size-4" }: { class?: string }) {
-  return (
-    <svg class={cls} {...iconProps}>
-      <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
-    </svg>
-  );
-}
-
 /* Event-type glyphs: cake, candle, rings, droplet, spark, pennant. */
 export function TypeIcon({ type, class: cls = "size-4" }: { type: string; class?: string }) {
   if (type === "memorial") {

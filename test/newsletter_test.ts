@@ -384,12 +384,12 @@ Deno.test("everyone gets the same text, a hello by name, and their own list", as
   for (const part of [bo.text!, bo.html!]) {
     assert(part.includes("Astrid") && !part.includes("Kari") && !part.includes("Bestemor"));
   }
-  assertStringIncludes(anna.text!, "Ha en fin måned!");
+  assertStringIncludes(anna.text!, "Ha en fin måned.");
   assert(!anna.html!.includes("supersecret"), "notes stay out of the newsletter");
 
   assertStringIncludes(anna.html!, "FAMILIEKALENDEREN");
   assertStringIncludes(anna.html!, "Lysere kvelder i vente"); // the model's title, tidied
-  assertStringIncludes(anna.html!, "Utgave #6 · juni 2026");
+  assertStringIncludes(anna.html!, "Utgave 6 · juni 2026");
   assertStringIncludes(anna.html!, "Meld deg av</a>");
   assert(!anna.html!.includes('class="anchor"'), "no heading anchors in mail");
   assert(!anna.html!.includes("{{"), "all placeholders are filled");

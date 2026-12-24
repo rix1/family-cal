@@ -1,3 +1,4 @@
+import { SignedOutNotice } from "@/components/SignedOutNotice.tsx";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 interface Props {
@@ -23,6 +24,7 @@ export function NewsletterPreview({ html }: Props) {
   const [doc, setDoc] = useState(html);
   const [copied, setCopied] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [signedOut, setSignedOut] = useState(false);
 
   useEffect(() => {
     // The editor form is server-rendered JSX (not part of this island), so we
@@ -51,6 +53,7 @@ export function NewsletterPreview({ html }: Props) {
           body: data,
           signal: controller.signal,
         });
+        setSignedOut(res.status === 401);
         if (res.ok) setDoc(await res.text());
       } catch {
         // Aborted by a newer edit, or offline — the previous preview stands.
@@ -92,6 +95,11 @@ export function NewsletterPreview({ html }: Props) {
           {copied ? "Copied" : "Copy HTML"}
         </button>
       </div>
+      {signedOut && (
+        <p role="alert" class="mt-3 rounded-lg bg-danger-soft px-3 py-2 font-medium text-danger">
+          <SignedOutNotice />
+        </p>
+      )}
       <iframe
         ref={frame}
         srcDoc={doc}

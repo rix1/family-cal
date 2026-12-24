@@ -1,7 +1,7 @@
 # Design: personal groups — "add family members" and "my people"
 
 Status: **implemented in `d7d8454`** (2026-07-06) — phases 0–2, including the
-tour graphic (`components/HowItWorks.tsx`) and the typeahead affiliation
+graphic (`components/HowItWorks.tsx`, now in the help) and the typeahead affiliation
 picker. Phase 3 (recent-activity list) and per-viewer grants remain unbuilt;
 the "what are events?" UI clarification is tracked in `nitpick.md`. Decisions
 below were made in two working sessions (2026-06-23 and 2026-07-05) and are
@@ -150,7 +150,8 @@ follow-list already drives everything.
 ## Onboarding plan
 
 Weave the feature into the existing tour + checklist machinery rather than
-building new surfaces (see `docs/onboarding-plan.md` for that system).
+building new surfaces. (Both have since been replaced by one welcome screen and
+the help page; see "The first visit" in `design.md`.)
 
 1. **Invite page / GroupPicker**: shared lists show up naturally in "Delte
    lister" with their descriptions. The groups hint gains one line: "Grupper

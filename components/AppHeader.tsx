@@ -9,7 +9,7 @@ interface Props {
   title?: string;
   viewerName?: string;
   /** Marks the matching destination as the current page in the account menu. */
-  current?: "calendar" | "admin" | "profile" | "about";
+  current?: "calendar" | "admin" | "profile" | "help";
   calendarUrl?: string;
   /** Present only for admins; gates the Administration link (stable per viewer). */
   adminUrl?: string;
@@ -141,12 +141,12 @@ export function AppHeader({
                     </MenuIcon>
                     {t("nav.profile")}
                   </a>
-                  <a href={aboutUrl} aria-current={current === "about" ? "page" : undefined}>
+                  <a href={aboutUrl} aria-current={current === "help" ? "page" : undefined}>
                     <MenuIcon>
                       <circle cx="12" cy="12" r="9" />
-                      <path d="M12 11v5M12 7.5v.01" />
+                      <path d="M9.5 9.6a2.5 2.5 0 1 1 3.6 2.3c-.7.4-1.1.9-1.1 1.7M12 16.6v.01" />
                     </MenuIcon>
-                    {t("nav.about")}
+                    {t("nav.help")}
                   </a>
 
                   {menuChildren && (
@@ -181,8 +181,8 @@ export function AppHeader({
               <>
                 {/* No account menu to host it here, so the toggle stays in the bar. */}
                 <LanguageToggle variant="compact" />
-                <a class="btn btn-ghost" href="/">
-                  {t("nav.access")}
+                <a class="btn btn-ghost" href="/login">
+                  {t("landing.login")}
                 </a>
               </>
             )}

@@ -1,6 +1,7 @@
 import { EventForm } from "@/islands/EventForm.tsx";
 import { PersonForm, type SavedGroup } from "@/islands/PersonForm.tsx";
 import { AddChooser } from "@/components/calendar/AddChooser.tsx";
+import { SignedOutNotice } from "@/components/SignedOutNotice.tsx";
 import { groupBadgeClass } from "@/lib/group_colors.ts";
 import { t } from "@/lib/i18n.ts";
 import type { ViewEvent, ViewGroup, ViewPerson } from "@/lib/view_data.ts";
@@ -32,6 +33,7 @@ export function PersonSheet({
   people,
   me,
   onMe,
+  signedOut,
   personalKey,
   saveUrl,
   eventsSaveUrl,
@@ -55,6 +57,8 @@ export function PersonSheet({
   /** The person who is the viewer, or null until they have said so. */
   me: string | null;
   onMe: (personId: string | null) => void;
+  /** Saving that failed because the device has been signed out. */
+  signedOut: boolean;
   personalKey: string | null;
   saveUrl?: string;
   eventsSaveUrl?: string;
@@ -314,6 +318,14 @@ export function PersonSheet({
 
               {(saveUrl || editUrl || detail.next || me === null || me === person.id) && (
                 <div class="mt-6 grid gap-2 sm:mt-auto">
+                  {signedOut && (
+                    <p
+                      role="alert"
+                      class="rounded-lg bg-danger-soft px-3 py-2 font-medium text-danger"
+                    >
+                      <SignedOutNotice nothingTyped />
+                    </p>
+                  )}
                   {(me === person.id || (me === null && !person.died)) && (
                     <button
                       type="button"

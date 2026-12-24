@@ -24,4 +24,4 @@
 
 ## Concept clarity
 
-- [ ] Clarify what "events" are (recurring reminders / historic records of important family dates — anniversaries that resurface every year, not generic one-off calendar entries) in the event form UI, the welcome tour, and /about. Surfaced while designing personal groups (see docs/personal-groups.md, resolved question 2) — the distinction wasn't self-evident even mid-design, so it won't be for family members either.
+- [x] Clarify what "events" are (recurring reminders / historic records of important family dates — anniversaries that resurface every year, not generic one-off calendar entries) in the event form UI, and /about. Surfaced while designing personal groups (see docs/personal-groups.md, resolved question 2) — the distinction wasn't self-evident even mid-design, so it won't be for family members either.

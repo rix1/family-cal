@@ -6,7 +6,6 @@
 
 import { App } from "fresh";
 import { type ComponentType, h } from "preact";
-import { WelcomeTour } from "../islands/WelcomeTour.tsx";
 import { closeStoreForTests, getStore } from "../lib/db.ts";
 import { EmailRefusedError } from "../lib/email.ts";
 import { setFlagStage, type Stage } from "../lib/flags.ts";
@@ -38,7 +37,6 @@ const admin = {
   list: await import("../routes/admin/newsletters/index.tsx"),
   issue: await import("../routes/admin/newsletters/[id].tsx"),
 };
-const welcomeApi = await import("../routes/api/welcome.ts");
 
 const TRACE = /nyhetsbrev|månedsbrev|månedlig|newsletter|monthly/i;
 const MEMBER = "family_viewer=view-all";
@@ -138,7 +136,8 @@ gateTest("the check above can tell: at everyone, the same pages do mention it", 
   await stage("everyone");
   for (const locale of LOCALES) {
     for (const [module, path, options] of PAGES) {
-      if (path === "/login") continue; // says nothing about it at any stage
+      // These say nothing about it at any stage.
+      if (path === "/login" || path === "/calendar/") continue;
       const html = await render(module, path, { ...options, locale });
       assert(trace(html), `${path} (${locale}) should mention it`);
     }
@@ -148,7 +147,7 @@ gateTest("the check above can tell: at everyone, the same pages do mention it", 
 gateTest("at admins, an admin has the newsletter; at off, not even an admin", async () => {
   await stage("admins");
   assert(trace(await render(routes.profile, "/profile/", { cookie: ADMIN })));
-  assert(trace(await render(routes.calendar, "/calendar/", { cookie: ADMIN })));
+  assert(trace(await render(routes.about, "/about", { cookie: ADMIN })));
   await stage("off");
   for (const [module, path] of PAGES.slice(0, 5)) {
     const found = trace(await render(module, path, { cookie: ADMIN }));
@@ -156,67 +155,21 @@ gateTest("at admins, an admin has the newsletter; at off, not even an admin", as
   }
 });
 
-gateTest("the welcome tour drops the step about the monthly email", async () => {
-  const steps = async (subscribed?: boolean) => {
-    const app = new App<State>().get("/", (ctx) =>
-      ctx.render(h(WelcomeTour, {
-        viewerName: "Astrid",
-        feedUrl: "https://example.com/cal/x.ics",
-        hasEmail: true,
-        offerPasskey: false,
-        subscribed,
-        groups: {},
-        followedGroups: [],
-      })));
-    const html = await (await app.handler()(new Request("http://localhost/"))).text();
-    return Number(html.match(/sr-only[^>]*>\D*\d+\D+(\d+)/)?.[1]);
-  };
-  const all = await steps(false);
-  assert(all > 1);
-  assertEquals(await steps(undefined), all - 1);
-
-  // And the calendar page leaves `subscribed` out for a member at admins.
-  await stage("admins");
-  const data = async (cookie: string) => {
-    const result = await routes.calendar.handlers.GET(
-      {
-        req: new Request("http://localhost/calendar/", { headers: { cookie } }),
-        url: new URL("http://localhost/calendar/"),
-      } as never,
-    );
-    assert(!(result instanceof Response));
-    return result.data.subscribed;
-  };
-  assertEquals(await data(MEMBER), undefined);
-  assertEquals(await data(ADMIN), false);
-});
-
 gateTest("members outside the stage cannot sign up or open the example", async () => {
   const store = await getStore();
   await stage("admins");
-  const signUp = () =>
-    welcomeApi.handler.POST(
-      {
-        req: new Request("http://localhost/api/welcome", {
-          method: "POST",
-          headers: { cookie: MEMBER },
-          body: JSON.stringify({ action: "subscribe" }),
-        }),
-      } as never,
-    );
-  const refused = await signUp();
-  assertEquals(refused.status, 400);
-  assertEquals(await refused.json(), { error: "unknown action" });
-  for (const action of ["subscribe", "unsubscribe"]) {
+  const post = (action: string) => {
     const body = new FormData();
     body.set("action", action);
-    const request = new Request("http://localhost/profile/", {
+    const req = new Request("http://localhost/profile/", {
       method: "POST",
       headers: { cookie: MEMBER },
       body,
     });
-    await assertRejects(() => routes.profile.handlers.POST({ req: request } as never));
-  }
+    const url = new URL(req.url);
+    return routes.profile.handlers.POST({ req, url, state: { locale: "nb" } } as never);
+  };
+  for (const action of ["subscribe", "unsubscribe"]) await assertRejects(() => post(action));
   assertEquals((await store.getViewer("view-all"))?.newsletter, undefined);
 
   const example = (cookie: string) =>
@@ -233,7 +186,8 @@ gateTest("members outside the stage cannot sign up or open the example", async (
   await example(ADMIN);
 
   await stage("everyone");
-  assertEquals((await signUp()).status, 200);
+  assertEquals(((await post("subscribe")) as Response).status, 303);
+  assert((await store.getViewer("view-all"))?.newsletter);
   await example(MEMBER);
 });
 
@@ -368,8 +322,7 @@ gateTest("the admin page says who sees what, and switches the stage", async () =
 Deno.test("copy that mentions the newsletter says so in its key", () => {
   // Pages pick `x.newsletter` over `x` when the flag covers the reader, so a
   // plain key that mentions it would show to people who should not know.
-  const allowed =
-    /newsletter|monthlyEmail|about\.ways\.email|checklist\.email|tour\.email|subscribed/;
+  const allowed = /newsletter|subscribed/;
   for (const table of [nb, en] as Record<string, string>[]) {
     for (const [key, text] of Object.entries(table)) {
       if (TRACE.test(text)) assert(allowed.test(key), `"${key}" mentions the newsletter`);

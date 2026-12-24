@@ -1,3 +1,4 @@
+import { SignedOutNotice } from "@/components/SignedOutNotice.tsx";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 type StepKey = "written" | "titled" | "saved" | "done";
@@ -43,6 +44,7 @@ export function RegenerateProgress({ label, class: cls = "btn btn-danger" }: Pro
   const [running, setRunning] = useState(false);
   const [reached, setReached] = useState(-1);
   const [error, setError] = useState<string | null>(null);
+  const [signedOut, setSignedOut] = useState(false);
   const [request, setRequest] = useState<RequestInfo | null>(null);
   const [log, setLog] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -65,6 +67,8 @@ export function RegenerateProgress({ label, class: cls = "btn btn-danger" }: Pro
         body: data,
         headers: { accept: "application/x-ndjson" },
       });
+      setSignedOut(res.status === 401);
+      if (res.status === 401) return setRunning(false);
       if (!res.ok || !res.body) throw new Error(`Server responded ${res.status}`);
 
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -143,6 +147,11 @@ export function RegenerateProgress({ label, class: cls = "btn btn-danger" }: Pro
         </ol>
       )}
 
+      {signedOut && (
+        <p role="alert" class="text-danger">
+          <SignedOutNotice />
+        </p>
+      )}
       {error && <p class="text-danger">Could not generate: {error}</p>}
 
       {drawerOpen && (

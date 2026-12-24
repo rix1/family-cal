@@ -142,7 +142,7 @@ export async function createBranch(
   await store.updateGroups((groups) => {
     const { label, description, color } = checked(input, groups);
     branch = {
-      key: newBranchKey(label, groups),
+      key: newBranchKey(label),
       label,
       color: color ?? nextFreeColor(branchesOf(groups).map((group) => group.color)),
       description,

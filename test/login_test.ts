@@ -9,7 +9,7 @@ import {
   signOutEverywhere,
   verifyEmail,
 } from "../lib/login.ts";
-import { removeAccess } from "../lib/members.ts";
+import { removeAccess, restoreAccess, updateMember } from "../lib/members.ts";
 import type { Viewer } from "../lib/model.ts";
 import { declinePasskeyOffer } from "../lib/passkeys.ts";
 import { RateLimiter } from "../lib/rate_limit.ts";
@@ -259,4 +259,31 @@ Deno.test("changing a setting with an outdated record can't undo a sign-out", as
   await signOutEverywhere(store, outdated);
   await declinePasskeyOffer(store, outdated);
   assertEquals(await sessionViewer(withCookie("family_viewer=kari"), store), null);
+});
+
+Deno.test("a link pressed at the moment it is cut off signs nobody in", async () => {
+  const admin = member("ase", "Åse", { isAdmin: true });
+  const cutOffs: ((store: Store) => Promise<unknown>)[] = [
+    (store) => signOutEverywhere(store, VIEWERS[0], { admin }),
+    (store) => updateMember(store, "kari", { name: "Kari", email: "ny@example.com" }, "Åse"),
+    async (store) => {
+      await removeAccess(store, "kari", admin);
+      await restoreAccess(store, "kari", admin);
+    },
+  ];
+  for (const cutOff of cutOffs) {
+    const store = await setup();
+    await store.upsertViewer(admin);
+    const mail = mailbox();
+    await requestLogin(store, "kari@example.com", mail);
+    const [token] = tokensIn(mail.sender.messages[0]);
+    const original = store.updateSignInLink.bind(store);
+    store.updateSignInLink = async (...args) => {
+      await cutOff(store);
+      return await original(...args);
+    };
+    await assertRejects(() => redeemSignInLink(store, token, device()));
+    assertEquals(await store.listSessions().then((all) => all.length), 4, "only from the setup");
+    assertEquals((await store.getViewer("kari"))?.emailVerifiedAt, undefined);
+  }
 });

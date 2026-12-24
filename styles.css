@@ -1001,6 +1001,89 @@ html[data-theme="dark"] {
   }
 }
 
+/* The year on one or two sheets of A4 (routes/calendar/print.tsx). On screen it
+   is one column on a phone and two from 640px; on paper always two. */
+.year-months {
+  margin-top: 2rem;
+  columns: 1;
+  column-gap: 2.5rem;
+}
+
+.year-month {
+  break-inside: avoid;
+  padding-bottom: 1.75rem;
+}
+
+.year-month h2 {
+  break-after: avoid;
+  border-bottom: 2px solid var(--ink);
+  padding-bottom: 0.25rem;
+  margin-bottom: 0.5rem;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.year-month h2::first-letter {
+  text-transform: uppercase;
+}
+
+.year-month li {
+  display: grid;
+  grid-template-columns: 4.5em minmax(0, 1fr);
+  break-inside: avoid;
+  padding-block: 0.25rem;
+  line-height: 1.4;
+}
+
+.year-month time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (min-width: 640px) {
+  .year-months {
+    columns: 2;
+  }
+}
+
+@page {
+  size: A4 portrait;
+  margin: 14mm;
+}
+
+/* Black on white, also when the screen is in the dark theme. */
+@media print {
+  :root,
+  html[data-theme="dark"] {
+    color-scheme: light !important;
+    --page: #ffffff;
+    --surface: #ffffff;
+    --inset: #ffffff;
+    --ink: #000000;
+    --ink-2: #000000;
+    --ink-3: #000000;
+  }
+
+  .year-months {
+    margin-top: 6mm;
+    columns: 2;
+    column-gap: 10mm;
+    font-size: 13pt;
+  }
+
+  .year-month {
+    padding-bottom: 6mm;
+  }
+
+  .year-month h2 {
+    font-size: 16pt;
+  }
+
+  .year-month li {
+    padding-block: 0.8mm;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

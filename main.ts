@@ -3,8 +3,10 @@ import { ErrorPage } from "@/components/ErrorPage.tsx";
 import { cookieValue } from "@/lib/auth_cookies.ts";
 import { getStore, openServerStore } from "@/lib/db.ts";
 import { isDev } from "@/lib/env.ts";
-import { LANG_COOKIE, parseLocale, setLocale, t } from "@/lib/i18n.ts";
+import { errorText } from "@/lib/error_text.ts";
+import { LANG_COOKIE, parseLocale, t } from "@/lib/i18n.ts";
 import { startReminders } from "@/lib/reminder_scheduler.ts";
+import { withLocale } from "@/lib/request_locale.ts";
 import { keepSession } from "@/lib/viewer_auth.ts";
 import type { State } from "@/utils.ts";
 import { App, HttpError, page, staticFiles } from "fresh";
@@ -66,8 +68,7 @@ export const app = new App<State>()
   .use(staticFiles())
   .use((ctx) => {
     ctx.state.locale = parseLocale(cookieValue(ctx.req, LANG_COOKIE));
-    setLocale(ctx.state.locale); // covers handler-time strings; _app.tsx re-asserts at render time
-    return ctx.next();
+    return withLocale(ctx.state.locale, () => ctx.next());
   })
   // After staticFiles, so only pages count as a visit, never an asset request.
   .use(async (ctx) => {
@@ -78,16 +79,16 @@ export const app = new App<State>()
   // Fresh skips the middleware above for unknown addresses, so this does its work.
   .notFound(async (ctx) => {
     ctx.state.locale = parseLocale(cookieValue(ctx.req, LANG_COOKIE));
-    setLocale(ctx.state.locale);
     return secured(
-      await ctx.render(
-        h(ErrorPage, {
-          status: 404,
-          title: t("error.notFound.title"),
-          message: t("error.notFound.message"),
-        }),
-        { status: 404 },
-      ),
+      await withLocale(ctx.state.locale, () =>
+        ctx.render(
+          h(ErrorPage, {
+            status: 404,
+            title: t("error.notFound.title"),
+            message: t("error.notFound.message"),
+          }),
+          { status: 404 },
+        )),
     );
   })
   .onError("*", {
@@ -97,22 +98,7 @@ export const app = new App<State>()
     },
     component: ({ error }) => {
       const status = error instanceof HttpError ? error.status : 500;
-      const expired = status === 410;
-      return h(ErrorPage, {
-        status,
-        title: expired
-          ? t("error.expired.title")
-          : status === 404
-          ? t("error.notFound.title")
-          : t("error.generic.title"),
-        message: expired && error instanceof Error
-          ? error.message
-          : status === 404 && error instanceof Error && error.message
-          ? error.message
-          : status === 404
-          ? t("error.notFound.message")
-          : t("error.generic.message"),
-      });
+      return h(ErrorPage, { status, ...errorText(status, error) });
     },
   })
   .fsRoutes();

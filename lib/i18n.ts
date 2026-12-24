@@ -8,21 +8,26 @@ export const DEFAULT_LOCALE: Locale = "nb";
 
 const tables: Record<Locale, Record<string, string>> = { en, nb };
 
-// One page render sticks to one locale: the server sets it per request at the
-// top of _app.tsx (Fresh renders in a single synchronous renderToString, so
-// concurrent requests cannot interleave), and the client reads the lang
-// attribute the server stamped on <html> before islands hydrate.
-let current: Locale = DEFAULT_LOCALE;
+// In the browser the language is the page's: the lang attribute the server
+// stamped on <html>, read before islands hydrate. On the server every request
+// has its own (lib/request_locale.ts).
+const shared: { locale: Locale } = { locale: DEFAULT_LOCALE };
 if (typeof document !== "undefined") {
-  current = parseLocale(document.documentElement.lang);
+  shared.locale = parseLocale(document.documentElement.lang);
+}
+let requestScope: () => { locale: Locale } | undefined = () => undefined;
+
+/** Lets the server say which request is being answered. */
+export function scopeLocale(current: typeof requestScope): void {
+  requestScope = current;
 }
 
 export function setLocale(locale: Locale): void {
-  current = locale;
+  (requestScope() ?? shared).locale = locale;
 }
 
 export function locale(): Locale {
-  return current;
+  return (requestScope() ?? shared).locale;
 }
 
 /** BCP-47 tag for Intl formatters. */
@@ -32,7 +37,7 @@ export function localeTag(locale: Locale): string {
 
 /** `localeTag` for the language of this page. */
 export function dateLocale(): string {
-  return localeTag(current);
+  return localeTag(locale());
 }
 
 /** Normalize an untrusted value (cookie, lang attribute). */
@@ -42,7 +47,7 @@ export function parseLocale(value: string | null | undefined): Locale {
 
 /** Look up a flat key with nb→en→key fallback; `{name}` placeholders interpolate. */
 export function t(key: string, params?: Record<string, string | number>): string {
-  return translate(current, key, params);
+  return translate(locale(), key, params);
 }
 
 /**

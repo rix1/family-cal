@@ -1,4 +1,5 @@
 import { t } from "@/lib/i18n.ts";
+import { readableNotes, splitMentions } from "@/lib/mentions.ts";
 import type { ViewPerson } from "@/lib/view_data.ts";
 import type { ComponentChildren } from "preact";
 import { formatPersonDate } from "@/lib/calendar/dates.ts";
@@ -24,8 +25,7 @@ export function PersonDate({ value, class: cls, children }: {
 
 /** Notes flattened to one plain-text line: @-mentions become bare names. */
 export function plainNotes(text: string, personLookup: Map<string, ViewPerson>): string {
-  return text
-    .replace(/@([a-z0-9-]+)/gi, (_, id) => personLookup.get(id.toLowerCase())?.name ?? id)
+  return readableNotes(text, (id) => personLookup.get(id)?.name, t("common.unknown"))
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -37,29 +37,21 @@ export function LinkedNotes({ text, personLookup, onOpenPerson }: {
   personLookup: Map<string, ViewPerson>;
   onOpenPerson: (person: ViewPerson) => void;
 }) {
-  const nodes = [];
-  const regex = /@([a-z0-9-]+)/gi;
-  let lastIndex = 0;
-  let match;
-  while ((match = regex.exec(text)) !== null) {
-    if (match.index > lastIndex) nodes.push(text.slice(lastIndex, match.index));
-    const mentionId = match[1].toLowerCase();
-    const linkedPerson = personLookup.get(mentionId);
-    nodes.push(
-      linkedPerson
-        ? (
+  return (
+    <>
+      {splitMentions(text).map((part) => {
+        const person = part.id && personLookup.get(part.id);
+        if (!person) return readableNotes(part.text, () => undefined, t("common.unknown"));
+        return (
           <button
             type="button"
             class="font-medium text-accent-2 underline decoration-accent/40 underline-offset-2 hover:decoration-accent"
-            onClick={() => onOpenPerson(linkedPerson)}
+            onClick={() => onOpenPerson(person)}
           >
-            @{linkedPerson.name}
+            @{person.name}
           </button>
-        )
-        : `@${mentionId}`,
-    );
-    lastIndex = regex.lastIndex;
-  }
-  if (lastIndex < text.length) nodes.push(text.slice(lastIndex));
-  return <>{nodes.length ? nodes : text}</>;
+        );
+      })}
+    </>
+  );
 }

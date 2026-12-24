@@ -1,6 +1,6 @@
 import { buildFeed, feedEtag, feedOptionsForViewer } from "../lib/feed.ts";
 import { assert, assertEquals, assertStringIncludes } from "./asserts.ts";
-import { memoryStore, TEST_GROUPS, TEST_PEOPLE, TEST_VIEWERS } from "./fixtures.ts";
+import { member, memoryStore, TEST_GROUPS, TEST_PEOPLE, TEST_VIEWERS } from "./fixtures.ts";
 
 const fixedNow = new Date(Date.UTC(2026, 5, 1));
 const fixedStamp = new Date(Date.UTC(2026, 5, 1, 0, 0, 0));
@@ -118,4 +118,34 @@ Deno.test("the ETag moves when the 29 February window does, at new year in Oslo"
 
   const ordinary = await memoryStore([person("2000-02-28")], TEST_GROUPS, []);
   assertEquals(await feedEtag(ordinary, before), await feedEtag(ordinary, after));
+});
+
+Deno.test("notes in the feed name only people the reader can see", async () => {
+  const groups = [...TEST_GROUPS, {
+    key: "list-1",
+    label: "Karis folk",
+    color: "slate",
+    kind: "personal" as const,
+    ownerId: "kari",
+  }];
+  const base = { born: "1990-06-15", died: null, notes: "" };
+  const people = [
+    { ...base, id: "halvor-moen-1a2b3c4d", name: "Halvor Moen", affiliation: "list-1" },
+    { ...base, id: "ase-berg-5e6f7a8b", name: "Åse Berg", affiliation: "no" },
+    {
+      ...base,
+      id: "emil",
+      name: "Emil",
+      affiliation: "no",
+      notes: "Hos @halvor-moen-1a2b3c4d og @ase-berg-5e6f7a8b",
+    },
+  ];
+  const store = await memoryStore(people, groups);
+  const feedFor = async (id: string) =>
+    (await buildFeed(store, feedOptionsForViewer(member(id, "Leser"), groups)))
+      .replaceAll("\r\n ", "");
+  assertStringIncludes(await feedFor("kari"), "DESCRIPTION:Hos Halvor Moen og Åse Berg");
+  const others = await feedFor("odd");
+  assertStringIncludes(others, "DESCRIPTION:Hos Ukjent og Åse Berg");
+  assert(!others.toLowerCase().includes("halvor"), "someone out of reach is not named");
 });

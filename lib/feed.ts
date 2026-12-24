@@ -4,6 +4,7 @@ import { accessibleKeys } from "./access.ts";
 import { osloToday } from "./dates.ts";
 import { DEFAULT_LOCALE, type Locale, translate } from "./i18n.ts";
 import { toICalendar } from "./ical.ts";
+import { readableNotes } from "./mentions.ts";
 import {
   birthdayEvents,
   holidayEvents,
@@ -62,6 +63,18 @@ async function assembleFeed(
     people = people.filter((p) => want.has(p.affiliation));
     occasions = occasions.filter((event) => event.groups.some((g) => want.has(g)));
   }
+
+  const names = new Map(people.map((person) => [person.id.toLowerCase(), person.name]));
+  const readable = <T extends { notes: string }>(record: T): T => ({
+    ...record,
+    notes: readableNotes(
+      record.notes,
+      (id) => names.get(id),
+      translate(locale, "common.unknown"),
+    ),
+  });
+  people = people.map(readable);
+  occasions = occasions.map(readable);
 
   const events = [
     ...birthdayEvents(people, leapDays, locale),

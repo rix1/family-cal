@@ -1,6 +1,7 @@
 import { assert, assertEquals, assertStringIncludes } from "./asserts.ts";
 import { localizedMonthNames } from "../lib/dates.ts";
 import { locale, setLocale, t } from "../lib/i18n.ts";
+import { withLocale } from "../lib/request_locale.ts";
 import en from "../translations/en.json" with { type: "json" };
 import nb from "../translations/nb.json" with { type: "json" };
 
@@ -100,6 +101,23 @@ Deno.test("locale middleware defaults to nb, honors the cookie, and rejects garb
     new Request("http://localhost/does-not-exist", { headers: { cookie: "family_lang=xx" } }),
   );
   assertStringIncludes(await garbageCookie.text(), nb["error.notFound.title"]);
+});
+
+Deno.test("each request keeps its own language while others are answered", async () => {
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 1));
+  const say = (language: "nb" | "en") =>
+    withLocale(language, async () => {
+      await pause();
+      const first = t("nav.calendar");
+      setLocale(language); // as _app.tsx does
+      await pause();
+      return [first, t("nav.calendar"), locale()];
+    });
+  assertEquals(await Promise.all([say("nb"), say("en"), say("nb")]), [
+    ["Kalender", "Kalender", "nb"],
+    ["Calendar", "Calendar", "en"],
+    ["Kalender", "Kalender", "nb"],
+  ]);
 });
 
 Deno.test("localizedMonthNames gives each locale its native style", () => {

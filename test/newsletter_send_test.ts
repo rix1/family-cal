@@ -445,3 +445,33 @@ Deno.test("the monthly job makes one issue, only when somebody would get it", as
   assertEquals((await store.listNewsletterIssues()).length, 1);
   assertEquals(provider.delivered.length, 1);
 });
+
+Deno.test("trouble with storing one outcome doesn't keep the rest from their mail", async () => {
+  const names = ["Astrid", "Emil", "Odd"];
+  // Each reader has two writes: the claim before the mail and the outcome after it.
+  for (const failing of [1, 2]) {
+    const { store, draft, provider } = await setup(names.map((name) => member(name)));
+    const update = store.updateNewsletterIssue.bind(store);
+    let writes = -1; // the first one claims the issue
+    store.updateNewsletterIssue = (id, change) =>
+      ++writes === failing
+        ? Promise.reject(new TypeError("database is locked"))
+        : update(id, change);
+    const first = await sendIssue(store, draft.id, "Kari", provider, later(0));
+    assertEquals(first.status, "sending", "still open, since one is unaccounted for");
+    assertEquals(statuses(first), {
+      Astrid: failing === 1 ? "pending" : "sending",
+      Emil: "sent",
+      Odd: "sent",
+    });
+    const second = await resumeSend(
+      store,
+      draft.id,
+      "Kari",
+      provider,
+      later(RUN_LEASE_MS + 1000),
+    );
+    assertEquals(second.status, "sent");
+    assertEquals(provider.to, names.map((name) => `${name.toLowerCase()}@example.com`));
+  }
+});

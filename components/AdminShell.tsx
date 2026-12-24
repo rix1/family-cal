@@ -10,6 +10,7 @@ interface Props {
     | "viewers"
     | "invites"
     | "newsletters"
+    | "features"
     | "audit";
   viewerName: string;
   calendarUrl?: string;
@@ -24,6 +25,7 @@ const nav = [
   ["viewers", "/admin/viewers/", "Viewers"],
   ["invites", "/admin/invites/", "Invites"],
   ["newsletters", "/admin/newsletters/", "Newsletters"],
+  ["features", "/admin/features/", "Features"],
   ["audit", "/admin/audit/", "Audit"],
 ] as const;
 

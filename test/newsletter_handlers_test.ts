@@ -22,7 +22,10 @@ function ctx(
 function routeTest(name: string, fn: () => void | Promise<void>) {
   Deno.test(name, async () => {
     try {
-      await populateTestStore(await getStore());
+      const store = await getStore();
+      await populateTestStore(store);
+      // Open to all here; stages are tested in newsletter_gate_test.ts.
+      await store.updateStages(() => ({ newsletter: "everyone" }));
       await fn();
     } finally {
       await closeStoreForTests();

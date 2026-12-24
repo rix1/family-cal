@@ -1,4 +1,5 @@
 import { getStore } from "@/lib/db.ts";
+import { featureEnabled } from "@/lib/flags.ts";
 import { json } from "@/lib/http.ts";
 import { setNewsletterPreference } from "@/lib/newsletter.ts";
 import { ValidationError, validationMessage } from "@/lib/people.ts";
@@ -24,7 +25,7 @@ export const handler = define.handlers({
       return json({ error: "invalid JSON body" }, 400);
     }
 
-    if (payload.action === "subscribe") {
+    if (payload.action === "subscribe" && await featureEnabled(store, "newsletter", viewer)) {
       try {
         await setNewsletterPreference(store, viewer);
       } catch (err) {

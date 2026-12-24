@@ -1,13 +1,13 @@
 /**
  * Monthly birthday newsletter: subscription preferences, audience segments,
- * Norwegian draft generation, and the draft lifecycle. Everything here is
- * derived from `Person.born` and viewer preferences at generation time;
- * drafts only freeze content once marked sent.
+ * Norwegian draft generation, and editing. Everything here is derived from
+ * `Person.born` and viewer preferences at generation time; a draft freezes
+ * when `newsletter_send.ts` claims it for sending.
  */
 
 import { render } from "@deno/gfm";
 import { observedDay, pad2, splitDate } from "./dates.ts";
-import type { EmailMessage, EmailSender } from "./email.ts";
+import { flagStage, type Stage, stageCovers } from "./flags.ts";
 import { fillNewsletterEmail } from "./newsletter_email.ts";
 import type { IntroWriter, WriteEvent } from "./intro_writer.ts";
 import { stripReasoning } from "./intro_writer.ts";
@@ -73,8 +73,15 @@ export function segmentKey(groups: string[]): string {
   return canonical.length ? canonical.join("+") : "all";
 }
 
-export function activeSubscribers(viewers: Viewer[]): Viewer[] {
-  return viewers.filter((viewer) => viewerIsActive(viewer) && viewer.newsletter);
+/**
+ * Active members who signed up and whom the newsletter's launch stage covers.
+ * Every list of recipients starts here, so nobody outside the stage is drafted
+ * for or mailed, even if they signed up while it was open to everyone.
+ */
+export function activeSubscribers(viewers: Viewer[], stage: Stage): Viewer[] {
+  return viewers.filter((viewer) =>
+    viewerIsActive(viewer) && viewer.newsletter && stageCovers(stage, viewer)
+  );
 }
 
 export interface Segment {
@@ -84,9 +91,9 @@ export interface Segment {
 }
 
 /** Distinct normalized group combinations among active subscribers. */
-export function subscriberSegments(viewers: Viewer[]): Segment[] {
+export function subscriberSegments(viewers: Viewer[], stage: Stage): Segment[] {
   const segments = new Map<string, Segment>();
-  for (const viewer of activeSubscribers(viewers)) {
+  for (const viewer of activeSubscribers(viewers, stage)) {
     const groups = canonicalGroups(viewer.groups);
     const key = segmentKey(groups);
     const segment = segments.get(key) ?? { key, groups, subscribers: [] };
@@ -96,9 +103,13 @@ export function subscriberSegments(viewers: Viewer[]): Segment[] {
   return [...segments.values()].sort((a, b) => a.key.localeCompare(b.key));
 }
 
-/** Current recipients of a draft; dynamic until the draft is marked sent. */
-export function draftRecipients(viewers: Viewer[], draft: NewsletterDraft): Viewer[] {
-  return activeSubscribers(viewers).filter(
+/** Current recipients of a draft; dynamic until the draft is sent. */
+export function draftRecipients(
+  viewers: Viewer[],
+  draft: NewsletterDraft,
+  stage: Stage,
+): Viewer[] {
+  return activeSubscribers(viewers, stage).filter(
     (viewer) => segmentKey(viewer.groups) === draft.segment,
   );
 }
@@ -587,13 +598,14 @@ export async function generateDraftsForMonth(
   actor: string,
   introWriter?: IntroWriter | null,
 ): Promise<NewsletterDraft[]> {
-  const [viewers, people, events] = await Promise.all([
+  const [viewers, people, events, stage] = await Promise.all([
     store.listViewers(),
     store.listPeople(),
     store.listEvents(),
+    flagStage(store, "newsletter"),
   ]);
   const created: NewsletterDraft[] = [];
-  for (const segment of subscriberSegments(viewers)) {
+  for (const segment of subscriberSegments(viewers, stage)) {
     const draft = await createSegmentDraft(
       store,
       month,
@@ -643,17 +655,18 @@ export async function generateMissingDrafts(
  * auto-generated.
  */
 export async function missingSegments(store: Store, month: MonthRef): Promise<Segment[]> {
-  const [viewers, people, events, drafts] = await Promise.all([
+  const [viewers, people, events, drafts, stage] = await Promise.all([
     store.listViewers(),
     store.listPeople(),
     store.listEvents(),
     store.listNewsletterDrafts(),
+    flagStage(store, "newsletter"),
   ]);
   const key = monthKey(month);
   const existing = new Set(
     drafts.filter((draft) => draft.month === key).map((draft) => draft.segment),
   );
-  return subscriberSegments(viewers).filter((segment) =>
+  return subscriberSegments(viewers, stage).filter((segment) =>
     !existing.has(segment.key) && (
       birthdaysForMonth(people, month, segment.groups).length ||
       monthRemembrances(people, month, segment.groups).length ||
@@ -662,13 +675,34 @@ export async function missingSegments(store: Store, month: MonthRef): Promise<Se
   );
 }
 
-async function editableDraft(store: Store, id: string): Promise<NewsletterDraft> {
+const FROZEN = "this newsletter has been sent and can no longer change";
+
+export async function editableDraft(store: Store, id: string): Promise<NewsletterDraft> {
   const draft = await store.getNewsletterDraft(id);
   if (!draft) throw new ValidationError("newsletter draft not found");
-  if (draft.status === "sent") {
-    throw new ValidationError("this newsletter has been sent and can no longer change");
-  }
+  if (draft.status !== "draft") throw new ValidationError(FROZEN);
   return draft;
+}
+
+/**
+ * Change a draft that is still a draft when the write lands, however long the
+ * caller took to work out the change. An issue somebody sent meanwhile stays
+ * exactly as it was sent.
+ */
+async function changeDraft(
+  store: Store,
+  id: string,
+  change: Partial<Pick<NewsletterDraft, "subject" | "title" | "body" | "prompt">>,
+): Promise<NewsletterDraft> {
+  const next = await store.updateNewsletterDraft(
+    id,
+    (current) =>
+      current.status === "draft"
+        ? { ...current, ...change, updatedAt: new Date().toISOString() }
+        : null,
+  );
+  if (!next) throw new ValidationError(FROZEN);
+  return next;
 }
 
 /** Save manual subject/title/body edits on an unsent draft. */
@@ -678,26 +712,22 @@ export async function updateDraftContent(
   input: { subject: string; title?: string; body: string },
   actor: string,
 ): Promise<NewsletterDraft> {
-  const draft = await editableDraft(store, id);
+  await editableDraft(store, id);
   const subject = input.subject.trim();
   if (!subject) throw new ValidationError("subject is required");
   const title = input.title?.trim();
-  const now = new Date().toISOString();
-  const next: NewsletterDraft = {
-    ...draft,
+  const next = await changeDraft(store, id, {
     subject,
     // Empty title falls back to the deterministic default at render time.
     title: title || undefined,
     body: input.body,
-    updatedAt: now,
-  };
-  await store.upsertNewsletterDraft(next);
+  });
   await store.appendAudit({
-    at: now,
+    at: next.updatedAt,
     actor,
     action: "newsletter_edit",
     targetId: id,
-    detail: `Edited draft for ${draft.month} (${draft.segment})`,
+    detail: `Edited draft for ${next.month} (${next.segment})`,
   });
   return next;
 }
@@ -735,71 +765,21 @@ export async function regenerateDraft(
   // would interleave with the body's thinking/answer split.
   const modelTitle = await writeTitle(introWriter, month);
   onProgress?.("titled");
-  const now = new Date().toISOString();
-  const next: NewsletterDraft = {
-    ...draft,
+  // The model takes a while, so somebody may have sent the draft since we read it.
+  const next = await changeDraft(store, id, {
     subject: defaultSubject(month),
     title: modelTitle ?? undefined,
     body: buildBody(month, birthdays, remembrances, occasions, modelBody),
     prompt: buildPrompt(month),
-    updatedAt: now,
-  };
-  await store.upsertNewsletterDraft(next);
+  });
   await store.appendAudit({
-    at: now,
+    at: next.updatedAt,
     actor,
     action: "newsletter_regenerate",
     targetId: id,
     detail: `Regenerated draft for ${draft.month} (${draft.segment})`,
   });
   onProgress?.("saved");
-  return next;
-}
-
-/**
- * Delete a draft (sent or not). Note: while a deleted month/segment still has
- * subscribers and birthdays, generation — including the lead-window autogen —
- * will recreate it; deletion is for drafts whose audience no longer exists or
- * that were created by mistake.
- */
-export async function deleteDraft(store: Store, id: string, actor: string): Promise<void> {
-  const draft = await store.getNewsletterDraft(id);
-  if (!draft) throw new ValidationError("newsletter draft not found");
-  await store.deleteNewsletterDraft(id);
-  await store.appendAudit({
-    at: new Date().toISOString(),
-    actor,
-    action: "newsletter_delete",
-    targetId: id,
-    detail: `Deleted ${draft.status} for ${draft.month} (${draft.segment})`,
-  });
-}
-
-/** Freeze a draft as sent, recording sender, time and the recipient count. */
-export async function markDraftSent(
-  store: Store,
-  id: string,
-  actor: string,
-): Promise<NewsletterDraft> {
-  const draft = await editableDraft(store, id);
-  const recipients = draftRecipients(await store.listViewers(), draft);
-  const now = new Date().toISOString();
-  const next: NewsletterDraft = {
-    ...draft,
-    status: "sent",
-    sentAt: now,
-    sentBy: actor,
-    recipientCount: recipients.length,
-    updatedAt: now,
-  };
-  await store.upsertNewsletterDraft(next);
-  await store.appendAudit({
-    at: now,
-    actor,
-    action: "newsletter_sent",
-    targetId: id,
-    detail: `Sent ${draft.month} (${draft.segment}) to ${recipients.length} recipients`,
-  });
   return next;
 }
 
@@ -813,14 +793,6 @@ export function renderNewsletterHtml(markdown: string): string {
   return render(markdown).replaceAll(/<a class="anchor"[\s\S]*?<\/a>/g, "");
 }
 
-/**
- * Plain-text unsubscribe footer for the `text` part. The HTML footer lives in the
- * email template (`fillNewsletterEmail`), which owns the visual chrome.
- */
-function unsubscribeFooter(profileUrl: string): string {
-  return `\n\n—\nAdministrer eller meld deg av: ${profileUrl}`;
-}
-
 /** Preheader / inbox snippet shown for the newsletter. */
 const NEWSLETTER_PREVIEW = "Hvem skal feires denne måneden – og litt om det som venter oss.";
 
@@ -830,7 +802,10 @@ const NEWSLETTER_PREVIEW = "Hvem skal feires denne måneden – og litt om det s
  * rendered body. Shared by delivery and the admin preview, so what you see is
  * exactly what goes out.
  */
-export function renderNewsletterEmail(draft: NewsletterDraft, profileUrl: string): string {
+export function renderNewsletterEmail(
+  draft: Pick<NewsletterDraft, "month" | "subject" | "title" | "body">,
+  profileUrl: string,
+): string {
   const month = parseMonthKey(draft.month);
   return fillNewsletterEmail({
     preview: NEWSLETTER_PREVIEW,
@@ -846,84 +821,6 @@ export function renderNewsletterEmail(draft: NewsletterDraft, profileUrl: string
 export function newsletterProfileUrl(): string {
   const baseUrl = (Deno.env.get("BASE_URL") ?? "").replace(/\/+$/, "");
   return `${baseUrl}/profile`;
-}
-
-/**
- * Build the email for a draft: the local HTML template (`renderNewsletterEmail`)
- * for the rich `html`, plus a plain-text `text` fallback with the unsubscribe
- * footer. The template owns the visual header/footer, so its `content` is just
- * the rendered body.
- */
-function newsletterMessage(
-  draft: NewsletterDraft,
-  to: string,
-  subject: string,
-  profileUrl: string,
-): EmailMessage {
-  const html = renderNewsletterEmail(draft, profileUrl);
-  return {
-    to,
-    subject,
-    text: `${draft.body}${unsubscribeFooter(profileUrl)}`,
-    html,
-    headers: { "List-Unsubscribe": `<${profileUrl}>` },
-  };
-}
-
-/**
- * Deliver an unsent draft to its current recipients via `sender` (one message
- * each, with an unsubscribe footer + List-Unsubscribe header), then freeze it as
- * sent. A failed recipient is logged and skipped; the rest still go out.
- */
-export async function sendDraft(
-  store: Store,
-  id: string,
-  actor: string,
-  sender: EmailSender,
-): Promise<NewsletterDraft> {
-  const draft = await editableDraft(store, id);
-  const recipients = draftRecipients(await store.listViewers(), draft);
-  const profileUrl = newsletterProfileUrl();
-
-  for (const recipient of recipients) {
-    try {
-      await sender.send(
-        newsletterMessage(draft, recipient.newsletter!.email, draft.subject, profileUrl),
-      );
-    } catch (error) {
-      console.error(`Newsletter send failed for ${recipient.newsletter!.email}:`, error);
-    }
-  }
-  return markDraftSent(store, id, actor);
-}
-
-/**
- * Deliver the draft's current content to a single address as a preview. Unlike
- * `sendDraft` this never freezes the draft or touches the recipient list — it's a
- * dry run to your own inbox. Mirrors the real email (unsubscribe footer +
- * List-Unsubscribe header) but prefixes the subject with "[Test]" so it can't be
- * mistaken for the real thing. Valid on unsent drafts only.
- */
-export async function sendTestDraft(
-  store: Store,
-  id: string,
-  to: string,
-  actor: string,
-  sender: EmailSender,
-): Promise<string> {
-  const draft = await editableDraft(store, id);
-  const email = normalizeEmail(to);
-  await sender.send(
-    newsletterMessage(draft, email, `[Test] ${draft.subject}`, newsletterProfileUrl()),
-  );
-  await store.appendAudit({
-    at: new Date().toISOString(),
-    actor,
-    action: "newsletter_test_send",
-    targetId: id,
-    detail: `Sent test of ${draft.month} (${draft.segment}) to ${email}`,
-  });
-  return email;
 }
 
 // --- Subscription preferences ---

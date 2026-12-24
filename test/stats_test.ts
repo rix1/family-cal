@@ -40,7 +40,7 @@ Deno.test("familyStats derives ages, range and busiest month from full birthdays
     person({ name: "Ghost", born: "1900-01-01", died: "1980-01-01" }), // deceased, excluded from ages
     person({ name: "Unknown" }), // no date at all
   ];
-  const stats = familyStats(people, [], "2026-06-21");
+  const stats = familyStats(people, [], "2026-06-21", "everyone");
 
   assertEquals(stats.totalPeople, 6);
   assertEquals(stats.living, 5);
@@ -63,7 +63,7 @@ Deno.test("familyStats groups living members who share an age", () => {
     person({ name: "Ola", born: "2000-04-04" }), // 26
     person({ name: "Old", born: "1990-01-01", died: "2020-01-01" }), // deceased, ignored
   ];
-  const stats = familyStats(people, [], "2026-06-21");
+  const stats = familyStats(people, [], "2026-06-21", "everyone");
 
   // Oldest age first; names alphabetical within a group; singles excluded.
   assertEquals(stats.sameAge, [
@@ -78,9 +78,11 @@ Deno.test("familyStats counts active subscribers and viewers", () => {
     viewer({ name: "B", newsletter, expiredAt: "2026-01-01" }), // expired: not active, not a subscriber
     viewer({ name: "C" }), // active but not subscribed
   ];
-  const stats = familyStats([], viewers, "2026-06-21");
+  const stats = familyStats([], viewers, "2026-06-21", "everyone");
 
   assertEquals(stats.subscribers, 1);
+  // Below "everyone" the signed-up member is not covered.
+  assertEquals(familyStats([], viewers, "2026-06-21", "admins").subscribers, 0);
   assertEquals(stats.activeViewers, 2);
   assertEquals(stats.averageAge, null);
   assertEquals(stats.oldest, null);
@@ -96,7 +98,7 @@ Deno.test("familyStats counts feeds a calendar app fetched within the sync windo
     lastServed: { at: "2026-06-20T10:00:00.000Z", etag: '"aaa"' },
     agents,
   });
-  const stats = familyStats([], [], "2026-06-21", [
+  const stats = familyStats([], [], "2026-06-21", "everyone", [
     // Fresh Google poll: a live subscription.
     activity("a", { google: { lastFetchAt: "2026-06-20T10:00:00.000Z", fetches: 5 } }),
     // Apple went silent seven weeks ago: stopped.

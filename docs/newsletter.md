@@ -1,13 +1,54 @@
 # Monthly Birthday Newsletter
 
-> **Status:** Implemented. Delivery goes through Resend, one email per recipient
-> (the earlier manual copy-and-BCC workflow is gone).
+> **Status:** Implemented, and launched in steps: see "Launch stages". Delivery
+> goes through Resend, one email per recipient.
+
+## Launch stages
+
+The newsletter is behind the `newsletter` flag (`lib/flags.ts`), which an admin
+switches at `/admin/features/` without a deploy. It starts at `admins`.
+
+| Stage | Who has it |
+| --- | --- |
+| `off` | Nobody. Nothing is drafted or sent. |
+| `admins` | Admins. Other members see no copy, link, page or mail about it. |
+| `everyone` | All members, once they sign up. |
+
+- Pages ask `featureEnabled` before they mention it. Copy that exists in two
+  versions has the plain one under `x` and the one that mentions the newsletter
+  under `x.newsletter`. `test/newsletter_gate_test.ts` renders the pages at each
+  stage and fails when one of them gives it away.
+- Every list of recipients starts in `activeSubscribers`, which needs the stage.
+  Sending asks again right before each mail, so switching back stops a run.
+- Someone who signed up while it was open keeps the sign-up, but gets nothing
+  until the stage covers them again.
+
+## Sending
+
+`lib/newsletter_send.ts`. The status only moves forward: `draft`, `sending`,
+`sent`.
+
+1. Pressing Send claims the issue in one atomic step. That freezes the content
+   and the recipients, and a second click finds nothing to claim.
+2. Each recipient is claimed before their mail goes out, and the outcome is
+   stored after: sent, refused, or no answer.
+3. When nobody is left to try, the issue is `sent`. Until then the admin page
+   offers "Send to the rest", which never mails anyone who has it.
+
+A mail that got no answer may have arrived. It is repeated with the same
+idempotency key, which makes Resend deliver it once, and only while Resend
+remembers the key. After that it is left as unclear rather than sent twice.
+
+"Send test" goes to the admin who presses it, never to another address.
+
+The example members can look at is made up (`lib/newsletter_example.ts`). It
+must never read stored drafts or people.
 
 ## Summary
 
 Add self-service newsletter preferences for authenticated viewers and an admin
 workflow that generates, edits, previews, and manually sends Norwegian monthly
-birthday newsletters. No cron or email provider is introduced.
+birthday newsletters.
 
 ## Data And Interfaces
 
@@ -23,9 +64,8 @@ birthday newsletters. No cron or email provider is introduced.
   - Target month and canonical group-segment key.
   - Subject, editable Markdown body, anonymous LLM prompt.
   - Audience groups and timestamps.
-  - `draft | sent` status, sender, send time, and recipient count.
-- Add Store/SeedStore/KvStore methods and a new KV prefix for drafts. Existing
-  KV records require no migration.
+  - `draft | sending | sent` status, sender, send time, recipient count, and
+    the outcome for each recipient.
 - Add viewer-authenticated `/newsletter/` and admin-authenticated
   `/admin/newsletters/` routes.
 
@@ -85,8 +125,7 @@ birthday newsletters. No cron or email provider is introduced.
 
 ## Draft Lifecycle
 
-- Recipient addresses remain dynamically derived until the draft is marked
-  sent.
+- Recipient addresses remain dynamically derived until sending starts.
 - Explicit regeneration replaces subject, body, and prompt from current
   birthday data after confirmation, and therefore discards manual edits.
 - Sent drafts are immutable and retain their content, audience, send
@@ -115,5 +154,4 @@ birthday newsletters. No cron or email provider is introduced.
 
 ## Deferred
 
-- Automatic sending, cron infrastructure, delivery tracking, email
-  verification, and personalized unsubscribe links.
+- Automatic sending, email verification, and personalized unsubscribe links.

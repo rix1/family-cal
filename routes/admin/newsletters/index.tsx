@@ -1,13 +1,14 @@
 import { AdminShell } from "@/components/AdminShell.tsx";
 import { ConfirmPopover } from "@/components/ConfirmPopover.tsx";
+import { FeatureStageNote } from "@/components/FeatureStageNote.tsx";
 import { Toast } from "@/islands/Toast.tsx";
 import { adminDenied, adminViewer } from "@/lib/admin_auth.ts";
 import { getStore } from "@/lib/db.ts";
+import { flagStage } from "@/lib/flags.ts";
 import {
   activeSubscribers,
   addMonths,
   clearNewsletterPreference,
-  deleteDraft,
   generateDraftsForMonth,
   missingSegments,
   monthKey,
@@ -17,6 +18,7 @@ import {
   segmentKey,
   subscriberSegments,
 } from "@/lib/newsletter.ts";
+import { deleteDraft } from "@/lib/newsletter_send.ts";
 import { ValidationError } from "@/lib/people.ts";
 import { define } from "@/utils.ts";
 import { HttpError, page } from "fresh";
@@ -35,22 +37,25 @@ export const handlers = define.handlers({
     const store = await getStore();
     const viewer = await adminViewer(ctx.req, store);
     if (!viewer) return adminDenied();
-    const [viewers, drafts] = await Promise.all([
+    const [viewers, drafts, stage] = await Promise.all([
       store.listViewers(),
       store.listNewsletterDrafts(),
+      flagStage(store, "newsletter"),
     ]);
-    const subscribers = activeSubscribers(viewers)
+    const subscribers = activeSubscribers(viewers, stage)
       .sort((a, b) => a.name.localeCompare(b.name));
     const current = currentOsloMonth();
     return page({
       viewer,
+      stage,
+      waiting: activeSubscribers(viewers, "everyone").length - subscribers.length,
       subscribers: subscribers.map((subscriber) => ({
         token: subscriber.token,
         name: subscriber.name,
         email: subscriber.newsletter!.email,
         segment: segmentKey(subscriber.groups),
       })),
-      segments: subscriberSegments(viewers).map((segment) => ({
+      segments: subscriberSegments(viewers, stage).map((segment) => ({
         key: segment.key,
         subscriberCount: segment.subscribers.length,
       })),
@@ -172,11 +177,14 @@ export default define.page<typeof handlers>(({ data }) => (
                 Generate drafts
               </button>
               <p class="max-w-xs text-sm text-ink-3">
-                Nobody subscribes yet. Drafts are written for subscribers only.
+                Nobody the newsletter is switched on for has signed up yet. Sign up on your own
+                profile page to try it.
               </p>
             </div>
           )}
       </div>
+
+      <FeatureStageNote stage={data.stage} waiting={data.waiting} />
 
       {data.generated !== null && (
         <Toast
@@ -219,6 +227,8 @@ export default define.page<typeof handlers>(({ data }) => (
                 <td>
                   {draft.status === "sent"
                     ? <span class="badge bg-gold-soft text-gold">Sent</span>
+                    : draft.status === "sending"
+                    ? <span class="badge bg-danger-soft text-danger">Not finished</span>
                     : <span class="badge bg-accent-soft text-accent-2">Draft</span>}
                 </td>
                 <td class="tabular-nums text-ink-2">
@@ -323,8 +333,8 @@ export default define.page<typeof handlers>(({ data }) => (
           </table>
           {!data.subscribers.length && (
             <p class="px-4 py-8 text-center text-sm text-ink-3">
-              Nobody has subscribed yet. Viewers sign up under "Monthly email" in their account
-              menu.
+              Nobody the newsletter is switched on for has signed up yet. Members sign up on their
+              profile page.
             </p>
           )}
         </section>

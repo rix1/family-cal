@@ -1,9 +1,11 @@
 import { activeMention, insertMention, type MentionMatch } from "@/lib/mentions.ts";
 import { DateField } from "@/components/DateField.tsx";
+import { SignedOutNotice } from "@/components/SignedOutNotice.tsx";
 import { type DateEntry, osloTodayKey, readDateEntry, toDateEntry } from "@/lib/dates.ts";
 import { t } from "@/lib/i18n.ts";
 import { EVENT_KINDS } from "@/lib/model.ts";
 import type { ViewEvent, ViewGroup, ViewPerson } from "@/lib/view_data.ts";
+import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 interface EventDraft {
@@ -62,7 +64,7 @@ export function EventForm({ groups, people, saveUrl, onSaved, onCancel }: Props)
   }));
   const [menu, setMenu] = useState<MentionMenu | null>(null);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<ComponentChildren>("");
   const [triedSaving, setTriedSaving] = useState(false);
   const titleInput = useRef<HTMLInputElement | null>(null);
   const notesInput = useRef<HTMLTextAreaElement | null>(null);
@@ -132,6 +134,7 @@ export function EventForm({ groups, people, saveUrl, onSaved, onCancel }: Props)
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ event: eventInput }),
       });
+      if (response.status === 401) return setError(<SignedOutNotice />);
       const body = await response.json();
       if (!response.ok) {
         // A 400 says in words what to correct; other statuses carry technical text.
@@ -266,7 +269,7 @@ export function EventForm({ groups, people, saveUrl, onSaved, onCancel }: Props)
         )}
       </div>
       {error && (
-        <p class="rounded-lg bg-danger-soft px-3 py-2 font-medium text-danger">
+        <p role="alert" class="rounded-lg bg-danger-soft px-3 py-2 font-medium text-danger">
           {error}
         </p>
       )}

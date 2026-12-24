@@ -205,6 +205,8 @@ export interface SignInLink {
   epoch: number;
   createdAt: string;
   expiresAt?: string;
+  /** The page they were on their way to when they asked to sign in. Check it before use. */
+  next?: string;
   /** Set the moment a mailed link is used; it can't be used again. */
   usedAt?: string;
 }

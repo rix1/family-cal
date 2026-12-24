@@ -399,6 +399,7 @@ Deno.test("an emailed sign-in lands on the passkey offer until it is declined", 
       const res = await emailLinkRoute.handlers.POST(
         { req, url: new URL(req.url), params: { token } } as never,
       );
+      assert(res instanceof Response);
       const session = res.headers.getSetCookie()[0].split(";")[0];
       return { location: res.headers.get("location"), session };
     };

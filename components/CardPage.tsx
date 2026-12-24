@@ -1,0 +1,29 @@
+import { BrandMark } from "@/components/AppHeader.tsx";
+import { LanguageToggle } from "@/islands/LanguageToggle.tsx";
+import { t } from "@/lib/i18n.ts";
+import type { ComponentChildren } from "preact";
+
+/** A page that is one question on one card: joining, signing in, confirming. */
+export function CardPage({ title, wide = false, children }: {
+  title: string;
+  wide?: boolean;
+  children: ComponentChildren;
+}) {
+  return (
+    <>
+      <title>{`${title} | ${t("app.name")}`}</title>
+      <main class="grid min-h-screen place-items-center px-4 pb-12 pt-20">
+        <div class="absolute right-4 top-4">
+          <LanguageToggle variant="compact" />
+        </div>
+        <div class={`w-full ${wide ? "max-w-lg" : "max-w-md"}`}>
+          <div class="card p-6 sm:p-8">
+            <BrandMark />
+            <h1 class="mt-6 text-2xl font-semibold tracking-tight">{title}</h1>
+            {children}
+          </div>
+        </div>
+      </main>
+    </>
+  );
+}

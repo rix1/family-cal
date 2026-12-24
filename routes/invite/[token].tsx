@@ -1,167 +1,218 @@
-import { BrandMark } from "@/components/AppHeader.tsx";
+import { CardPage } from "@/components/CardPage.tsx";
 import { GroupPicker } from "@/components/GroupPicker.tsx";
+import { TextField } from "@/components/TextField.tsx";
+import { PendingSubmit } from "@/islands/PendingSubmit.tsx";
 import { visibleGroups } from "@/lib/access.ts";
 import { getStore } from "@/lib/db.ts";
 import { normalizeEmail } from "@/lib/email.ts";
+import { featureEnabled } from "@/lib/flags.ts";
 import { t } from "@/lib/i18n.ts";
 import { mailOptions, requestEmailVerification } from "@/lib/login.ts";
 import { followFromKeys, joinThroughInvite } from "@/lib/members.ts";
-import { inviteIsActive, isPersonalGroup } from "@/lib/model.ts";
-import { featureEnabled } from "@/lib/flags.ts";
+import { type GroupInfo, type Invite, inviteIsActive, isPersonalGroup } from "@/lib/model.ts";
 import { memberNamesByGroup, ValidationError } from "@/lib/people.ts";
 import { clientKey, RateLimiter } from "@/lib/rate_limit.ts";
-import { startSession } from "@/lib/viewer_auth.ts";
+import { withNext } from "@/lib/return_path.ts";
+import type { Store } from "@/lib/store.ts";
+import { sessionViewer, startSession } from "@/lib/viewer_auth.ts";
 import { define } from "@/utils.ts";
-import { HttpError, page } from "fresh";
+import { page } from "fresh";
 
 // Bound abuse of this unauthenticated endpoint: at most 50 signups per client
 // per 10 minutes (comfortably above a real family). The per-invite signup limit
 // caps the total separately.
 const signupLimiter = new RateLimiter({ windowMs: 10 * 60_000, max: 50 });
 
-async function inviteData(token: string) {
-  const store = await getStore();
-  const invite = await store.getInvite(token);
-  if (!invite) throw new HttpError(404, t("invite.error.notFound"));
-  if (!inviteIsActive(invite)) {
-    throw new HttpError(410, t("invite.error.expired"));
-  }
-  return { store, invite };
+/** The first visit to the calendar, with the one-time welcome tour. */
+const WELCOME = "/calendar/?welcome=1";
+
+/** What someone typed, kept when there is something to correct. */
+interface Typed {
+  name: string;
+  email: string;
+  groups: string[];
+}
+
+/** What to correct, in words, by where it is shown. */
+interface Mistakes {
+  name?: string;
+  email?: string;
+  groups?: string;
+  /** Not about any one field. */
+  form?: string;
+}
+
+/** The page for an invitation nobody can join through: what is wrong, and whom to ask. */
+function closedInvite(invite: Invite | null) {
+  return invite
+    ? page({ closed: t("invite.error.expired") }, { status: 410 })
+    : page({ closed: t("invite.error.notFound") }, { status: 404 });
+}
+
+function branchKeys(groups: GroupInfo[]): string[] {
+  return groups.filter((group) => !isPersonalGroup(group)).map((group) => group.key);
+}
+
+/** Everything the form shows, with what was typed and what is wrong with it. */
+async function formData(req: Request, store: Store, typed?: Typed, mistakes: Mistakes = {}) {
+  const [groups, people] = await Promise.all([store.listGroups(), store.listPeople()]);
+  // Newcomers can follow branches and shared lists; unlisted lists stay private.
+  const offered = visibleGroups(groups);
+  const keys = new Set(offered.map((group) => group.key));
+  return {
+    groups: offered,
+    members: memberNamesByGroup(people.filter((person) => keys.has(person.affiliation))),
+    newsletter: await featureEnabled(store, "newsletter", null),
+    signedInAs: (await sessionViewer(req, store))?.name ?? null,
+    // The whole family, unless they choose otherwise.
+    typed: typed ?? { name: "", email: "", groups: branchKeys(offered) },
+    mistakes,
+  };
 }
 
 export const handlers = define.handlers({
   async GET(ctx) {
-    const { store } = await inviteData(ctx.params.token);
-    const [groups, people] = await Promise.all([store.listGroups(), store.listPeople()]);
-    // Newcomers can follow branches and shared lists; unlisted lists stay private.
-    const offered = visibleGroups(groups);
-    const keys = new Set(offered.map((group) => group.key));
-    return page({
-      groups: offered,
-      members: memberNamesByGroup(people.filter((person) => keys.has(person.affiliation))),
-      newsletter: await featureEnabled(store, "newsletter", null),
-    });
+    const store = await getStore();
+    const invite = await store.getInvite(ctx.params.token);
+    if (!invite || !inviteIsActive(invite)) return closedInvite(invite);
+    return page(await formData(ctx.req, store));
   },
   async POST(ctx) {
-    if (!signupLimiter.check(clientKey(ctx.req, ctx.info)).allowed) {
-      throw new HttpError(429, t("invite.error.rateLimited"));
-    }
-    const { store } = await inviteData(ctx.params.token);
+    const allowed = signupLimiter.check(clientKey(ctx.req, ctx.info)).allowed;
+    const store = await getStore();
+    const invite = await store.getInvite(ctx.params.token);
+    if (!invite || !inviteIsActive(invite)) return closedInvite(invite);
     const form = await ctx.req.formData();
-    const name = String(form.get("name") ?? "").trim();
-    if (!name) throw new HttpError(400, t("invite.error.nameRequired"));
-
-    // Optional, and a couple may share one.
-    const email = String(form.get("email") ?? "").trim();
-    try {
-      if (email) normalizeEmail(email);
-    } catch (error) {
-      if (error instanceof ValidationError) {
-        throw new HttpError(400, t("invite.error.invalidEmail"));
-      }
-      throw error;
-    }
-
-    // Same set the GET offered — an unlisted personal key is invalid here.
+    // Same set the GET offered — an unlisted personal key is unknown here.
     const offered = visibleGroups(await store.listGroups());
-    const knownGroups = new Set(offered.map((group) => group.key));
-    const groups = form.getAll("groups").map(String);
-    if (groups.some((group) => !knownGroups.has(group))) {
-      throw new HttpError(400, t("invite.error.invalidGroups"));
+    const known = new Set(offered.map((group) => group.key));
+    const chosen = form.getAll("groups").map(String);
+    const typed: Typed = {
+      name: String(form.get("name") ?? "").trim(),
+      email: String(form.get("email") ?? "").trim(),
+      groups: chosen.filter((key) => known.has(key)),
+    };
+
+    const mistakes: Mistakes = {};
+    if (!allowed) mistakes.form = t("invite.error.rateLimited");
+    if (!typed.name) mistakes.name = t("invite.error.nameRequired");
+    // Optional, and a couple may share one.
+    if (typed.email) {
+      try {
+        normalizeEmail(typed.email);
+      } catch (error) {
+        if (!(error instanceof ValidationError)) throw error;
+        mistakes.email = t("invite.error.invalidEmail");
+      }
+    }
+    if (typed.groups.length < chosen.length) mistakes.groups = t("invite.error.invalidGroups");
+    if (Object.keys(mistakes).length) {
+      return page(await formData(ctx.req, store, typed, mistakes), {
+        status: allowed ? 400 : 429,
+      });
     }
 
     const viewer = await joinThroughInvite(store, ctx.params.token, {
-      name,
-      email,
-      follow: followFromKeys(groups, offered),
+      name: typed.name,
+      email: typed.email,
+      follow: followFromKeys(typed.groups, offered),
     });
-    if (!viewer) throw new HttpError(410, t("invite.error.expired"));
+    if (!viewer) return closedInvite(invite);
     // They shouldn't have to wait for the mail server to get in.
     requestEmailVerification(store, viewer, mailOptions(ctx))
       .catch((error) => console.error("Confirmation mail failed:", error));
 
-    // welcome=1 triggers the one-time welcome tour.
     const { cookie } = await startSession(store, viewer, "invite", ctx.req);
-    return new Response(null, {
-      status: 303,
-      headers: { location: "/calendar/?welcome=1", "set-cookie": cookie },
-    });
+    // Without an email there is no obvious way back in, so that comes first.
+    const location = viewer.email ? WELCOME : withNext("/login/passkey", WELCOME);
+    return new Response(null, { status: 303, headers: { location, "set-cookie": cookie } });
   },
 });
 
-export default define.page<typeof handlers>(({ data }) => (
-  <>
-    <title>{t("invite.pageTitle")}</title>
-    <main class="grid min-h-screen place-items-center px-4 py-12">
-      <section class="card w-full max-w-lg p-6 sm:p-8">
-        <BrandMark />
-        <p class="kicker mt-8">{t("invite.kicker")}</p>
-        <h1 class="mt-2 text-2xl font-semibold tracking-tight">{t("invite.title")}</h1>
-        <p class="mt-3 leading-relaxed text-ink-2">
-          {data.newsletter ? t("invite.intro.newsletter") : t("invite.intro")}
-        </p>
-        <p class="mt-2 text-sm leading-relaxed text-ink-3">
-          {t("invite.noPasswords")}
-        </p>
+export default define.page<typeof handlers>(({ data }) => {
+  if ("closed" in data) {
+    return (
+      <CardPage title={t("invite.closed.title")}>
+        <p class="mt-3 leading-relaxed text-ink-2">{data.closed}</p>
+        <a href="/login" class="btn btn-ghost mt-6 w-full">{t("invite.signIn")}</a>
+      </CardPage>
+    );
+  }
+  const { typed, mistakes } = data;
+  const branches = branchKeys(data.groups);
+  const wholeFamily = followFromKeys(typed.groups, data.groups) === "all";
+  return (
+    <CardPage title={t("invite.title")} wide>
+      {data.signedInAs && (
+        <div class="mt-4 grid gap-3 rounded-lg bg-accent-soft px-4 py-3 text-accent-2">
+          <p class="leading-relaxed">{t("invite.alreadyIn", { name: data.signedInAs })}</p>
+          <a href="/calendar/" class="btn btn-primary justify-self-start">
+            {t("invite.openCalendar")}
+          </a>
+        </div>
+      )}
+      <p class="mt-3 leading-relaxed text-ink-2">
+        {data.newsletter ? t("invite.intro.newsletter") : t("invite.intro")}
+      </p>
 
-        <form method="post" class="mt-8 grid gap-6">
-          <label class="grid gap-2 font-medium">
-            {t("invite.name")}
-            <input
-              name="name"
-              required
-              autofocus
-              autocomplete="name"
-              class="input"
-              placeholder={t("invite.namePlaceholder")}
-            />
-          </label>
+      {/* Checked by the server, so mistakes are explained in our words. */}
+      <form method="post" noValidate class="mt-6 grid gap-6">
+        <TextField
+          name="name"
+          label={t("invite.name")}
+          hint={t("invite.nameHint")}
+          value={typed.name}
+          error={mistakes.name}
+          focus={Boolean(mistakes.name)}
+          autocomplete="name"
+          required
+        />
+        <TextField
+          name="email"
+          type="email"
+          label={t("invite.email")}
+          hint={data.newsletter ? t("invite.emailHint.newsletter") : t("invite.emailHint")}
+          value={typed.email}
+          error={mistakes.email}
+          focus={Boolean(mistakes.email) && !mistakes.name}
+          autocomplete="email"
+        />
 
-          <label class="grid gap-2 font-medium">
-            {t("invite.email")}
-            <input
-              type="email"
-              name="email"
-              required
-              autocomplete="email"
-              class="input"
-              placeholder={t("login.emailPlaceholder")}
-            />
-            <span class="text-sm font-normal text-ink-3">
-              {data.newsletter ? t("invite.emailHint.newsletter") : t("invite.emailHint")}
-            </span>
-          </label>
-
-          <fieldset>
+        {branches.length > 0 && (
+          <fieldset class="min-w-0">
             <legend class="font-medium">{t("invite.groups")}</legend>
-            <p class="mt-1 text-sm leading-relaxed text-ink-3">
-              {t("invite.groupsHint")}
-            </p>
-            <div class="mt-3">
-              <GroupPicker
-                groups={data.groups}
-                members={data.members}
-                // The whole family, unless they choose otherwise.
-                selected={data.groups
-                  .filter((group) => !isPersonalGroup(group))
-                  .map((group) => group.key)}
-              />
-            </div>
+            {mistakes.groups && <p class="mt-1 text-danger">{mistakes.groups}</p>}
+            {/* Ticked boxes are sent along while folded away, too. */}
+            <details open={!wholeFamily || Boolean(mistakes.groups)}>
+              <summary class="cursor-pointer py-3 leading-relaxed text-ink-2">
+                {t("invite.groupsAll")}{" "}
+                <span class="font-medium text-accent-2 underline underline-offset-2">
+                  {t("invite.groupsChoose")}
+                </span>
+              </summary>
+              <p class="mb-3 text-sm leading-relaxed text-ink-3">{t("invite.groupsHint")}</p>
+              <GroupPicker groups={data.groups} members={data.members} selected={typed.groups} />
+            </details>
           </fieldset>
+        )}
 
-          <button type="submit" class="btn btn-primary w-full">
-            {t("invite.submit")}
-          </button>
-        </form>
+        {mistakes.form && <p role="alert" class="text-danger">{mistakes.form}</p>}
+        <PendingSubmit
+          label={t("invite.submit")}
+          pendingLabel={t("common.wait")}
+          class="btn btn-primary btn-lg w-full"
+        />
+      </form>
 
-        <p class="mt-6 text-center text-sm text-ink-3">
-          {t("invite.footer.before")}{" "}
-          <a href="/about" class="font-medium text-accent-2 underline underline-offset-2">
-            {t("invite.footer.link")}
-          </a>{" "}
-          {t("invite.footer.after")}
-        </p>
-      </section>
-    </main>
-  </>
-));
+      <p class="mt-5 text-sm leading-relaxed text-ink-3">{t("invite.noPasswords")}</p>
+      <div class="mt-3 flex flex-wrap gap-x-6 border-t border-line pt-2 text-sm font-medium text-accent-2">
+        <a href="/login" class="flex min-h-11 items-center underline underline-offset-2">
+          {t("invite.signIn")}
+        </a>
+        <a href="/about" class="flex min-h-11 items-center underline underline-offset-2">
+          {t("invite.readMore")}
+        </a>
+      </div>
+    </CardPage>
+  );
+});

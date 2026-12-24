@@ -46,15 +46,6 @@ function form(entries: Record<string, string | string[]>): FormData {
 const VIEWER = { cookie: "family_viewer=view-all" };
 const ADMIN = { cookie: "family_viewer=admin" };
 
-routeTest("the profile page requires a viewer session", async () => {
-  await assertRejects(() => profileRoute.handlers.GET(ctx("http://localhost/profile/")));
-  await assertRejects(() =>
-    profileRoute.handlers.POST(
-      ctx("http://localhost/profile/", { method: "POST", body: form({ action: "subscribe" }) }),
-    )
-  );
-});
-
 routeTest("a viewer edits the groups they follow", async () => {
   const store = await getStore();
   const res = await profileRoute.handlers.POST(

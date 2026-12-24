@@ -2,16 +2,16 @@ import { AppHeader } from "@/components/AppHeader.tsx";
 import { Recall } from "@/islands/Recall.tsx";
 import { getStore } from "@/lib/db.ts";
 import { t } from "@/lib/i18n.ts";
-import { sessionViewer } from "@/lib/viewer_auth.ts";
+import { sessionViewer, signInFirst } from "@/lib/viewer_auth.ts";
 import { calendarViewData } from "@/lib/view_data.ts";
 import { define } from "@/utils.ts";
-import { HttpError, page } from "fresh";
+import { page } from "fresh";
 
 export const handlers = define.handlers({
   async GET(ctx) {
     const store = await getStore();
     const viewer = await sessionViewer(ctx.req, store);
-    if (!viewer) throw new HttpError(404, t("error.requiresLink"));
+    if (!viewer) return signInFirst(ctx);
     const data = await calendarViewData(store, viewer);
     return page({
       people: data.people,

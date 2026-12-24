@@ -204,6 +204,7 @@ routeTest("unlisted lists stay invisible: invite, others' calendars, follows", a
     ctx("http://localhost/invite/join", {}, { token: "join" }),
   );
   assert(!(invitePage instanceof Response));
+  assert("groups" in invitePage.data);
   assert(!invitePage.data.groups.some((g: { key: string }) => g.key === list.key));
 
   // Another viewer's calendar payload never names the list.

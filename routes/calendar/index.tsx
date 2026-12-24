@@ -8,17 +8,17 @@ import { ownPersonalGroup } from "@/lib/groups.ts";
 import { publicOrigin } from "@/lib/env.ts";
 import { LANG_COOKIE, parseLocale, t } from "@/lib/i18n.ts";
 import { feedUrl } from "@/lib/members.ts";
-import { passkeysFor } from "@/lib/passkeys.ts";
-import { sessionViewer } from "@/lib/viewer_auth.ts";
+import { passkeyOfferDue } from "@/lib/passkeys.ts";
+import { sessionViewer, signInFirst } from "@/lib/viewer_auth.ts";
 import { calendarViewData } from "@/lib/view_data.ts";
 import { define } from "@/utils.ts";
-import { HttpError, page } from "fresh";
+import { page } from "fresh";
 
 export const handlers = define.handlers({
   async GET(ctx) {
     const store = await getStore();
     const viewer = await sessionViewer(ctx.req, store);
-    if (!viewer) throw new HttpError(404, t("calendar.error.requiresLink"));
+    if (!viewer) return signInFirst(ctx);
     // The feed is fetched by a calendar app, without this cookie, so keep the
     // choice on the member. Only a choice: no cookie says nothing.
     const chosen = cookieValue(ctx.req, LANG_COOKIE);
@@ -52,7 +52,7 @@ export const handlers = define.handlers({
         ? {
           feedUrl: feedUrl(viewer, publicOrigin(ctx.url)),
           hasEmail: Boolean(viewer.email),
-          offerPasskey: (await passkeysFor(store, viewer)).length === 0,
+          offerPasskey: await passkeyOfferDue(store, viewer),
         }
         : null,
     });

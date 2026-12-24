@@ -3,6 +3,7 @@ import type { SavedGroup } from "@/islands/PersonForm.tsx";
 import { nextOccurrence, osloTodayKey } from "@/lib/dates.ts";
 import { retainAvailable, toggleSelection } from "@/lib/filter_selection.ts";
 import { t } from "@/lib/i18n.ts";
+import { signInUrl } from "@/lib/return_path.ts";
 import type { CalendarViewData, ViewEvent, ViewPerson } from "@/lib/view_data.ts";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { addDays, firstOfMonthOffset, parseDate, toKey } from "@/lib/calendar/dates.ts";
@@ -203,6 +204,8 @@ export function Calendar({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ personId }),
       });
+      // Nothing typed here to lose, so sign-in can take over the page.
+      if (response.status === 401) return location.assign(signInUrl(location.pathname));
       if (!response.ok) {
         return setToast(t("common.error.saveFailed", { status: response.status }));
       }

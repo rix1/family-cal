@@ -10,10 +10,10 @@
 
 import { render } from "@deno/gfm";
 import { accessibleKeys, visibleGroups } from "./access.ts";
-import { observedDay, pad2, splitDate } from "./dates.ts";
+import { observedDay, occurrenceInYear, pad2, splitDate } from "./dates.ts";
 import { normalizeEmail } from "./email.ts";
 import { type Stage, stageCovers } from "./flags.ts";
-import { DEFAULT_LOCALE, type Locale, translate } from "./i18n.ts";
+import { DEFAULT_LOCALE, type Locale, localeTag, translate } from "./i18n.ts";
 import { mailAddress } from "./members.ts";
 import { fillNewsletterEmail } from "./newsletter_email.ts";
 import type { IntroWriter, WriteEvent } from "./intro_writer.ts";
@@ -204,6 +204,8 @@ export function monthOccasions(
   for (const event of visible) {
     const parts = splitDate(event.date);
     if (!parts || parts.month !== month.month) continue;
+    // An event planned for a later year has nothing to mark yet.
+    if (!occurrenceInYear(event.date, month.year)) continue;
     const yearsSince = parts.year !== null ? month.year - parts.year : null;
     out.push({
       id: event.id,
@@ -242,10 +244,8 @@ export function countDates(dates: MonthDates): number {
 
 // --- The list, in the reader's language ---
 
-const INTL_TAG: Record<Locale, string> = { nb: "nb-NO", en: "en-GB" };
-
 export function monthName(month: number, locale: Locale): string {
-  return new Intl.DateTimeFormat(INTL_TAG[locale], { month: "long", timeZone: "UTC" })
+  return new Intl.DateTimeFormat(localeTag(locale), { month: "long", timeZone: "UTC" })
     .format(new Date(Date.UTC(2000, month - 1, 1)));
 }
 
@@ -300,7 +300,7 @@ export function renderDates(month: MonthRef, dates: MonthDates, locale: Locale):
   ];
   const sentence = others.length
     ? say(lines.length ? "alsoThisMonth" : "thisMonth", {
-      items: new Intl.ListFormat(INTL_TAG[locale]).format(others),
+      items: new Intl.ListFormat(localeTag(locale)).format(others),
     })
     : "";
   return [

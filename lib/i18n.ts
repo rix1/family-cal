@@ -26,8 +26,13 @@ export function locale(): Locale {
 }
 
 /** BCP-47 tag for Intl formatters. */
+export function localeTag(locale: Locale): string {
+  return locale === "nb" ? "nb-NO" : "en-GB";
+}
+
+/** `localeTag` for the language of this page. */
 export function dateLocale(): string {
-  return current === "nb" ? "nb-NO" : "en-GB";
+  return localeTag(current);
 }
 
 /** Normalize an untrusted value (cookie, lang attribute). */

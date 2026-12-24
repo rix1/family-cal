@@ -56,3 +56,15 @@ Deno.test("renderTransactionalEmail escapes user data in HTML", () => {
   assertStringIncludes(rendered.html, "Hei &lt;b&gt;&quot;Kari&quot;&lt;/b&gt;,");
   assertStringIncludes(rendered.html, "<title>S &amp; &lt;U&gt;</title>");
 });
+
+Deno.test("a footnote link is plain text and a link, both escaped", () => {
+  const { text, html } = renderTransactionalEmail({
+    subject: "Hei",
+    paragraphs: ["Hallo"],
+    footnote: "Derfor.",
+    footnoteLink: { label: "Meld <deg> av", url: "https://cal.example.com/x?a=1&b=2" },
+  });
+  assert(text.endsWith("Derfor.\n\nMeld <deg> av: https://cal.example.com/x?a=1&b=2"));
+  assertStringIncludes(html, 'href="https://cal.example.com/x?a=1&amp;b=2"');
+  assertStringIncludes(html, "Meld &lt;deg&gt; av</a>");
+});

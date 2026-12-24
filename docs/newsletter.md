@@ -72,8 +72,8 @@ being sent aren't shown anywhere.
 
 ## Sending
 
-`lib/newsletter_send.ts`. The status only moves forward: `draft`, `sending`,
-`sent`.
+`lib/newsletter_send.ts`, with the rules for a single mail in `lib/delivery.ts`. The
+status only moves forward: `draft`, `sending`, `sent`.
 
 1. Pressing Send claims the issue in one atomic step. That freezes the text and
    the list of readers, and a second click finds nothing to claim.
@@ -115,7 +115,8 @@ with `List-Unsubscribe-Post`, so mail programs can show their own button
   program's button, unsubscribes that one member.
 - The link works at every launch stage, and again if it is used twice.
 - It is signed with HMAC-SHA-256 (`lib/signed_links.ts`) for this purpose only, so
-  it can't be used for anything else.
+  it can't be used for anything else. The birthday reminders have a link of their
+  own (`lib/unsubscribe.ts`).
 
 The key is `LINK_SECRET`, at least 32 characters, for example from
 `openssl rand -base64 32`. Without it the app runs as usual, but the newsletter

@@ -2,16 +2,20 @@
  * Sending the newsletter, so that nobody gets it twice and nobody is lost track
  * of. An issue is claimed before the first mail goes out, each recipient has a
  * finished mail and a stored outcome, and a new try only reaches those who did
- * not get it.
- *
- * A mail that got no answer may have gone out. It is repeated only while the
- * provider still remembers its idempotency key, and exactly as it was: the
- * provider rejects a known key with different content. After that it is left as
- * "unclear" rather than sent twice.
+ * not get it. `delivery.ts` has the rules for a single mail.
  */
 
-import { EmailRefusedError, type EmailSender, IDEMPOTENCY_WINDOW_MS } from "./email.ts";
 import { accessibleKeys } from "./access.ts";
+import {
+  canTry,
+  type Clock,
+  deliveryKey,
+  inProgress,
+  RUN_LEASE_MS,
+  systemClock,
+  tryDelivery,
+} from "./delivery.ts";
+import type { EmailSender } from "./email.ts";
 import { featureEnabled, flagStage, type Stage, stageCovers } from "./flags.ts";
 import type { IntroWriter } from "./intro_writer.ts";
 import { mailAddress } from "./members.ts";
@@ -35,20 +39,14 @@ import {
   readerLocale,
   renderIssue,
 } from "./newsletter.ts";
-import { unsubscribeLinkProblem, unsubscribeUrl } from "./newsletter_unsubscribe.ts";
 import { ValidationError } from "./people.ts";
 import type { Store } from "./store.ts";
-
-/** After this long without an outcome, the run that claimed a recipient is dead. */
-export const RUN_LEASE_MS = 5 * 60 * 1000;
+import { unsubscribeHeaders, unsubscribeLinkProblem, unsubscribeUrl } from "./unsubscribe.ts";
 
 /** A stored record holds 64 KiB, and a character can take two bytes. */
 const MAX_MAIL_LENGTH = 30_000;
 
 const SWITCHED_OFF = "the newsletter is switched off, so nothing can be sent";
-
-type Clock = () => Date;
-const systemClock: Clock = () => new Date();
 
 /** Throws, before anything is claimed, when mail can't go out at all. */
 async function requireSending(store: Store): Promise<Stage> {
@@ -149,50 +147,29 @@ async function deliver(
     const remade = outdated ? await composeMail(issue, reader!, family) : null;
     const nothingLeft = outdated && !countDates(readerDates(reader!, family, issueMonth(issue)));
 
-    let inDoubt = false;
-    const claimed = await updateDelivery(store, issue.id, viewerId, clock, (delivery) => {
-      if (!canTry(delivery, clock())) return null;
-      if (!reader) return { ...delivery, status: "skipped", error: undefined };
-      inDoubt = delivery.status === "unclear" || delivery.status === "sending";
-      // It can only be repeated as it was, and it should not go out like that any more.
-      if (inDoubt && outdated) return null;
-      if (nothingLeft) return { ...delivery, status: "skipped", error: undefined };
-      const now = clock().toISOString();
-      return {
-        ...delivery,
-        status: "sending",
-        firstTriedAt: delivery.firstTriedAt ?? now,
-        triedAt: now,
-        error: undefined,
-      };
+    const outcome = await tryDelivery<NewsletterDelivery>({
+      update: (change) => updateDelivery(store, issue.id, viewerId, clock, change),
+      decide: (_, inDoubt) => {
+        if (!reader) return "skip";
+        if (!outdated) return "send";
+        // It can only be repeated as it was, and it should not go out like that any more.
+        if (inDoubt) return "leave";
+        return nothingLeft ? "skip" : "send";
+      },
+      send: async (claimed) => {
+        if (remade) await store.replaceNewsletterMail(issue.id, viewerId, remade);
+        await sender.send({
+          ...(remade ?? mail!).message,
+          idempotencyKey: deliveryKey(`newsletter/${issue.id}/${viewerId}`, claimed),
+        });
+      },
+      clock,
     });
-    if (claimed?.status !== "sending") continue;
-
-    let outcome: Partial<NewsletterDelivery>;
-    try {
-      if (remade) await store.replaceNewsletterMail(issue.id, viewerId, remade);
-      await sender.send({
-        ...(remade ?? mail!).message,
-        idempotencyKey: deliveryKey(issue.id, claimed),
-      });
-      outcome = { status: "sent" };
-    } catch (error) {
-      const reason = (error instanceof Error ? error.message : String(error)).slice(0, 200);
-      // A refusal says nothing about an earlier try that never got an answer.
-      outcome = error instanceof EmailRefusedError && !inDoubt
-        ? {
-          status: "failed",
-          error: reason,
-          refusals: (claimed.refusals ?? 0) + 1,
-          firstTriedAt: undefined,
-        }
-        : { status: "unclear", error: reason };
-      console.error(`[newsletter] ${issue.month}: one mail ${outcome.status}: ${reason}`);
+    if (outcome && outcome.status !== "sent") {
+      console.error(
+        `[newsletter] ${issue.month}: one mail ${outcome.status}: ${outcome.error}`,
+      );
     }
-    await updateDelivery(store, issue.id, viewerId, clock, (delivery) => ({
-      ...delivery,
-      ...outcome,
-    }));
   }
   return await finish(store, issue.id, actor, clock);
 }
@@ -203,7 +180,7 @@ async function composeMail(
   reader: Viewer,
   family: Family,
 ): Promise<NewsletterMail> {
-  const unsubscribe = await unsubscribeUrl(reader);
+  const unsubscribe = await unsubscribeUrl("newsletter", reader);
   const { subject, text, html } = renderIssue(
     issue,
     readerDates(reader, family, issueMonth(issue)),
@@ -218,10 +195,7 @@ async function composeMail(
       subject,
       text,
       html,
-      headers: {
-        "List-Unsubscribe": `<${unsubscribe}>`,
-        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
-      },
+      headers: unsubscribeHeaders(unsubscribe),
     },
   };
 }
@@ -238,30 +212,6 @@ async function finishedMail(
   const mail = await composeMail(issue, reader, family);
   if (await store.createNewsletterMail(issue.id, reader.id, mail)) return mail;
   return (await store.getNewsletterMail(issue.id, reader.id)) ?? mail;
-}
-
-/** Whether a mail to this recipient may go out now without risking a second copy. */
-export function canTry(delivery: NewsletterDelivery, now: Date): boolean {
-  const since = (at: string | undefined) => at ? now.getTime() - Date.parse(at) : Infinity;
-  switch (delivery.status) {
-    case "pending":
-    case "failed":
-      return true;
-    case "unclear":
-      return since(delivery.firstTriedAt) < IDEMPOTENCY_WINDOW_MS;
-    case "sending":
-      return since(delivery.triedAt) > RUN_LEASE_MS &&
-        since(delivery.firstTriedAt) < IDEMPOTENCY_WINDOW_MS;
-    case "sent":
-    case "skipped":
-      return false;
-  }
-}
-
-/** Whether another run is mailing this recipient right now. */
-function inProgress(delivery: NewsletterDelivery, now: Date): boolean {
-  return delivery.status === "sending" &&
-    now.getTime() - Date.parse(delivery.triedAt ?? "") <= RUN_LEASE_MS;
 }
 
 /** Whether a run is working through the issue, as far as one can tell from outside. */
@@ -382,14 +332,6 @@ export async function deleteIssue(store: Store, id: string, actor: string): Prom
     targetId: id,
     detail: `Deleted the draft for ${deleted.month}`,
   });
-}
-
-/**
- * The same key for every try at the same mail until the provider refuses it,
- * and nothing readable in it. `canTry` relies on this.
- */
-function deliveryKey(id: string, delivery: NewsletterDelivery): string {
-  return `newsletter/${id}/${delivery.viewerId}/${delivery.refusals ?? 0}`;
 }
 
 /**

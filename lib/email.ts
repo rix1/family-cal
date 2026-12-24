@@ -135,6 +135,13 @@ export class ResendEmailSender implements EmailSender {
   }
 }
 
+/** Why no mail reaches anybody, for an admin to read; null when it can. */
+export function mailProblem(): string | null {
+  return Deno.env.get("RESEND_API_KEY") && Deno.env.get("RESEND_FROM")
+    ? null
+    : "RESEND_API_KEY and RESEND_FROM are not both set, so no mail can be sent.";
+}
+
 /** Resend when fully configured by env, else the console fallback. */
 export function getEmailSender(): EmailSender {
   // DEV never sends real mail, no matter what is configured: the dev database

@@ -5,6 +5,7 @@ import {
   diedBeforeBorn,
   nextOccurrence,
   occurrenceInYear,
+  osloHour,
   osloTodayKey,
   readDateEntry,
   slug,
@@ -126,4 +127,13 @@ Deno.test("slug keeps Norwegian names apart and leaves plain ones as they were",
   assertEquals(slug("Mormors side"), "mormors-side");
   assertEquals(slug("New Year's Day"), "new-year-s-day");
   assertEquals(slug("🎂"), "x");
+});
+
+Deno.test("the hour in Oslo follows summer time", () => {
+  assertEquals(osloHour(new Date("2026-01-15T07:00:00Z")), 8);
+  assertEquals(osloHour(new Date("2026-07-15T06:00:00Z")), 8);
+  assertEquals(osloHour(new Date("2026-07-14T22:00:00Z")), 0);
+  // 29 March 2026: 02:00 becomes 03:00.
+  assertEquals(osloHour(new Date("2026-03-29T00:59:00Z")), 1);
+  assertEquals(osloHour(new Date("2026-03-29T01:00:00Z")), 3);
 });

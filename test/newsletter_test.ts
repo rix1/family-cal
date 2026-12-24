@@ -269,6 +269,23 @@ Deno.test("monthOccasions: family events recurring in the month, year known or n
 
 const FAMILY = { groups: GROUPS, people: [...PEOPLE, ...REMEMBERED], events: EVENTS };
 
+Deno.test("an event planned for a later year first appears the year it happens", () => {
+  const wedding: FamilyEvent = {
+    id: "bryllup-2028",
+    title: "Kari & Odd",
+    kind: "wedding",
+    date: "2028-06-10",
+    groups: ["berg-siden"],
+    notes: "",
+  };
+  const years = (year: number) =>
+    monthOccasions([wedding], { year, month: 6 }, ALL).map((occasion) => occasion.yearsSince);
+  assertEquals(years(2026), []);
+  assertEquals(years(2027), []);
+  assertEquals(years(2028), [null]);
+  assertEquals(years(2029), [1]);
+});
+
 Deno.test("the list has every kind of date, with the right wording", () => {
   const list = renderDates(JUNE, datesForGroups(FAMILY, JUNE, ALL), "nb");
   assertEquals(

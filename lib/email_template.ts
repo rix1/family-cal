@@ -28,6 +28,8 @@ export interface TransactionalEmail {
   outro?: string[];
   /** Small print under a divider, e.g. "if you didn't ask for this, ignore it". */
   footnote?: string;
+  /** A plain link after the footnote, e.g. to unsubscribe. */
+  footnoteLink?: { label: string; url: string };
 }
 
 export interface RenderedEmail {
@@ -72,12 +74,19 @@ function renderText(email: TransactionalEmail): string {
     ...actions.map(({ label, url }) => actions.length > 1 ? `${label}:\n${url}` : url),
     ...(email.outro ?? []),
     email.footnote,
+    email.footnoteLink && `${email.footnoteLink.label}: ${email.footnoteLink.url}`,
   ].filter((block): block is string => Boolean(block));
   return blocks.join("\n\n");
 }
 
 function renderHtml(email: TransactionalEmail, locale: Locale): string {
   const kicker = translate(locale, "app.name").toUpperCase();
+  const link = email.footnoteLink;
+  const footnoteLink = link
+    ? ` <a href="${escapeHtml(link.url)}" style="color:#8a7867;text-decoration:underline">${
+      escapeHtml(link.label)
+    }</a>`
+    : "";
   const paragraph = (text: string) => `<p style="${PARAGRAPH}">${escapeHtml(text)}</p>`;
   const body = [
     email.greeting ? paragraph(email.greeting) : "",
@@ -95,7 +104,9 @@ function renderHtml(email: TransactionalEmail, locale: Locale): string {
     ...(email.outro ?? []).map(paragraph),
     email.footnote
       ? `<hr style="${DIVIDER}"/>
-<p style="margin:0;font-size:12px;color:#a08a76;line-height:165%">${escapeHtml(email.footnote)}</p>`
+<p style="margin:0;font-size:12px;color:#a08a76;line-height:165%">${
+        escapeHtml(email.footnote)
+      }${footnoteLink}</p>`
       : "",
   ].filter(Boolean).join("\n");
 

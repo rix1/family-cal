@@ -1,5 +1,5 @@
 /**
- * Links that work without signing in, such as the one that ends the monthly
+ * Links that work without signing in, such as the one at the end of the monthly
  * email. The link names who it is for and carries an HMAC only this server can
  * make, so nobody can write one for somebody else.
  *
@@ -8,7 +8,7 @@
  */
 
 /** Part of what is signed, so a link made for one thing never works for another. */
-export type LinkPurpose = "newsletter-unsubscribe";
+export type LinkPurpose = "newsletter-unsubscribe" | "reminders-unsubscribe";
 
 const MIN_SECRET_LENGTH = 32;
 

@@ -1,8 +1,10 @@
 import { AdminShell } from "@/components/AdminShell.tsx";
 import { othersPrivateKeys } from "@/lib/access.ts";
 import { adminDenied, adminViewer } from "@/lib/admin_auth.ts";
+import { branchesOf } from "@/lib/branches.ts";
 import { MONTH_NAMES, pad2 } from "@/lib/dates.ts";
 import { getStore } from "@/lib/db.ts";
+import { viewerIsActive } from "@/lib/model.ts";
 import { flagStage } from "@/lib/flags.ts";
 import { osloToday } from "@/lib/newsletter.ts";
 import { familyStats } from "@/lib/stats.ts";
@@ -46,8 +48,9 @@ export const handlers = define.handlers({
       familyRoots,
       counts: {
         people: people.length,
-        groups: groups.length,
-        viewers: viewers.length,
+        // Not members' own lists: how many there are is nobody else's business.
+        branches: branchesOf(groups).length,
+        members: viewers.filter(viewerIsActive).length,
         invites: invites.length,
       },
       stats: familyStats(
@@ -82,7 +85,7 @@ export default define.page<typeof handlers>(({ data }) => (
 
       <h2 class="mt-10 text-lg font-semibold tracking-tight">Family insights</h2>
       <p class="mt-1 text-ink-2">
-        Inferred from stored data. Age figures cover the members with a full birth date.
+        Inferred from stored data. Age figures cover the people with a full birth date.
       </p>
       <div class="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         <div class="card p-5">
@@ -151,7 +154,7 @@ export default define.page<typeof handlers>(({ data }) => (
           </p>
           <p class="mt-1 text-sm text-ink-3">
             of {data.stats.activeViewers} active{" "}
-            {data.stats.activeViewers === 1 ? "viewer" : "viewers"} · fetched within 14 days
+            {data.stats.activeViewers === 1 ? "member" : "members"} · fetched within 14 days
           </p>
         </div>
 
@@ -162,13 +165,13 @@ export default define.page<typeof handlers>(({ data }) => (
           </p>
           <p class="mt-1 text-sm text-ink-3">
             of {data.stats.activeViewers} active{" "}
-            {data.stats.activeViewers === 1 ? "viewer" : "viewers"}
+            {data.stats.activeViewers === 1 ? "member" : "members"}
           </p>
         </div>
 
         <div class="card p-5 sm:col-span-2 xl:col-span-3">
           <p class="kicker">Same age</p>
-          <p class="mt-1 text-sm text-ink-3">Living members who share an age.</p>
+          <p class="mt-1 text-sm text-ink-3">Living people who share an age.</p>
           {data.stats.sameAge.length
             ? (
               <ul class="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
@@ -182,7 +185,7 @@ export default define.page<typeof handlers>(({ data }) => (
                 ))}
               </ul>
             )
-            : <p class="mt-3 text-sm text-ink-3">No two members share an age yet.</p>}
+            : <p class="mt-3 text-sm text-ink-3">No two people share an age yet.</p>}
         </div>
 
         <div class="card p-5 sm:col-span-2 xl:col-span-3">

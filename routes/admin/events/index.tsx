@@ -2,6 +2,7 @@ import { AdminShell } from "@/components/AdminShell.tsx";
 import { ConfirmPopover } from "@/components/ConfirmPopover.tsx";
 import { adminDenied, adminViewer } from "@/lib/admin_auth.ts";
 import { othersPrivateKeys } from "@/lib/access.ts";
+import { branchesOf } from "@/lib/branches.ts";
 import { getStore } from "@/lib/db.ts";
 import { addEvent, deleteEvent, eventKindLabels } from "@/lib/family_events.ts";
 import { EVENT_KINDS } from "@/lib/model.ts";
@@ -24,7 +25,8 @@ export const handlers = define.handlers({
     const hidden = othersPrivateKeys(viewer, groups);
     return page({
       viewer,
-      groups,
+      // Events only go in branches; members' own lists are not an admin's to see.
+      groups: branchesOf(groups),
       mentionPeople: people
         .filter((person) => !hidden.has(person.affiliation))
         .map((person) => ({ id: person.id, name: person.name }))
@@ -92,8 +94,8 @@ export default define.page<typeof handlers>(({ data }) => {
           <div>
             <h1 class="text-2xl font-semibold tracking-tight">Events</h1>
             <p class="mt-1 max-w-2xl text-ink-2">
-              Weddings, baptisms, and other dates beyond birthdays. Every event repeats yearly;
-              groups decide who sees it.
+              Weddings, baptisms, and other dates beyond birthdays. Every event repeats yearly; the
+              branches decide who sees it.
             </p>
           </div>
           <details data-popover class="relative">
@@ -134,7 +136,7 @@ export default define.page<typeof handlers>(({ data }) => {
                 </span>
               </label>
               <fieldset>
-                <legend class="font-medium">Groups</legend>
+                <legend class="font-medium">Branches</legend>
                 <p class="mt-1 text-sm text-ink-3">
                   Who sees this event. Pick one or several.
                 </p>
@@ -178,7 +180,7 @@ export default define.page<typeof handlers>(({ data }) => {
                 <th>Date</th>
                 <th>Event</th>
                 <th>Kind</th>
-                <th>Groups</th>
+                <th>Branches</th>
                 <th>Notes</th>
                 <th></th>
               </tr>

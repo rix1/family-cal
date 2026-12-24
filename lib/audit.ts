@@ -36,12 +36,12 @@ export function onDevice(
 
 /**
  * An entry as someone without access to the groups in `hidden` may read it. What
- * happened inside those is on record, but not whom it was about. A relation is
- * inside when either of the two is.
+ * happened inside those, or moved in or out of them, is on record, but not whom
+ * it was about. A relation is inside when either of the two is.
  */
 export function readableEntry(entry: AuditEntry, hidden: Set<string>): AuditEntry {
   const inside = [entry.groups, entry.relativeGroups]
-    .some((groups) => groups?.length && groups.every((key) => hidden.has(key)));
+    .some((groups) => groups?.some((key) => hidden.has(key)));
   return inside ? { ...entry, targetId: undefined, detail: "In their own list" } : entry;
 }
 
@@ -50,6 +50,9 @@ const ACCESS_ACTIONS = new Set([
   "accept_invite",
   "create_viewer",
   "expire_viewer",
+  "restore_viewer",
+  "update_viewer",
+  "viewer_role",
   "feed_replace",
   "login_complete",
   "login_link",

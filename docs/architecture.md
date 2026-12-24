@@ -234,6 +234,30 @@ access to private lists.
 **Limits.** Requests that need no session are limited per client address. Behind
 a proxy, `TRUSTED_IP_HEADER` names the header the proxy puts it in.
 
+**Administrators.** There is always one. An admin can't change their own role or
+access, and changes of either go through `store.updateMembership`, one at a time,
+which also checks that the one who acts is still an admin. Removing access keeps
+the record: giving it back brings back the calendar address, passkeys, mail and
+role, but no earlier device or link. What an admin does is logged in their name.
+
+### Branches
+
+Admins change one branch at a time (`lib/branches.ts`). The key is made by the
+server, never changes and is never shown.
+
+- **Nothing is filed where nobody can see it.** Every save of a person or an
+  event checks, in the same commit, that a group it is moved to is there and
+  isn't closing.
+- **Merging** marks the branch as `closing`, then moves its people and events with
+  their whole history, then its followers, and removes the branch last. If it
+  stops halfway, the branch is still in the list and its page offers to finish.
+  A save into the branch meanwhile is either moved along or refused.
+- **Deleting** is only for a branch that nothing is in, and that no history names.
+  Otherwise something deleted from it could not be brought back. Merge it instead.
+- The last branch can't be merged or deleted.
+- An admin sees lists that members share, never the ones they keep to themselves:
+  not the name, the owner or how many there are.
+
 ### Relations
 
 A person has up to two parents and one partner, by person id. Siblings, children
@@ -327,7 +351,10 @@ or backups.
 | Create a member                        | `createMember(store, input, actor)`                           | `lib/members.ts`     |
 | Join through an invite                 | `joinThroughInvite(store, inviteToken, input)`                | `lib/members.ts`     |
 | Change what they follow                | `setFollow(store, viewer, follow)`, `followFromKeys`          | `lib/members.ts`     |
-| Take access away                       | `removeAccess(store, id, actor)`                              | `lib/members.ts`     |
+| Change a member's name or address      | `updateMember(store, id, { name, email }, actor)`             | `lib/members.ts`     |
+| Take access away, or give it back      | `removeAccess`, `restoreAccess(store, id, admin)`             | `lib/members.ts`     |
+| Make or unmake an administrator        | `setAdminRole(store, id, isAdmin, admin)`                     | `lib/members.ts`     |
+| Change the branches                    | `createBranch`, `updateBranch`, `mergeBranch`, `deleteBranch` | `lib/branches.ts`    |
 | Where to mail them                     | `mailAddress(viewer)`                                         | `lib/members.ts`     |
 | Mail someone at most once              | `tryDelivery({ update, decide, send, clock })`                | `lib/delivery.ts`    |
 | End a mail with an unsubscribe link    | `unsubscribeUrl(from, viewer)`, `unsubscribeHeaders(url)`     | `lib/unsubscribe.ts` |

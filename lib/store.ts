@@ -28,14 +28,16 @@ import type {
   Photo,
   RecordChange,
   RecordKind,
+  Records,
   ReminderCheck,
   ReminderDelivery,
   Session,
   SignInLink,
   Viewer,
 } from "./model.ts";
-import { sameRecord } from "./records.ts";
+import { recordGroups, sameRecord } from "./records.ts";
 import { requireCurrentSchema, upgradeSchema } from "./upgrade.ts";
+import { ValidationError } from "./validation.ts";
 
 const PEOPLE = "people";
 /** Counts saves of people and events, which are made one at a time. */
@@ -43,6 +45,8 @@ const SAVES = "saves";
 const PHOTOS = "photos";
 const GROUPS = "groups";
 const MEMBERS = "members";
+/** Counts changes of who is an administrator or has access, so two can't be made at once. */
+const MEMBERSHIP_TURN = "membership_turn";
 const SESSIONS = "sessions";
 const SIGN_IN_LINKS = "sign_in_links";
 const INVITES = "invites";
@@ -292,7 +296,11 @@ export class Store {
     throw new Error("Gave up saving: too many concurrent writes");
   }
 
-  /** Add records and the changes made to them to the same commit, so they never disagree. */
+  /**
+   * Add records and the changes made to them to the same commit, so they never
+   * disagree. Throws `ValidationError` when something would be filed under a
+   * group that is gone or closing; nothing may end up where nobody can see it.
+   */
   async #writeWithHistory<K extends RecordKind>(
     operation: Deno.AtomicOperation,
     save: number,
@@ -300,6 +308,17 @@ export class Store {
     writes: Pick<RecordChange<K>, "id" | "before" | "after">[],
     { actorId, actor, undoes }: ChangedBy,
   ): Promise<RecordChange<K>[]> {
+    const groups = await this.#kv.get<GroupInfo[]>([GROUPS]);
+    operation.check(groups);
+    for (const { before, after } of writes) {
+      const already = before ? recordGroups(before) : [];
+      for (const key of after ? recordGroups(after) : []) {
+        const group = groups.value?.find((candidate) => candidate.key === key);
+        if (!already.includes(key) && (!group || group.closing)) {
+          throw new ValidationError(`group "${key}" is gone`, { key: "validation.branchUnknown" });
+        }
+      }
+    }
     const at = new Date().toISOString();
     const latest = await Promise.all(writes.map(({ id }) => this.#latestNumber(kind, id)));
     return writes.map(({ id, before, after }, part) => {
@@ -367,11 +386,28 @@ export class Store {
 
   /**
    * Go through everyone, and every kept version of everyone, without adding to
-   * the history. For leaving no trace of someone who is erased.
+   * the history. For leaving no trace of someone who is erased, and for moving
+   * everything out of a branch that goes away. Safe to run again.
    */
-  async rewritePeople(
+  rewritePeople(
     person: (current: Person) => Person,
     change: (current: RecordChange<"person">) => RecordChange<"person">,
+  ): Promise<void> {
+    return this.#rewrite("person", person, change);
+  }
+
+  /** `rewritePeople` for events. */
+  rewriteEvents(
+    event: (current: FamilyEvent) => FamilyEvent,
+    change: (current: RecordChange<"event">) => RecordChange<"event">,
+  ): Promise<void> {
+    return this.#rewrite("event", event, change);
+  }
+
+  async #rewrite<K extends RecordKind>(
+    kind: K,
+    record: (current: Records[K]) => Records[K],
+    change: (current: RecordChange<K>) => RecordChange<K>,
   ): Promise<void> {
     const rewrite = async <T>(prefix: string[], rewritten: (current: T) => T) => {
       for await (const { key, value } of this.#kv.list<T>({ prefix })) {
@@ -382,8 +418,8 @@ export class Store {
         });
       }
     };
-    await rewrite([PEOPLE], person);
-    await rewrite([CHANGES, "person"], change);
+    await rewrite([RECORDS[kind]], record);
+    await rewrite([CHANGES, kind], change);
   }
 
   getViewer(id: string): Promise<Viewer | null> {
@@ -401,6 +437,31 @@ export class Store {
 
   updateViewer(id: string, change: Change<Viewer>): Promise<Viewer | null> {
     return this.#updateExisting([MEMBERS, id], change);
+  }
+
+  /**
+   * Change who is an administrator or has access. `change` also gets every
+   * member, to see who is left. These changes are made one at a time, so what it
+   * saw still holds when it is stored.
+   */
+  async updateMembership(
+    id: string,
+    change: (current: Viewer, members: Viewer[]) => Viewer | null,
+  ): Promise<Viewer | null> {
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      const turn = await this.#kv.get<number>([MEMBERSHIP_TURN]);
+      const members = await this.listViewers();
+      const current = await this.#kv.get<Viewer>([MEMBERS, id]);
+      const next = current.value && change(current.value, members);
+      if (!next) return null;
+      const operation = this.#kv.atomic()
+        .check(turn, current)
+        .set([MEMBERSHIP_TURN], (turn.value ?? 0) + 1)
+        .set([MEMBERS, id], next);
+      if ((await operation.commit()).ok) return next;
+      await new Promise((resolve) => setTimeout(resolve, Math.random() * Math.min(attempt, 20)));
+    }
+    throw new Error("Gave up updating members: too many concurrent writes");
   }
 
   async deleteViewer(id: string): Promise<void> {

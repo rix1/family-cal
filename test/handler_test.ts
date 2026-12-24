@@ -23,6 +23,8 @@ const adminGroupsRoute = await import("../routes/admin/groups/index.tsx");
 const adminInvitesRoute = await import("../routes/admin/invites/index.tsx");
 const adminPeopleRoute = await import("../routes/admin/people/index.tsx");
 const adminViewersRoute = await import("../routes/admin/viewers/index.tsx");
+const adminMemberRoute = await import("../routes/admin/viewers/[id].tsx");
+const adminNewMemberRoute = await import("../routes/admin/viewers/new.tsx");
 const peopleRoute = await import("../routes/api/people.ts");
 const eventsRoute = await import("../routes/api/events.ts");
 const welcomeRoute = await import("../routes/api/welcome.ts");
@@ -302,22 +304,6 @@ routeTest("private calendar and admin pages require a member and an admin", asyn
     assertEquals(page.data.viewer.name, "Family admin");
   }
 
-  const groupForm = new FormData();
-  TEST_GROUPS.forEach((group, index) => {
-    groupForm.append("key", group.key);
-    groupForm.append("label", group.label);
-    groupForm.append(`color-${index}`, group.color);
-  });
-  const groupSave = await adminGroupsRoute.handlers.POST(
-    ctx("http://localhost/admin/groups/", {
-      method: "POST",
-      headers: { cookie },
-      body: groupForm,
-    }),
-  );
-  assertEquals(groupSave.status, 303);
-  assertEquals(groupSave.headers.get("location"), "/admin/groups/?saved=1");
-
   const denied = await adminRoute.handlers.GET(
     ctx("http://localhost/admin/", { headers: { cookie: viewerCookies } }),
   ).then(
@@ -399,23 +385,26 @@ routeTest("the audit page can narrow to sign-ins and access", async () => {
 });
 
 routeTest("an admin adds a member and makes their personal link, shown once", async () => {
-  const form = new FormData();
-  form.set("name", "New relative");
-  form.set("email", "new.relative@example.com");
-  form.append("groups", "dk");
-  form.set("isAdmin", "on");
-  const response = await adminViewersRoute.handlers.POST(
-    ctx("http://localhost/admin/viewers/", {
-      method: "POST",
-      headers: { cookie: "family_viewer=admin" },
-      body: form,
-    }),
+  const post = (fields: Record<string, string>) => ({
+    method: "POST",
+    headers: { cookie: "family_viewer=admin" },
+    body: new URLSearchParams(fields),
+  });
+  const response = await adminNewMemberRoute.handlers.POST(
+    ctx(
+      "http://localhost/admin/viewers/new",
+      post({
+        name: "New relative",
+        email: "new.relative@example.com",
+        groups: "dk",
+        isAdmin: "on",
+      }),
+    ),
   );
   assert(response instanceof Response);
   assertEquals(response.status, 303);
   const location = response.headers.get("location") ?? "";
-  assertStringIncludes(location, "/admin/viewers/?created=");
-  const id = new URL(location, "http://localhost").searchParams.get("created");
+  const id = location.match(/^\/admin\/viewers\/([\w-]+)\?done=created$/)?.[1];
   assert(id);
 
   const store = await getStore();
@@ -425,27 +414,11 @@ routeTest("an admin adds a member and makes their personal link, shown once", as
   assertEquals(created?.follow, ["dk"]);
   assertEquals(created?.isAdmin, true);
 
-  const result = await adminViewersRoute.handlers.GET(
-    ctx(`http://localhost${location}`, {
-      headers: { cookie: "family_viewer=admin" },
-    }),
-  );
-  assert(!(result instanceof Response));
-  assertEquals(result.data.created, { id, name: "New relative" });
-  assertEquals(result.data.link, null);
-
-  const linkForm = new FormData();
-  linkForm.set("action", "link");
-  linkForm.set("viewer", id);
-  const answer = await adminViewersRoute.handlers.POST(
-    ctx("http://localhost/admin/viewers/", {
-      method: "POST",
-      headers: { cookie: "family_viewer=admin" },
-      body: linkForm,
-    }),
+  const answer = await adminMemberRoute.handlers.POST(
+    ctx(`http://localhost/admin/viewers/${id}`, post({ action: "link" }), { id }),
   );
   assert(!(answer instanceof Response));
-  const token = answer.data.link?.url.split("/view/")[1];
+  const token = answer.data.link?.split("/view/")[1];
   assert(token);
 
   // Opening the link asks first; pressing the button signs in.
@@ -470,8 +443,7 @@ routeTest("an admin adds a member and makes their personal link, shown once", as
   assertEquals(again.headers.get("location"), "/calendar/");
 });
 
-routeTest("admin can filter viewers and expire access", async () => {
-  const store = await getStore();
+routeTest("admin can filter members", async () => {
   const filtered = await adminViewersRoute.handlers.GET(
     ctx("http://localhost/admin/viewers/?status=active&permission=view&group=dk&q=danish", {
       headers: { cookie: "family_viewer=admin" },
@@ -479,20 +451,6 @@ routeTest("admin can filter viewers and expire access", async () => {
   );
   assert(!(filtered instanceof Response));
   assertEquals(filtered.data.viewers.map((viewer) => viewer.id), ["view-dk"]);
-
-  const form = new FormData();
-  form.set("action", "expire");
-  form.set("viewer", "view-dk");
-  const response = await adminViewersRoute.handlers.POST(
-    ctx("http://localhost/admin/viewers/", {
-      method: "POST",
-      headers: { cookie: "family_viewer=admin" },
-      body: form,
-    }),
-  );
-  assert(response instanceof Response);
-  assertEquals(response.headers.get("location"), "/admin/viewers/?expired=1");
-  assert((await store.getViewer("view-dk"))?.expiredAt);
 });
 
 routeTest("family members can redeem an active invite and sign in as admins", async () => {

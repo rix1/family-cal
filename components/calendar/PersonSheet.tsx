@@ -8,6 +8,7 @@ import type { Ref } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import { relativeLabel } from "@/lib/calendar/dates.ts";
 import type { PersonDetail } from "@/lib/calendar/people.ts";
+import { FamilySection, KinshipLine } from "@/components/calendar/FamilySection.tsx";
 import { LinkedNotes, PersonDate, plainNotes } from "@/components/calendar/text.tsx";
 import { useFocusTrap } from "@/components/useFocusTrap.ts";
 import type { SheetView } from "@/components/calendar/useSheet.ts";
@@ -25,6 +26,8 @@ export function PersonSheet({
   detail,
   groups,
   people,
+  me,
+  onMe,
   personalKey,
   saveUrl,
   eventsSaveUrl,
@@ -45,6 +48,9 @@ export function PersonSheet({
   detail: PersonDetail | null;
   groups: Record<string, ViewGroup>;
   people: ViewPerson[];
+  /** The person who is the viewer, or null until they have said so. */
+  me: string | null;
+  onMe: (personId: string | null) => void;
   personalKey: string | null;
   saveUrl?: string;
   eventsSaveUrl?: string;
@@ -54,7 +60,7 @@ export function PersonSheet({
   personLookup: Map<string, ViewPerson>;
   onView: (view: SheetView) => void;
   onClose: () => void;
-  onPersonSaved: (saved: ViewPerson, newGroup?: SavedGroup) => void;
+  onPersonSaved: (saved: ViewPerson, everyone: ViewPerson[], newGroup?: SavedGroup) => void;
   onEventSaved: (saved: ViewEvent) => void;
   onShowInTimeline: (person: ViewPerson) => void;
   closeButtonRef: Ref<HTMLButtonElement>;
@@ -120,6 +126,9 @@ export function PersonSheet({
               <span class={`badge mt-1.5 ${groupBadgeClass(group.color)}`}>
                 {group.label}
               </span>
+            )}
+            {view.kind === "person" && person && (
+              <KinshipLine me={me} person={person} people={people} />
             )}
           </div>
           <button
@@ -233,7 +242,14 @@ export function PersonSheet({
                 )}
               </dl>
 
-              <div class="mt-2 rounded-lg bg-inset p-3">
+              <FamilySection
+                person={person}
+                people={people}
+                todayKey={todayKey}
+                onOpen={onOpenPerson}
+              />
+
+              <div class="mt-4 rounded-lg bg-inset p-3">
                 <p class="kicker">{t("common.notes")}</p>
                 <p class="mt-1.5 whitespace-pre-wrap leading-6 text-ink-2">
                   {person.notes
@@ -283,8 +299,17 @@ export function PersonSheet({
                 </div>
               )}
 
-              {(saveUrl || editUrl || detail.next) && (
+              {(saveUrl || editUrl || detail.next || me === null || me === person.id) && (
                 <div class="mt-6 grid gap-2 sm:mt-auto">
+                  {(me === person.id || (me === null && !person.died)) && (
+                    <button
+                      type="button"
+                      class="btn btn-ghost w-full"
+                      onClick={() => onMe(me === null ? person.id : null)}
+                    >
+                      {t(me === null ? "me.thisIsMe" : "me.notMe")}
+                    </button>
+                  )}
                   {saveUrl && (
                     <button
                       type="button"

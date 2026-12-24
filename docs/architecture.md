@@ -119,6 +119,8 @@ Person {
   died:  "YYYY-MM-DD" | null             // drives "would have turned" + remembrance
   affiliation: "no"                      // the one group they are filed under
   notes: string                          // free text for informal color
+  parents?: [person ids]                 // see Relations
+  partners?: [person ids]                // stored on both
 }
 
 Event {
@@ -139,6 +141,7 @@ Viewer {                                  // a member
   isAdmin: bool
   signInEpoch?                            // raised to end every session and link
   feedToken                               // the secret in the calendar address
+  personId?                               // "Dette er meg"
   locale?, newsletter?, expiredAt?
 }
 
@@ -213,6 +216,24 @@ access to private lists.
 **Limits.** Requests that need no session are limited per client address. Behind
 a proxy, `TRUSTED_IP_HEADER` names the header the proxy puts it in.
 
+### Relations
+
+A person has up to two parents and one partner, by person id. Siblings, children
+and "how are we related" are worked out from those (`lib/calendar/family.ts`).
+
+- A relation is shown only to those with access to **both** people. Send people to
+  a page or an API answer through `visiblePeople` (or `calendarViewData` and
+  `viewPeople`, which use it), never straight from the store.
+- What an editor can't see is kept when they save, beside what they chose. That
+  is why a record may hold a third parent or a second partner. Someone who can
+  see them all can remove one.
+- A partner is stored on both people. Everything that changes `parents` or
+  `partners`, including bringing back an older version of a person, goes through
+  `store.updatePeople`, and writes what `partnerWrites(people, before, after)`
+  returns in the same commit.
+- Deleting a person leaves their id with their relatives, where it is ignored. If
+  the person is restored, the relations are back.
+
 ### Functions to build on
 
 | Need                                   | Function                                                      | In                   |
@@ -220,6 +241,8 @@ a proxy, `TRUSTED_IP_HEADER` names the header the proxy puts it in.
 | Who is asking                          | `sessionViewer(req, store)`, `adminViewer(req, store)`        | `lib/viewer_auth.ts`, `lib/admin_auth.ts` |
 | What they have access to               | `accessibleGroups`, `accessibleKeys(viewer, groups)`          | `lib/access.ts`      |
 | What they can choose to follow         | `visibleGroups(groups, viewer?)`                              | `lib/access.ts`      |
+| People as a viewer may see them        | `visiblePeople(people, sees)`                                 | `lib/relations.ts`   |
+| Save a person with relatives           | `addPerson`, `updatePerson`                                   | `lib/people.ts`      |
 | Create a member                        | `createMember(store, input, actor)`                           | `lib/members.ts`     |
 | Join through an invite                 | `joinThroughInvite(store, inviteToken, input)`                | `lib/members.ts`     |
 | Change what they follow                | `setFollow(store, viewer, follow)`, `followFromKeys`          | `lib/members.ts`     |

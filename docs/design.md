@@ -101,4 +101,4 @@ is one column, in this order:
   a separate member with the person's name and selected groups.
 - Each member's iCal feed is served from `/cal/<feed token>.ics` and holds the
   groups they have access to.
-- Current person schema: `{ id, name, born, died, groups, notes }`, where `born` is `YYYY-MM-DD`, `MM-DD`, or `null`, and `died` is a full `YYYY-MM-DD` or `null`.
+- Current person schema: `{ id, name, born, died, affiliation, notes, parents?, partners? }`, where `born` is `YYYY-MM-DD`, `MM-DD`, or `null`, and `died` is a full `YYYY-MM-DD` or `null`.

@@ -11,6 +11,7 @@ import {
   validationMessage,
 } from "@/lib/people.ts";
 import type { Store } from "@/lib/store.ts";
+import { viewPeople } from "@/lib/view_data.ts";
 import { sessionViewer } from "@/lib/viewer_auth.ts";
 import { define } from "@/utils.ts";
 
@@ -75,6 +76,8 @@ export const handler = define.handlers({
       const saved = await addPerson(store, { ...person, affiliation: target.key }, target.viewer);
       return json({
         person: saved,
+        // A save can change or add relatives too.
+        people: await viewPeople(store, target.viewer),
         group: target.isNew ? await groupForResponse(store, target.key) : undefined,
       });
     } catch (err) {
@@ -108,6 +111,8 @@ export const handler = define.handlers({
       );
       return json({
         person: saved,
+        // A save can change or add relatives too.
+        people: await viewPeople(store, target.viewer),
         group: target.isNew ? await groupForResponse(store, target.key) : undefined,
       });
     } catch (err) {

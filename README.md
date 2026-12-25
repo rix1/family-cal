@@ -181,7 +181,7 @@ the profile page, ends every session and link of that member.
 ## Family invites
 
 Administrators can create reusable, expiring signup links at `/admin/invites/`. Choose a
-30-minute, 4-hour, 1-day, or 7-day expiry, optionally cap how many people may join
+30-minute, 4-hour, 1-day, 7-day, or 90-day expiry, optionally cap how many people may join
 (a signup limit), decide whether signups receive administrator access
 (**view-only by default** — only grant admin deliberately), and share the
 generated URL privately. The invite stops working once it expires or its signup

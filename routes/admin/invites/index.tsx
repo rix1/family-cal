@@ -14,6 +14,7 @@ const inviteDurations = {
   "4h": { label: "4 hours", milliseconds: 4 * 60 * 60_000 },
   "1d": { label: "1 day", milliseconds: 24 * 60 * 60_000 },
   "7d": { label: "7 days", milliseconds: 7 * 24 * 60 * 60_000 },
+  "90d": { label: "90 days", milliseconds: 90 * 24 * 60 * 60_000 },
 } as const;
 
 export const handlers = define.handlers({

@@ -100,6 +100,7 @@ export default define.page<typeof handlers>(function Help({ data }) {
   // Buttons are quoted by the name they have, so the help can't fall behind.
   const google = t("profile.feed.google");
   const apple = t("profile.feed.apple");
+  const calendarPage = t("profile.page.calendar");
   const admin = data.runBy ?? t("help.stored.inviter");
   return (
     <>
@@ -151,7 +152,7 @@ export default define.page<typeof handlers>(function Help({ data }) {
             <Steps
               title={t("help.phone.iphone")}
               steps={[
-                t("help.phone.iphone.1"),
+                t("help.phone.iphone.1", { page: calendarPage }),
                 t("help.phone.iphone.2", { apple }),
                 t("help.phone.iphone.3"),
               ]}
@@ -160,23 +161,28 @@ export default define.page<typeof handlers>(function Help({ data }) {
               title={t("help.phone.android")}
               steps={[
                 t("help.phone.android.1"),
-                t("help.phone.android.2", { google }),
+                t("help.phone.android.2", { page: calendarPage, google }),
                 t("help.phone.android.3"),
               ]}
             />
             <Steps
               title={t("help.phone.computer")}
               steps={[
-                t("help.phone.computer.1"),
+                t("help.phone.computer.1", { page: calendarPage }),
                 t("help.phone.computer.2", { google, apple }),
               ]}
             />
-            <PageLink href="/profile/#calendar-app" label={t("help.openProfile")} />
+            <PageLink href="/profile/calendar" label={calendarPage} />
           </Question>
           <Question id="new-phone" open={data.open} question={t("help.newPhone.q")}>
             <p>{t("help.newPhone.a", { login: t("landing.login") })}</p>
             <p>{t("help.newPhone.noEmail")}</p>
-            <p>{t("help.newPhone.lost", { signOut: t("profile.signOutAll.button") })}</p>
+            <p>
+              {t("help.newPhone.lost", {
+                page: t("profile.page.signIn"),
+                signOut: t("profile.signOutAll.button"),
+              })}
+            </p>
           </Question>
           <Question id="print" open={data.open} question={t("help.print.q")}>
             <p>{t("help.print.a", { print: t("print.button") })}</p>
@@ -185,13 +191,13 @@ export default define.page<typeof handlers>(function Help({ data }) {
           {data.reminders && (
             <Question id="reminders" open={data.open} question={t("help.reminders.q")}>
               <p>{t("help.reminders.a")}</p>
-              <PageLink href="/profile/" label={t("help.openProfile")} />
+              <PageLink href="/profile/mail" label={t("help.openProfile")} />
             </Question>
           )}
           {data.newsletter && (
             <Question id="monthly-email" open={data.open} question={t("help.newsletter.q")}>
               <p>{t("help.newsletter.a")}</p>
-              <PageLink href="/profile/" label={t("help.openProfile")} />
+              <PageLink href="/profile/mail" label={t("help.openProfile")} />
             </Question>
           )}
           <Question id="ask" open={data.open} question={t("help.ask.q")}>

@@ -22,6 +22,7 @@ const peopleRoute = await import("../routes/api/people.ts");
 const changesRoute = await import("../routes/api/changes.ts");
 const eventsRoute = await import("../routes/api/events.ts");
 const profileRoute = await import("../routes/profile/index.tsx");
+const familyRoute = await import("../routes/profile/family.tsx");
 
 const BRANCHES: GroupInfo[] = [
   { key: "no", label: "Norsk gren", color: "blue" },
@@ -236,6 +237,7 @@ Deno.test("routes: signed out is refused, and private lists stay out of every pa
       await auditRoute.handlers.GET(ctx("/admin/audit/", admin)),
       await adminPeopleRoute.handlers.GET(ctx("/admin/people/", admin)),
       await profileRoute.handlers.GET(ctx("/profile/", admin)),
+      await familyRoute.handlers.GET(ctx("/profile/family", admin)),
       await inviteRoute.handlers.GET(ctx("/invite/join", {}, { token: "join" })),
     ];
     for (const page of pages) {

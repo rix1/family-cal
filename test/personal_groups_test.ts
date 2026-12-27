@@ -13,7 +13,7 @@ Deno.env.set("KV_PATH", ":memory:");
 const peopleRoute = await import("../routes/api/people.ts");
 const eventsRoute = await import("../routes/api/events.ts");
 const inviteRoute = await import("../routes/invite/[token].tsx");
-const profileRoute = await import("../routes/profile/index.tsx");
+const profileRoute = await import("../routes/profile/family.tsx");
 
 function ctx(
   url: string,
@@ -222,7 +222,7 @@ routeTest("unlisted lists stay invisible: invite, others' calendars, follows", a
   let rejected = false;
   try {
     await profileRoute.handlers.POST(
-      ctx("http://localhost/profile/", {
+      ctx("http://localhost/profile/family", {
         method: "POST",
         headers: { cookie: "family_viewer=view-all" },
         body: form,
@@ -247,14 +247,14 @@ routeTest("sharing a list makes it followable; unsharing hides it again", async 
   const share = new FormData();
   share.set("action", "share-list");
   const shared = await profileRoute.handlers.POST(
-    ctx("http://localhost/profile/", {
+    ctx("http://localhost/profile/family", {
       method: "POST",
       headers: { cookie: "family_viewer=view-dk" },
       body: share,
     }),
   );
   assertEquals(shared.status, 303);
-  assertEquals(shared.headers.get("location"), "/profile/?saved=shared");
+  assertEquals(shared.headers.get("location"), "/profile/family?saved=shared");
   assert((await store.listGroups()).find((g) => g.key === list.key)!.listed);
 
   // Now the partner can follow it, and their calendar names it.
@@ -263,7 +263,7 @@ routeTest("sharing a list makes it followable; unsharing hides it again", async 
   follow.append("groups", "no");
   follow.append("groups", list.key);
   const followed = await profileRoute.handlers.POST(
-    ctx("http://localhost/profile/", {
+    ctx("http://localhost/profile/family", {
       method: "POST",
       headers: { cookie: "family_viewer=view-all" },
       body: follow,
@@ -276,7 +276,7 @@ routeTest("sharing a list makes it followable; unsharing hides it again", async 
   const unshare = new FormData();
   unshare.set("action", "unshare-list");
   await profileRoute.handlers.POST(
-    ctx("http://localhost/profile/", {
+    ctx("http://localhost/profile/family", {
       method: "POST",
       headers: { cookie: "family_viewer=view-dk" },
       body: unshare,

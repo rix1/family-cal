@@ -15,7 +15,7 @@ const healthRoute = await import("../routes/health.ts");
 const indexRoute = await import("../routes/index.tsx");
 const inviteRoute = await import("../routes/invite/[token].tsx");
 const logoutRoute = await import("../routes/logout.ts");
-const profileRoute = await import("../routes/profile/index.tsx");
+const profileRoute = await import("../routes/profile/sign-in.tsx");
 const viewRoute = await import("../routes/view/[token].tsx");
 const adminRoute = await import("../routes/admin/index.tsx");
 const adminAuditRoute = await import("../routes/admin/audit/index.tsx");
@@ -367,7 +367,7 @@ routeTest("the audit page can narrow to sign-ins and access", async () => {
 
   // The person sees it on their own profile.
   const profile = await profileRoute.handlers.GET(
-    ctx("http://localhost/profile/", { headers: { cookie: responseCookies(signedIn) } }),
+    ctx("http://localhost/profile/sign-in", { headers: { cookie: responseCookies(signedIn) } }),
   ) as { data: { signIns: { method: string; device: string }[] } };
   assertEquals(
     profile.data.signIns.map(({ method, device }) => [method, device]),

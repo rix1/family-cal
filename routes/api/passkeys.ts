@@ -9,7 +9,7 @@ import { define } from "@/utils.ts";
 /**
  * Adds a passkey to the signed-in viewer, driven by the button on the profile
  * page: `options` hands the browser a challenge, `register` stores the
- * credential it created. Removing one is a plain form post on /profile/.
+ * credential it created. Removing one is a plain form post on /profile/sign-in.
  */
 export const handler = define.handlers({
   async POST(ctx) {

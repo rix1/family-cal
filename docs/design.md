@@ -97,6 +97,16 @@ er meg" is on every person, for those who want to see how they are related.
 Everything else a newcomer may wonder about is in "Hjelp" (`/about`), which quotes buttons by the name
 they have in the translations. It takes nothing from the calendar, so visitors can read it too.
 
+## The profile
+
+An overview first: who you are, then one row for each thing you can choose, saying how it is now ("Hele
+familien", "Ikke i bruk ennå"). Each row opens a page of its own, so a choice is made without the others
+around it, and other pages can link straight to it. "E-poster" is only there when some kind of mail is
+launched for the member.
+
+"Bursdagene på telefonen" leads with the button that works on the device in hand: Apple's on an iPhone,
+instructions on Android, both on a computer. The raw address and replacing it are under "Flere valg".
+
 ## Voice
 
 Plain, warm and short, the way you would explain it to a relative. "Du", one thought per sentence, and

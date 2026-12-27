@@ -15,7 +15,7 @@ export function Welcome({ viewerName, onClose }: { viewerName: string; onClose: 
         {t("welcome.body", { add: t("calendar.add") })}
       </p>
       <div class="mt-3 flex flex-wrap gap-2">
-        <a href="/about?open=phone#phone" class="btn btn-primary">{t("welcome.phone")}</a>
+        <a href="/profile/calendar" class="btn btn-primary">{t("welcome.phone")}</a>
         <button type="button" class="btn btn-ghost" onClick={onClose}>{t("common.close")}</button>
       </div>
     </section>

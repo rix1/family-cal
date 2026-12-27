@@ -416,6 +416,16 @@ pageTest("a confirmation link opened twice still says the address is confirmed",
     assertEquals(done.status, 200);
     assertStringIncludes(await done.text(), t("verifyEmail.done.title"));
   }
+
+  // On a device of their own there is a quicker way in to offer, once.
+  const offered = async (cookie?: string) =>
+    (await (await visit(routes.verify, first, { cookie })).text())
+      .includes(t("login.passkey.offer.body"));
+  assertEquals(await offered("family_viewer=ase"), true);
+  assertEquals(await offered(), false);
+  assertEquals(await offered(KARI), false);
+  await visit(routes.offer, "/login/passkey", { cookie: "family_viewer=ase", form: [] });
+  assertEquals(await offered("family_viewer=ase"), false);
 });
 
 pageTest(

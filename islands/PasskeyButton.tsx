@@ -11,6 +11,8 @@ import { useEffect, useState } from "preact/hooks";
 interface Props {
   /** "login" signs in from the login page; "register" adds a passkey on the profile. */
   mode: "login" | "register";
+  /** Said above the button, and gone with it in a browser that can't. */
+  lead?: string;
   /** Button classes (match the surrounding btn styles). */
   class?: string;
   /** Where to go afterwards. Defaults to the calendar for login, the profile for register. */
@@ -58,6 +60,7 @@ async function register(next: string): Promise<string> {
  */
 export function PasskeyButton({
   mode,
+  lead,
   class: cls = "btn btn-ghost",
   next,
   whenUnsupported,
@@ -100,6 +103,7 @@ export function PasskeyButton({
   if (hidden) return null;
   return (
     <div class="grid gap-2">
+      {lead && <p class="mb-1 leading-relaxed text-ink-2">{lead}</p>}
       <button
         type="button"
         class={cls}

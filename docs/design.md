@@ -75,7 +75,8 @@ is one column, in this order:
 - Search looks through everyone, whatever the filter says and however far away the birthday is, and
   shows people as rows you can tap. It forgives case, accents and "aa" for "å". Results replace the
   list while there is text in the field.
-- "Personer" lists everyone by name. It replaced the sortable table, which did not fit a phone.
+- "Personer" lists everyone by name, by day of the year or by age. The chosen order says which way it
+  runs ("Alder yngst først"), and pressing it again turns it around. Unknown dates come last.
 - "Legg til" is always visible: in a bar along the bottom edge on phones, in the header on larger
   screens. The page reserves the height of the bar. "I dag" joins it once you have scrolled away.
 - The add sheet asks what to add and goes straight to that form.

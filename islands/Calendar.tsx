@@ -20,6 +20,7 @@ import { missingBirthdays, recentBirthdays, upcomingBirthdays } from "@/lib/cale
 import { buildRawEvents, filterEvents } from "@/lib/calendar/events.ts";
 import { typeLabel } from "@/lib/calendar/labels.ts";
 import { personDetail } from "@/lib/calendar/people.ts";
+import { type PeopleSort, sortPeople } from "@/lib/calendar/people_sort.ts";
 import { searchEvents, searchPeople } from "@/lib/calendar/search.ts";
 import { timelineMonths } from "@/lib/calendar/timeline.ts";
 import { ActionBar } from "@/components/calendar/ActionBar.tsx";
@@ -28,6 +29,7 @@ import { MissingBirthdays, QuizLink, RecentlyCelebrated } from "@/components/cal
 import { FindBar, type ListView } from "@/components/calendar/FindBar.tsx";
 import { PlusIcon, SearchIcon } from "@/components/calendar/icons.tsx";
 import { PeopleList, SearchResults } from "@/components/calendar/PeopleList.tsx";
+import { PeopleSortBar } from "@/components/calendar/PeopleSortBar.tsx";
 import { PrintLink } from "@/components/calendar/PrintLink.tsx";
 import { PersonSheet } from "@/components/calendar/PersonSheet.tsx";
 import { Timeline } from "@/components/calendar/timeline.tsx";
@@ -94,6 +96,7 @@ export function Calendar({
   const [signedOut, setSignedOut] = useState(false);
   const [query, setQuery] = useState("");
   const [listView, setListView] = useState<ListView>("calendar");
+  const [sort, setSort] = useState<PeopleSort>({ by: "name", reversed: false });
   const [notice, setNotice] = useState<Notice | null>(null);
   const searchInput = useRef<HTMLInputElement | null>(null);
   const undoButton = useRef<HTMLButtonElement | null>(null);
@@ -172,11 +175,13 @@ export function Calendar({
   );
   const listedPeople = useMemo(
     () =>
-      people
-        .filter((person) => activeGroups.has(person.affiliation))
-        .filter((person) => !person.died || activeTypes.has("memorial"))
-        .sort((a, b) => a.name.localeCompare(b.name, "nb")),
-    [people, activeGroups, activeTypes],
+      sortPeople(
+        people
+          .filter((person) => activeGroups.has(person.affiliation))
+          .filter((person) => !person.died || activeTypes.has("memorial")),
+        sort,
+      ),
+    [people, activeGroups, activeTypes, sort],
   );
 
   const searching = query.trim() !== "";
@@ -488,6 +493,7 @@ export function Calendar({
 
           {!searching && listView === "people" && (
             <div class="mt-4">
+              {listedPeople.length > 1 && <PeopleSortBar sort={sort} onSort={setSort} />}
               <PeopleList
                 {...list}
                 people={listedPeople}

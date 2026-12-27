@@ -4,9 +4,8 @@ import { t } from "@/lib/i18n.ts";
 import type { ComponentChildren } from "preact";
 
 /** A page that is one question on one card: joining, signing in, confirming. */
-export function CardPage({ title, wide = false, children }: {
+export function CardPage({ title, children }: {
   title: string;
-  wide?: boolean;
   children: ComponentChildren;
 }) {
   return (
@@ -16,7 +15,7 @@ export function CardPage({ title, wide = false, children }: {
         <div class="absolute right-4 top-4">
           <LanguageToggle variant="compact" />
         </div>
-        <div class={`w-full ${wide ? "max-w-lg" : "max-w-md"}`}>
+        <div class="w-full max-w-md">
           <div class="card p-6 sm:p-8">
             <BrandMark />
             <h1 class="mt-6 text-2xl font-semibold tracking-tight">{title}</h1>

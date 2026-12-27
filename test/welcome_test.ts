@@ -6,7 +6,6 @@ import { Welcome } from "../components/calendar/Welcome.tsx";
 import { closeStoreForTests, getStore } from "../lib/db.ts";
 import { setFlagStage } from "../lib/flags.ts";
 import { type Locale, setLocale, t } from "../lib/i18n.ts";
-import type { ViewPerson } from "../lib/view_data.ts";
 import type { State } from "../utils.ts";
 import { assert, assertEquals, assertStringIncludes } from "./asserts.ts";
 import { populateTestStore, TEST_GROUPS, TEST_PEOPLE } from "./fixtures.ts";
@@ -24,58 +23,11 @@ async function html(node: () => JSX.Element, locale: Locale = "nb"): Promise<str
   return text;
 }
 
-const person = (id: string, name: string, more: Partial<ViewPerson> = {}): ViewPerson => ({
-  id,
-  name,
-  date: "1983-03-12",
-  type: "birthday",
-  affiliation: "no",
-  notes: "",
-  died: "",
-  ...more,
-});
-
-const PEOPLE = [
-  person("kari", "Kari Berg"),
-  person("kari-eldre", "Kari Berg", { died: "1999-01-01" }),
-  person("emil", "Emil Berg"),
-];
-
-function welcome(props: Partial<Parameters<typeof Welcome>[0]> = {}): Promise<string> {
-  return html(() =>
-    h(Welcome, {
-      viewerName: "Kari Berg",
-      people: PEOPLE,
-      me: null,
-      onMe: () => {},
-      signedOut: false,
-      offerPasskey: true,
-      onClose: () => {},
-      ...props,
-    })
-  );
-}
-
-const count = (text: string, part: string) => text.split(part).length - 1;
-
-Deno.test("the welcome screen suggests who you are, by the name you joined with", async () => {
-  const page = await welcome();
+Deno.test("the welcome says hello by first name, and has one obvious thing to do", async () => {
+  const page = await html(() => h(Welcome, { viewerName: "Kari Berg", onClose: () => {} }));
   assertStringIncludes(page, t("welcome.title", { name: "Kari" }));
-  assertStringIncludes(page, 'value="Kari Berg"');
-  assertEquals(count(page, t("me.thisIsMe")), 1, "one match, and not someone who has died");
-  assertEquals(count(page, "btn-primary"), 1, "one obvious button");
-});
-
-Deno.test("the welcome screen has room for a stranger, a choice made and an empty calendar", async () => {
-  const stranger = await welcome({ viewerName: "Odd Lund" });
-  assertEquals(count(stranger, t("me.thisIsMe")), 0);
-  assert(!stranger.includes(t("welcome.who.none")), "nothing has been searched for yet");
-
-  const chosen = await welcome({ me: "emil" });
-  assertStringIncludes(chosen, t("welcome.youAre", { name: "Emil Berg" }));
-  assertStringIncludes(chosen, t("me.notMe"));
-
-  assert(!(await welcome({ people: [] })).includes(t("welcome.who")));
+  assertStringIncludes(page, t("common.close"));
+  assertEquals(page.split("btn-primary").length - 1, 1);
 });
 
 /** The help as the server sends it, with the section about phones open. */

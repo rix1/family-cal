@@ -157,17 +157,24 @@ async function story(
   });
 
   const kari = device("Kari");
-  await step("Kari joins, and sees the welcome screen once", async () => {
+  /** Joining gives the whole family; the profile is where to choose a branch. */
+  const followOnly = async (member: Browser, branch: string) => {
+    const profile = await member.open("/profile/");
+    await member.submit(profile.form(nb("profile.groups.save")), {
+      family: "some",
+      groups: [branch],
+    });
+  };
+  await step("Kari joins, is welcomed once, and chooses a branch", async () => {
     const page = await kari.open(invite);
     const home = await kari.submit(page.form(nb("invite.submit")), {
       name: "Kari Solberg",
       email: "kari@example.com",
-      family: "some",
-      groups: ["solberg"],
     });
-    expect(home.island("Calendar").welcome, "the welcome screen");
+    expect(home.island("Calendar").welcome, "the welcome");
     await kari.send("POST", "/api/welcome", {});
-    expect(!(await calendar(kari)).welcome, "no welcome screen the second time");
+    expect(!(await calendar(kari)).welcome, "no welcome the second time");
+    await followOnly(kari, "solberg");
   });
 
   await step("Kari confirms her address with the link in the mail", async () => {
@@ -180,11 +187,10 @@ async function story(
     const page = await emil.open(invite);
     const next = await emil.submit(page.form(nb("invite.submit")), {
       name: "Emil Lind",
-      family: "some",
-      groups: ["lind"],
     });
     const home = await emil.submit(next.form(nb("noEmail.continue")));
-    expect(home.island("Calendar").welcome, "the welcome screen");
+    expect(home.island("Calendar").welcome, "the welcome");
+    await followOnly(emil, "lind");
   });
 
   // --- What belongs to whom ---

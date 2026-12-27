@@ -189,19 +189,23 @@ routeTest("unlisted lists stay invisible: invite, others' calendars, follows", a
   const store = await getStore();
   const list = (await store.listGroups()).find(isPersonalGroup)!;
 
-  // Invite page doesn't offer it, signup can't sneak it in.
+  // Joining takes no answer about whom to follow, so nobody can sneak it in.
   await store.upsertInvite({
     token: "join",
     createdAt: "2026-06-08T10:00:00Z",
     expiresAt: "2099-06-15T10:00:00Z",
     isAdmin: false,
   });
-  const invitePage = await inviteRoute.handlers.GET(
-    ctx("http://localhost/invite/join", {}, { token: "join" }),
+  const signup = new FormData();
+  signup.set("name", "Odd Berg");
+  signup.append("groups", list.key);
+  signup.append("lists", list.key);
+  await inviteRoute.handlers.POST(
+    ctx("http://localhost/invite/join", { method: "POST", body: signup }, { token: "join" }),
   );
-  assert(!(invitePage instanceof Response));
-  assert("groups" in invitePage.data);
-  assert(!invitePage.data.groups.some((g: { key: string }) => g.key === list.key));
+  const joined = (await store.listViewers()).find(({ name }) => name === "Odd Berg")!;
+  assertEquals([joined.follow, joined.followLists], ["all", undefined]);
+  assert(!(list.key in (await calendarViewData(store, joined)).groups));
 
   // Another viewer's calendar payload never names the list.
   const other = await calendarViewData(store, (await store.getViewer("view-all"))!);

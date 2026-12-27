@@ -14,7 +14,7 @@ interface Props {
 /**
  * For choosing whom to follow: the whole family, or some of its branches as
  * checkbox cards, with an expandable member preview so newcomers can see who a
- * "branch" actually is. Used by the profile editor and the invite page, and
+ * "branch" actually is. Used by the profile, and
  * read by `followFromForm`.
  *
  * The whole family is a choice of its own, since it differs from every branch

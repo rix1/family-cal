@@ -466,13 +466,11 @@ routeTest("family members can redeem an active invite and sign in as admins", as
     ctx("http://localhost/invite/join-family", {}, { token: "join-family" }),
   );
   assert(!(invitePage instanceof Response));
-  assert("groups" in invitePage.data);
-  assertEquals(invitePage.data.groups, TEST_GROUPS);
+  assert(!("closed" in invitePage.data));
 
   const form = new FormData();
   form.set("name", "New family member");
   form.set("email", "New.Member@Example.com");
-  form.append("groups", "no");
   const signup = await inviteRoute.handlers.POST(
     ctx(
       "http://localhost/invite/join-family",
@@ -491,11 +489,11 @@ routeTest("family members can redeem an active invite and sign in as admins", as
   assertEquals(viewer?.name, "New family member");
   assertEquals(viewer?.email, "new.member@example.com");
   assertEquals(viewer?.emailVerifiedAt, undefined);
-  assertEquals(viewer?.follow, ["no"]);
+  assertEquals(viewer?.follow, "all");
   assertEquals(viewer?.isAdmin, true);
 });
 
-routeTest("the welcome screen shows until it is closed, on any device", async () => {
+routeTest("the welcome shows until it is closed, on any device", async () => {
   const store = await getStore();
   await addMember(store, member("fresh-member", "Fresh Member", { follow: ["no"] }));
   const cookie = "family_viewer=fresh-member";
@@ -509,11 +507,11 @@ routeTest("the welcome screen shows until it is closed, on any device", async ()
   const close = (headers: Record<string, string>) =>
     welcomeRoute.handler.POST(ctx("http://localhost/api/welcome", { method: "POST", headers }));
 
-  assertEquals(await welcome(), { offerPasskey: true });
+  assertEquals(await welcome(), true);
   assertEquals((await close({})).status, 401);
   assert(await welcome());
   assertEquals((await close({ cookie })).status, 200);
-  assertEquals(await welcome(), null);
+  assertEquals(await welcome(), false);
   const at = (await store.getViewer("fresh-member"))?.welcomedAt;
   assertEquals((await close({ cookie })).status, 200);
   assertEquals((await store.getViewer("fresh-member"))?.welcomedAt, at);

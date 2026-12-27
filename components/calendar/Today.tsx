@@ -7,6 +7,7 @@ import { ContactButtons } from "@/components/calendar/ContactButtons.tsx";
 import { photoUrl } from "@/lib/photos.ts";
 import { PersonRow } from "@/components/calendar/PersonRow.tsx";
 import { TypeIcon } from "@/components/calendar/icons.tsx";
+import { useState } from "preact/hooks";
 
 export const TODAY_HEADING_ID = "today-heading";
 
@@ -124,16 +125,39 @@ function TodayBirthday({ event, onOpen }: {
   );
 }
 
-/** The next few birthdays after today, whoever they belong to. */
-export function ComingUp({ events, todayKey, onOpenPerson }: {
+/**
+ * The next few birthdays after today, whoever they belong to. On a narrow screen
+ * a button swaps them for the ones just gone, which a wide screen has room for
+ * in the column on the right.
+ */
+export function ComingUp({ events, recent, todayKey, onOpenPerson }: {
   events: BirthdayEvent[];
+  recent: BirthdayEvent[];
   todayKey: string;
   onOpenPerson: (person: ViewPerson) => void;
 }) {
+  const [wantsRecent, setWantsRecent] = useState(false);
+  const showRecent = wantsRecent && recent.length > 0;
+  // A phone that is turned, or a window made wider, goes back to what's next.
+  const nextOnly = showRecent ? "max-lg:hidden" : "";
   return (
     <section class="mt-6" aria-labelledby="coming-up-heading">
-      <h2 id="coming-up-heading" class="text-lg font-semibold">{t("calendar.nextUp")}</h2>
-      <div class="card mt-2 grid gap-1 p-2 sm:grid-cols-2">
+      <div class="flex flex-wrap items-center justify-between gap-x-3">
+        <h2 id="coming-up-heading" class="text-lg font-semibold">
+          <span class={nextOnly}>{t("calendar.nextUp")}</span>
+          {showRecent && <span class="lg:hidden">{t("calendar.recentlyCelebrated")}</span>}
+        </h2>
+        {recent.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setWantsRecent(!showRecent)}
+            class="-my-2 min-h-11 px-2.5 text-sm text-ink-3 underline underline-offset-2 hover:text-ink lg:hidden"
+          >
+            {t(showRecent ? "calendar.nextUp" : "calendar.recentlyCelebrated")}
+          </button>
+        )}
+      </div>
+      <div class={`card mt-2 grid gap-1 p-2 sm:grid-cols-2 ${nextOnly}`}>
         {events.length
           ? events.map((event, index) => (
             <PersonRow
@@ -147,6 +171,19 @@ export function ComingUp({ events, todayKey, onOpenPerson }: {
           ))
           : <p class="px-2.5 py-3 text-ink-2 sm:col-span-2">{t("calendar.nothingUpcoming")}</p>}
       </div>
+      {showRecent && (
+        <div class="card mt-2 grid gap-1 p-2 sm:grid-cols-2 lg:hidden">
+          {recent.map((event) => (
+            <PersonRow
+              key={event.person.id}
+              person={event.person}
+              dateKey={event.date}
+              todayKey={todayKey}
+              onOpen={onOpenPerson}
+            />
+          ))}
+        </div>
+      )}
     </section>
   );
 }

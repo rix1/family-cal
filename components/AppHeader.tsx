@@ -9,7 +9,7 @@ interface Props {
   title?: string;
   viewerName?: string;
   /** Marks the matching destination as the current page in the account menu. */
-  current?: "calendar" | "admin" | "profile" | "help";
+  current?: "calendar" | "quiz" | "admin" | "profile" | "help";
   calendarUrl?: string;
   /** Present only for admins; gates the Administration link (stable per viewer). */
   adminUrl?: string;
@@ -123,6 +123,13 @@ export function AppHeader({
                       <path d="M4 5h16v15H4zM4 9h16M8 3v4M16 3v4" />
                     </MenuIcon>
                     {t("nav.calendar")}
+                  </a>
+                  <a href="/recall/" aria-current={current === "quiz" ? "page" : undefined}>
+                    <MenuIcon>
+                      <rect x="4" y="4" width="16" height="16" rx="3" />
+                      <path d="M8.5 8.5v.01M15.5 8.5v.01M12 12v.01M8.5 15.5v.01M15.5 15.5v.01" />
+                    </MenuIcon>
+                    {t("nav.quiz")}
                   </a>
                   {adminUrl && (
                     <a href={adminUrl} aria-current={current === "admin" ? "page" : undefined}>

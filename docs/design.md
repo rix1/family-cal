@@ -63,12 +63,13 @@ is one column, in this order:
 
 1. **Today**: the date, then a teal card per birthday. People who have passed get a quiet card.
 2. **Coming up**: the next six birthdays, each with a date tile, the name, and one plain sentence
-   ("Fyller 43 år på lørdag"). Teal marks the very next one, gold a milestone.
+   ("Fyller 43 år på lørdag"). Teal marks the very next one, gold a milestone. On a phone a small,
+   quiet button beside the heading swaps the list for the ones recently celebrated, and back.
 3. **Find someone**: a labelled search field, then "Kalender | Personer" and the filter.
 4. **Timeline**: from today, four months at a time, with buttons for later and earlier months. It
    does not load endlessly, so what comes after it can be reached.
-5. **Quieter things**: recently celebrated, the invitation to fill in missing birthdays, the quiz.
-   On wide screens these sit in a column on the right.
+5. **Quieter things**: the invitation to fill in missing birthdays, and the quiz, which is in the
+   menu too. On wide screens these sit in a column on the right, under recently celebrated.
 
 - Today and coming up always cover everyone you follow. The filter narrows only what is below it.
 - Search looks through everyone, whatever the filter says and however far away the birthday is, and

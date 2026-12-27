@@ -5,7 +5,10 @@ import { useState } from "preact/hooks";
 import { PersonRow } from "@/components/calendar/PersonRow.tsx";
 import { DiceIcon } from "@/components/calendar/icons.tsx";
 
-/** Birthdays just gone, for the ones you meant to congratulate. */
+/**
+ * Birthdays just gone, for the ones you meant to congratulate. Only beside the
+ * timeline on a wide screen; on a narrow one `ComingUp` switches to them.
+ */
 export function RecentlyCelebrated({ events, todayKey, onOpenPerson }: {
   events: BirthdayEvent[];
   todayKey: string;
@@ -13,7 +16,7 @@ export function RecentlyCelebrated({ events, todayKey, onOpenPerson }: {
 }) {
   if (!events.length) return null;
   return (
-    <section>
+    <section class="max-lg:hidden">
       <h2 class="kicker px-2.5">{t("calendar.recentlyCelebrated")}</h2>
       <div class="mt-1 grid">
         {events.map((event) => (

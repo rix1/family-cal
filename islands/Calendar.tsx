@@ -424,7 +424,14 @@ export function Calendar({
                 </a>.
               </p>
             )
-            : <ComingUp events={upcoming} todayKey={todayKey} onOpenPerson={openPerson} />}
+            : (
+              <ComingUp
+                events={upcoming}
+                recent={recent}
+                todayKey={todayKey}
+                onOpenPerson={openPerson}
+              />
+            )}
 
           <FindBar
             inputRef={searchInput}

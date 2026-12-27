@@ -61,7 +61,8 @@ Two scheduled jobs are worth adding (launchd calendar jobs or systemd timers —
 prefer schedulers that catch up runs missed while the machine slept, which cron
 does not):
 
-- **Nightly backup** — an online `sqlite3 .backup` of `.data/kv.sqlite3` into
+- **Nightly backup** (the help page tells members about it, under "Hvor er opplysningene
+  lagret", so change that text if you do it another way) — an online `sqlite3 .backup` of `.data/kv.sqlite3` into
   any synced/offsite folder, pruned to the last ~30 copies. The backups a deploy
   takes are on the same disk as the database, so they do not replace this.
 - **Monthly newsletter prepare** (optional) — `deno task prepare-newsletter`

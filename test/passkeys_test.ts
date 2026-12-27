@@ -25,7 +25,7 @@ Deno.env.set("KV_PATH", ":memory:");
 
 const loginRoute = await import("../routes/auth/passkey.ts");
 const registerRoute = await import("../routes/api/passkeys.ts");
-const profileRoute = await import("../routes/profile/index.tsx");
+const profileRoute = await import("../routes/profile/sign-in.tsx");
 const emailLinkRoute = await import("../routes/auth/login/[token].tsx");
 const offerRoute = await import("../routes/login/passkey.tsx");
 
@@ -344,7 +344,7 @@ Deno.test("passkey routes: add on the profile, sign in from the login page, remo
     const form = new FormData();
     form.set("action", "remove-passkey");
     form.set("id", authenticator.id);
-    const req = new Request(`${ORIGIN}/profile/`, {
+    const req = new Request(`${ORIGIN}/profile/sign-in`, {
       method: "POST",
       headers: { cookie },
       body: form,
@@ -352,13 +352,13 @@ Deno.test("passkey routes: add on the profile, sign in from the login page, remo
     const removed = await profileRoute.handlers.POST(
       { req, url: new URL(req.url), params: {} } as never,
     );
-    assertEquals(removed.headers.get("location"), "/profile/?saved=passkey-removed");
+    assertEquals(removed.headers.get("location"), "/profile/sign-in?saved=passkey-removed");
     assertEquals(await store.listPasskeys(), []);
 
     // «Logg ut overalt» clears this device's cookies and ends every session.
     const everywhere = new FormData();
     everywhere.set("action", "sign-out-everywhere");
-    const signOutReq = new Request(`${ORIGIN}/profile/`, {
+    const signOutReq = new Request(`${ORIGIN}/profile/sign-in`, {
       method: "POST",
       headers: { cookie },
       body: everywhere,

@@ -120,7 +120,7 @@ async function feed(server: Server, address: string): Promise<FeedEntry[]> {
 
 /** The address behind the button for the calendar on the phone. */
 async function feedAddress(member: Browser): Promise<string> {
-  const link = (await member.open("/profile/")).link(nb("profile.feed.apple"));
+  const link = (await member.open("/profile/calendar")).link(nb("profile.feed.apple"));
   return link.replace(/^webcal:/, "https:");
 }
 
@@ -159,7 +159,7 @@ async function story(
   const kari = device("Kari");
   /** Joining gives the whole family; the profile is where to choose a branch. */
   const followOnly = async (member: Browser, branch: string) => {
-    const profile = await member.open("/profile/");
+    const profile = await member.open("/profile/family");
     await member.submit(profile.form(nb("profile.groups.save")), {
       family: "some",
       groups: [branch],
@@ -195,8 +195,8 @@ async function story(
 
   // --- What belongs to whom ---
 
-  // The profile lists who is in each branch, to choose which ones to follow.
-  const inBranch = ["/profile/"];
+  // This page lists who is in each branch, to choose which ones to follow.
+  const inBranch = ["/profile/family"];
   for (const name of ["Halvor Lind", "Astrid Berg"]) kari.hidden.set(name, inBranch);
   for (const text of ["Bryllupet på Lindgården", "Signe Dahl"]) kari.hidden.set(text, []);
   for (const name of ["Kari Solberg", "Nora Solberg", "Odd Solberg", "Astrid Berg"]) {
@@ -367,7 +367,7 @@ async function story(
     ) {
       const page = await admin.open("/admin/features/");
       await admin.submit(page.form("Save", { flag }), { stage: "everyone" });
-      const profile = await kari.open("/profile/");
+      const profile = await kari.open("/profile/mail");
       await kari.submit(profile.form(nb(onOff)));
     }
     const page = await admin.open("/admin/newsletters/");

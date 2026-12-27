@@ -23,6 +23,10 @@ const routes = {
   personalLink: await import("../routes/view/[token].tsx"),
   print: await import("../routes/calendar/print.tsx"),
   profile: await import("../routes/profile/index.tsx"),
+  family: await import("../routes/profile/family.tsx"),
+  feed: await import("../routes/profile/calendar.tsx"),
+  mail: await import("../routes/profile/mail.tsx"),
+  devices: await import("../routes/profile/sign-in.tsx"),
   recall: await import("../routes/recall/index.tsx"),
   verify: await import("../routes/auth/verify/[token].tsx"),
 };
@@ -125,9 +129,9 @@ pageTest(
     // Saving the profile without touching it changes nothing, whatever is new since.
     const cookie = sessionOf(joined);
     const profile = async () =>
-      choice(await (await visit(routes.profile, "/profile/", { cookie })).text());
+      choice(await (await visit(routes.family, "/profile/family", { cookie })).text());
     const save = (form: [string, string][]) =>
-      visit(routes.profile, "/profile/", { cookie, form: [["action", "groups"], ...form] });
+      visit(routes.family, "/profile/family", { cookie, form: [["action", "groups"], ...form] });
     const wish: [string, string][] = [...(await profile()).ticked, ["lists", "list-odd"]];
     await save(wish);
     assertEquals(await stored(), ["all", ["list-odd"]]);
@@ -243,8 +247,8 @@ pageTest("signed-out visitors sign in first, and the page they wanted is remembe
   assertEquals(locationOf(await visit(routes.calendar, "/calendar/")), "/login");
   // A form comes back to its page, not to the posting of it.
   assertEquals(
-    locationOf(await visit(routes.profile, "/profile/?saved=groups", { form: [] })),
-    "/login?next=%2Fprofile%2F",
+    locationOf(await visit(routes.family, "/profile/family?saved=groups", { form: [] })),
+    "/login?next=%2Fprofile%2Ffamily",
   );
 });
 
@@ -421,26 +425,65 @@ pageTest(
     await store.updateStages(() => ({ newsletter: "everyone" }));
     await addMember(store, member("odd", "Odd Berg"));
     await addMember(store, member("ase", "Åse Berg", { email: "ase@example.com" }));
-    const profileOf = async (id: string) =>
-      await (await visit(routes.profile, "/profile/", { cookie: `family_viewer=${id}` })).text();
+    const page = async (module: PageModule, path: string, id: string) =>
+      await (await visit(module, path, { cookie: `family_viewer=${id}` })).text();
+    const mailOf = (id: string) => page(routes.mail, "/profile/mail", id);
+    const devicesOf = (id: string) => page(routes.devices, "/profile/sign-in", id);
 
-    const odd = await profileOf("odd");
+    const odd = await mailOf("odd");
     assert(!odd.includes('value="subscribe"'));
     assertStringIncludes(odd, t("profile.reminders.noEmail"));
-    assertStringIncludes(odd, t("profile.signOutAll.noWayBack"));
+    assertStringIncludes(await devicesOf("odd"), t("profile.signOutAll.noWayBack"));
 
-    const ase = await profileOf("ase");
+    const ase = await mailOf("ase");
     assert(!ase.includes('value="subscribe"'));
-    assert(!ase.includes(t("profile.newsletter.sentTo", { email: "ase@example.com" })));
+    assert(!ase.includes(t("profile.mail.sentTo", { email: "ase@example.com" })));
     assertStringIncludes(ase, t("profile.reminders.unconfirmed", { email: "ase@example.com" }));
-    assert(!ase.includes(t("profile.signOutAll.noWayBack")));
+    assert(!(await devicesOf("ase")).includes(t("profile.signOutAll.noWayBack")));
 
     await store.updateViewer("ase", (current) => ({
       ...current,
       emailVerifiedAt: new Date().toISOString(),
     }));
-    const confirmed = await profileOf("ase");
+    const confirmed = await mailOf("ase");
     assertStringIncludes(confirmed, 'value="subscribe"');
-    assertStringIncludes(confirmed, t("profile.newsletter.sentTo", { email: "ase@example.com" }));
+    assertStringIncludes(confirmed, t("profile.mail.sentTo", { email: "ase@example.com" }));
   },
 );
+
+// --- The profile ---
+
+pageTest("the profile says how things are now, and leads to where they are chosen", async () => {
+  const store = await getStore();
+  await addMember(store, member("odd", "Odd Berg", { follow: ["dk"] }));
+  const cookie = "family_viewer=odd";
+  const read = async () => await (await visit(routes.profile, "/profile/", { cookie })).text();
+  const some = await read();
+  for (const path of ["family", "calendar", "sign-in"]) {
+    assertStringIncludes(some, `href="/profile/${path}"`);
+  }
+  assert(!some.includes("/profile/mail"), "no mail is launched");
+  const { label } = (await store.listGroups()).find(({ key }) => key === "dk")!;
+  assertStringIncludes(some, label);
+  assertStringIncludes(some, t("profile.sync.never.label"));
+
+  await store.updateViewer("odd", (current) => ({ ...current, follow: "all" }));
+  assertStringIncludes(await read(), t("groupPicker.all"));
+  await store.updateViewer("odd", (current) => ({ ...current, follow: [] }));
+  assertStringIncludes(await read(), t("profile.family.none"));
+});
+
+pageTest("the calendar page leads with what works on the device", async () => {
+  const { handlers } = routes.feed;
+  const deviceOf = async (userAgent: string) => {
+    const req = new Request(`${SITE}/profile/calendar`, {
+      headers: { cookie: KARI, "user-agent": userAgent },
+    });
+    const result = await handlers.GET({ req, url: new URL(req.url) } as never);
+    assert(!(result instanceof Response));
+    return result.data.device;
+  };
+  assertEquals(await deviceOf("Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X)"), "iphone");
+  assertEquals(await deviceOf("Mozilla/5.0 (Linux; Android 16; Pixel 9)"), "android");
+  assertEquals(await deviceOf("Mozilla/5.0 (Windows NT 10.0; Win64; x64)"), "computer");
+});

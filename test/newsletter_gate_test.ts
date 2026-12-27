@@ -31,6 +31,8 @@ const routes = {
   invite: await import("../routes/invite/[token].tsx"),
   login: await import("../routes/login/index.tsx"),
   profile: await import("../routes/profile/index.tsx"),
+  family: await import("../routes/profile/family.tsx"),
+  mail: await import("../routes/profile/mail.tsx"),
   unsubscribe: await import("../routes/newsletter/unsubscribe.tsx"),
 };
 const admin = {
@@ -108,7 +110,7 @@ const PAGES: [PageModule, string, RenderOptions][] = [
   [routes.profile, "/profile/", { cookie: MEMBER }],
   // The confirmation of signing up must not show either, whatever the address says.
   [routes.profile, "/profile/?saved=subscribed", { cookie: MEMBER }],
-  [routes.profile, "/profile/?saved=unsubscribed", { cookie: MEMBER }],
+  [routes.family, "/profile/family", { cookie: MEMBER }],
   [routes.about, "/about", { cookie: MEMBER }],
   [routes.about, "/about", {}],
   [routes.login, "/login", {}],
@@ -134,6 +136,10 @@ for (const at of ["off", "admins"] as const) {
 
 gateTest("the check above can tell: at everyone, the same pages do mention it", async () => {
   await stage("everyone");
+  await (await getStore()).updateViewer("view-all", (viewer) => ({
+    ...viewer,
+    newsletter: { subscribedAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" },
+  }));
   for (const locale of LOCALES) {
     for (const [module, path, options] of PAGES) {
       // These say nothing about it at any stage.
@@ -146,7 +152,7 @@ gateTest("the check above can tell: at everyone, the same pages do mention it", 
 
 gateTest("at admins, an admin has the newsletter; at off, not even an admin", async () => {
   await stage("admins");
-  assert(trace(await render(routes.profile, "/profile/", { cookie: ADMIN })));
+  assert(trace(await render(routes.mail, "/profile/mail", { cookie: ADMIN })));
   assert(trace(await render(routes.about, "/about", { cookie: ADMIN })));
   await stage("off");
   for (const [module, path] of PAGES.slice(0, 5)) {
@@ -161,13 +167,13 @@ gateTest("members outside the stage cannot sign up or open the example", async (
   const post = (action: string) => {
     const body = new FormData();
     body.set("action", action);
-    const req = new Request("http://localhost/profile/", {
+    const req = new Request("http://localhost/profile/mail", {
       method: "POST",
       headers: { cookie: MEMBER },
       body,
     });
     const url = new URL(req.url);
-    return routes.profile.handlers.POST({ req, url, state: { locale: "nb" } } as never);
+    return routes.mail.handlers.POST({ req, url, state: { locale: "nb" } } as never);
   };
   for (const action of ["subscribe", "unsubscribe"]) await assertRejects(() => post(action));
   assertEquals((await store.getViewer("view-all"))?.newsletter, undefined);
@@ -198,12 +204,12 @@ gateTest("a sign-up that fails says why in the reader's language", async () => {
   for (const [locale, table] of [["nb", nb], ["en", en]] as const) {
     const body = new FormData();
     body.set("action", "subscribe");
-    const req = new Request("http://localhost/profile/", {
+    const req = new Request("http://localhost/profile/mail", {
       method: "POST",
       headers: { cookie: MEMBER },
       body,
     });
-    const error = await routes.profile.handlers.POST({ req, state: { locale } } as never)
+    const error = await routes.mail.handlers.POST({ req, state: { locale } } as never)
       .then(() => null, (error) => error);
     assertEquals([error?.status, error?.message], [400, table["validation.email"]]);
   }

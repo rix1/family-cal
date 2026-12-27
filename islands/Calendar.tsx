@@ -443,7 +443,7 @@ export function Calendar({
               <p class="mt-6 rounded-xl border border-accent/40 bg-accent-soft px-4 py-3 leading-relaxed text-accent-2">
                 <span class="font-semibold">{t("calendar.noGroups.title")}</span>{" "}
                 {t("calendar.noGroups.before")}{" "}
-                <a href="/profile/" class="font-semibold underline underline-offset-2">
+                <a href="/profile/family" class="font-semibold underline underline-offset-2">
                   {t("about.profileLink")}
                 </a>.
               </p>
@@ -486,7 +486,7 @@ export function Calendar({
                   <p class="text-sm leading-relaxed text-ink-3">
                     {t("calendar.filter.groupsFooter")}{" "}
                     <a
-                      href="/profile/"
+                      href="/profile/family"
                       class="font-medium text-accent-2 underline underline-offset-2"
                     >
                       {t("about.profileLink")}

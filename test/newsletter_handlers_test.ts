@@ -8,7 +8,8 @@ Deno.env.set("KV_PATH", ":memory:");
 Deno.env.set("BASE_URL", "https://cal.example.com");
 Deno.env.set("LINK_SECRET", "only-for-tests-0123456789-abcdefghij");
 
-const profileRoute = await import("../routes/profile/index.tsx");
+const familyRoute = await import("../routes/profile/family.tsx");
+const mailRoute = await import("../routes/profile/mail.tsx");
 const adminNewslettersRoute = await import("../routes/admin/newsletters/index.tsx");
 const draftRoute = await import("../routes/admin/newsletters/[id].tsx");
 
@@ -48,21 +49,21 @@ const ADMIN = { cookie: "family_viewer=admin" };
 
 routeTest("a viewer edits the groups they follow", async () => {
   const store = await getStore();
-  const res = await profileRoute.handlers.POST(
-    ctx("http://localhost/profile/", {
+  const res = await familyRoute.handlers.POST(
+    ctx("http://localhost/profile/family", {
       method: "POST",
       headers: VIEWER,
       body: form({ action: "groups", groups: ["dk"] }),
     }),
   );
   assert(res instanceof Response);
-  assertEquals(res.headers.get("location"), "/profile/?saved=groups");
+  assertEquals(res.headers.get("location"), "/profile/family?saved=groups");
   assertEquals((await store.getViewer("view-all"))?.follow, ["dk"]);
 
   // Unknown groups are rejected.
   await assertRejects(() =>
-    profileRoute.handlers.POST(
-      ctx("http://localhost/profile/", {
+    familyRoute.handlers.POST(
+      ctx("http://localhost/profile/family", {
         method: "POST",
         headers: VIEWER,
         body: form({ action: "groups", groups: ["bogus"] }),
@@ -73,8 +74,8 @@ routeTest("a viewer edits the groups they follow", async () => {
 
 routeTest("a viewer subscribes to and unsubscribes from the monthly email", async () => {
   const store = await getStore();
-  const subscribed = await profileRoute.handlers.POST(
-    ctx("http://localhost/profile/", {
+  const subscribed = await mailRoute.handlers.POST(
+    ctx("http://localhost/profile/mail", {
       method: "POST",
       headers: VIEWER,
       body: form({ action: "subscribe" }),
@@ -82,25 +83,25 @@ routeTest("a viewer subscribes to and unsubscribes from the monthly email", asyn
   );
   assert(subscribed instanceof Response);
   assertEquals(subscribed.status, 303);
-  assertEquals(subscribed.headers.get("location"), "/profile/?saved=subscribed");
+  assertEquals(subscribed.headers.get("location"), "/profile/mail?saved=subscribed");
   let viewer = await store.getViewer("view-all");
   assert(viewer?.newsletter);
 
-  const page = await profileRoute.handlers.GET(
-    ctx("http://localhost/profile/?saved=subscribed", { headers: VIEWER }),
+  const page = await mailRoute.handlers.GET(
+    ctx("http://localhost/profile/mail?saved=subscribed", { headers: VIEWER }),
   );
   assert(!(page instanceof Response));
   assertEquals(page.data.subscribed, true);
 
-  const unsubscribed = await profileRoute.handlers.POST(
-    ctx("http://localhost/profile/", {
+  const unsubscribed = await mailRoute.handlers.POST(
+    ctx("http://localhost/profile/mail", {
       method: "POST",
       headers: VIEWER,
       body: form({ action: "unsubscribe" }),
     }),
   );
   assert(unsubscribed instanceof Response);
-  assertEquals(unsubscribed.headers.get("location"), "/profile/?saved=unsubscribed");
+  assertEquals(unsubscribed.headers.get("location"), "/profile/mail?saved=unsubscribed");
   viewer = await store.getViewer("view-all");
   assertEquals(viewer?.newsletter, undefined);
 
@@ -115,8 +116,8 @@ async function subscribeViewer() {
     ...viewer,
     emailVerifiedAt: "2026-01-01T00:00:00.000Z",
   }));
-  await profileRoute.handlers.POST(
-    ctx("http://localhost/profile/", {
+  await mailRoute.handlers.POST(
+    ctx("http://localhost/profile/mail", {
       method: "POST",
       headers: VIEWER,
       body: form({ action: "subscribe" }),

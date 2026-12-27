@@ -65,7 +65,7 @@ export function PasskeyButton({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ComponentChildren>("");
   const [hidden, setHidden] = useState(false);
-  const afterRegister = next ?? "/profile/?saved=passkey-added";
+  const afterRegister = next ?? "/profile/sign-in?saved=passkey-added";
 
   useEffect(() => {
     if (!whenUnsupported || browserSupportsWebAuthn()) return;

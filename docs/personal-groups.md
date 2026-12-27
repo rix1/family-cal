@@ -164,8 +164,8 @@ follow-list already drives everything.
 ## Onboarding plan
 
 Weave the feature into the existing tour + checklist machinery rather than
-building new surfaces. (Both have since been replaced by one welcome screen and
-the help page; see "The first visit" in `design.md`.)
+building new surfaces. (Both have since been replaced by a short welcome and
+the help page, and the invite page no longer asks whom to follow; see "The first visit" in `design.md`.)
 
 1. **Invite page / GroupPicker**: shared lists show up naturally in "Delte
    lister" with their descriptions. The groups hint gains one line: "Grupper

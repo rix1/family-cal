@@ -77,30 +77,19 @@ async function mailedLink(next?: string): Promise<string> {
 
 pageTest("mistakes on the join page are explained by the field, and nothing is lost", async () => {
   const response = await visit(routes.invite, "/invite/welcome", {
-    form: [["name", "  "], ["email", "kari@@example"], ["groups", "dk"]],
+    form: [["name", "  "], ["email", "kari@@example"]],
   });
   assertEquals(response.status, 400);
   const html = await response.text();
   assertStringIncludes(html, t("invite.error.nameRequired"));
   assertStringIncludes(html, t("invite.error.invalidEmail"));
   assertStringIncludes(html, 'value="kari@@example"');
-  const boxes = [...html.matchAll(/<input[^>]*name="groups"[^>]*>/g)].map(([box]) => box);
-  assertEquals(
-    boxes.map((box) => [box.match(/value="(\w+)"/)?.[1], /\schecked/.test(box)]),
-    [["no", false], ["dk", true]],
-  );
   // The first field to correct has focus and points to its explanation.
   const name = html.match(/<input[^>]*name="name"[^>]*>/)![0];
   assert(/\sautofocus/.test(name));
   assertStringIncludes(name, 'aria-invalid="true"');
   assertStringIncludes(name, 'aria-describedby="field-name-error field-name-hint"');
   assertStringIncludes(html, 'id="field-name-error"');
-
-  const kept = await (await visit(routes.invite, "/invite/welcome", {
-    form: [["name", "Åse Berg"], ["email", ""], ["groups", "gone"]],
-  })).text();
-  assertStringIncludes(kept, 'value="Åse Berg"');
-  assertStringIncludes(kept, t("invite.error.invalidGroups"));
   assertEquals((await (await getStore()).listViewers()).length, 3, "nobody joined");
 });
 
@@ -113,64 +102,64 @@ function choice(html: string) {
   return { family, ticked };
 }
 
-pageTest("what someone follows is shown the way it is stored", async () => {
-  const store = await getStore();
-  const list = { label: "Odds folk", color: "slate", kind: "personal" as const, ownerId: "odd" };
-  await store.setGroups([...await store.listGroups(), { ...list, key: "list-odd", listed: true }]);
-  const untouched = await (await visit(routes.invite, "/invite/welcome")).text();
-  assertEquals(choice(untouched).family, ["all"]);
-  assert(!/<details[^>]*\sopen/.test(untouched), "the line above says what they get");
+pageTest(
+  "joining gives the whole family, and what someone follows is shown as stored",
+  async () => {
+    const store = await getStore();
+    const list = { label: "Odds folk", color: "slate", kind: "personal" as const, ownerId: "odd" };
+    await store.setGroups([...await store.listGroups(), {
+      ...list,
+      key: "list-odd",
+      listed: true,
+    }]);
+    const joined = await visit(routes.invite, "/invite/welcome", {
+      form: [["name", "Åse Berg"], ["email", "ase@example.com"]],
+    });
+    const stored = async () => {
+      const all = await store.listViewers();
+      const { follow, followLists } = all.find(({ name }) => name === "Åse Berg")!;
+      return [follow, followLists];
+    };
+    assertEquals(await stored(), ["all", undefined]);
 
-  // The whole family and a list, kept when there is something to correct.
-  const wish: [string, string][] = [...choice(untouched).ticked, ["lists", "list-odd"]];
-  const wrong = await visit(routes.invite, "/invite/welcome", { form: [["name", ""], ...wish] });
-  const again = await wrong.text();
-  assertEquals(choice(again).ticked, wish);
-  assert(/<details[^>]*\sopen/.test(again), "the list is more than the line says");
-  const joined = await visit(routes.invite, "/invite/welcome", {
-    form: [["name", "Åse Berg"], ["email", "ase@example.com"], ...choice(again).ticked],
-  });
-  const stored = async () => {
-    const all = await store.listViewers();
-    const { follow, followLists } = all.find(({ name }) => name === "Åse Berg")!;
-    return [follow, followLists];
-  };
-  assertEquals(await stored(), ["all", ["list-odd"]]);
+    // Saving the profile without touching it changes nothing, whatever is new since.
+    const cookie = sessionOf(joined);
+    const profile = async () =>
+      choice(await (await visit(routes.profile, "/profile/", { cookie })).text());
+    const save = (form: [string, string][]) =>
+      visit(routes.profile, "/profile/", { cookie, form: [["action", "groups"], ...form] });
+    const wish: [string, string][] = [...(await profile()).ticked, ["lists", "list-odd"]];
+    await save(wish);
+    assertEquals(await stored(), ["all", ["list-odd"]]);
+    const shown = await profile();
+    assertEquals(shown.family, ["all"]);
+    await store.setGroups([
+      ...await store.listGroups(),
+      { key: "new", label: "Ny gren", color: "green" },
+    ]);
+    await save(shown.ticked);
+    assertEquals(await stored(), ["all", ["list-odd"]]);
 
-  // Saving the profile without touching it changes nothing, whatever is new since.
-  const cookie = sessionOf(joined);
-  const profile = async () =>
-    choice(await (await visit(routes.profile, "/profile/", { cookie })).text());
-  const save = (form: [string, string][]) =>
-    visit(routes.profile, "/profile/", { cookie, form: [["action", "groups"], ...form] });
-  const shown = await profile();
-  assertEquals(shown.family, ["all"]);
-  await store.setGroups([
-    ...await store.listGroups(),
-    { key: "new", label: "Ny gren", color: "green" },
-  ]);
-  await save(shown.ticked);
-  assertEquals(await stored(), ["all", ["list-odd"]]);
+    // Every branch by name is a choice of its own, and is shown as that.
+    await save([["family", "some"], ...(await profile()).ticked.slice(1)]);
+    assertEquals(await stored(), [["dk", "list-odd", "new", "no"], undefined]);
+    assertEquals((await profile()).family, ["some"]);
 
-  // Every branch by name is a choice of its own, and is shown as that.
-  await save([["family", "some"], ...(await profile()).ticked.slice(1)]);
-  assertEquals(await stored(), [["dk", "list-odd", "new", "no"], undefined]);
-  assertEquals((await profile()).family, ["some"]);
-
-  // A list that is no longer shared is gone from the page, and saving still works.
-  await save(wish);
-  await store.updateGroups((all) =>
-    all.map((group) => group.key === "list-odd" ? { ...group, listed: false } : group)
-  );
-  const { ticked } = await profile();
-  assert(!ticked.some(([name]) => name === "lists"));
-  assertEquals((await save(ticked)).status, 303);
-  assertEquals(await stored(), ["all", undefined]);
-});
+    // A list that is no longer shared is gone from the page, and saving still works.
+    await save(wish);
+    await store.updateGroups((all) =>
+      all.map((group) => group.key === "list-odd" ? { ...group, listed: false } : group)
+    );
+    const { ticked } = await profile();
+    assert(!ticked.some(([name]) => name === "lists"));
+    assertEquals((await save(ticked)).status, 303);
+    assertEquals(await stored(), ["all", undefined]);
+  },
+);
 
 pageTest("joining without an email first explains how to get back in", async () => {
   const joined = await visit(routes.invite, "/invite/welcome", {
-    form: [["name", "Odd Berg"], ["email", ""], ["groups", "no"], ["groups", "dk"]],
+    form: [["name", "Odd Berg"], ["email", ""]],
   });
   assertEquals(joined.status, 303);
   const cookie = sessionOf(joined);
@@ -201,9 +190,9 @@ pageTest("pressing the join button twice makes one member, who gets in", async (
   });
   const open = async () => hiddenForm(await (await visit(routes.invite, "/invite/for-one")).text());
   const id = await open();
-  const press = (name: string, form = id, family = "some") =>
+  const press = (name: string, form = id, email = "") =>
     visit(routes.invite, "/invite/for-one", {
-      form: [form, ["name", name], ["family", family], ["groups", "no"]],
+      form: [form, ["name", name], ["email", email]],
     });
 
   // At the same time, and once more after going back.
@@ -217,8 +206,8 @@ pageTest("pressing the join button twice makes one member, who gets in", async (
   // Someone else with the same name or on the same page is not let in as Odd.
   assertEquals((await press("Åse Berg")).status, 410);
   assertEquals((await press("Odd Berg", ["form", crypto.randomUUID()])).status, 410);
-  // Going back to choose the whole family instead is not the same form again.
-  assertEquals((await press("Odd Berg", id, "all")).status, 410);
+  // Going back to add an address is not the same form again.
+  assertEquals((await press("Odd Berg", id, "odd@example.com")).status, 410);
 });
 
 pageTest("someone who has joined already is shown the way to the calendar", async () => {

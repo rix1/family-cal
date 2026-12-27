@@ -3,7 +3,7 @@ import { json, signedOutJson } from "@/lib/http.ts";
 import { sessionViewer } from "@/lib/viewer_auth.ts";
 import { define } from "@/utils.ts";
 
-/** The member has closed the welcome screen: don't show it again, on any device. */
+/** The member has closed the welcome: don't show it again, on any device. */
 export const handler = define.handlers({
   async POST(ctx) {
     const store = await getStore();

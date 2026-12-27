@@ -58,8 +58,8 @@ interface CalendarProps extends CalendarViewData {
   followedGroups: string[];
   /** The viewer's own personal-list key, or null until its first use creates it. */
   personalKey?: string | null;
-  /** Set until they have closed the welcome screen. */
-  welcome?: { offerPasskey: boolean } | null;
+  /** True until they have closed the welcome. */
+  welcome?: boolean;
 }
 
 /**
@@ -81,7 +81,7 @@ export function Calendar({
   logoutUrl,
   followedGroups: initialFollowedGroups,
   personalKey: initialPersonalKey = null,
-  welcome = null,
+  welcome = false,
 }: CalendarProps) {
   // Groups and the follow-list are state: saving a person can create a new
   // branch or the viewer's personal list, and both must appear (followed and
@@ -92,7 +92,7 @@ export function Calendar({
   const [people, setPeople] = useState(initialPeople);
   const [savedMe, setMe] = useState(initialMe);
   const [occasions, setOccasions] = useState(initialOccasions);
-  const [welcoming, setWelcoming] = useState(welcome !== null);
+  const [welcoming, setWelcoming] = useState(welcome);
   const [signedOut, setSignedOut] = useState(false);
   const [query, setQuery] = useState("");
   const [listView, setListView] = useState<ListView>("calendar");
@@ -392,7 +392,6 @@ export function Calendar({
   function closeWelcome() {
     setWelcoming(false);
     document.getElementById(TODAY_HEADING_ID)?.focus({ preventScroll: true });
-    // Closing it can also be leaving the page, through one of its links.
     fetch("/api/welcome", { method: "POST", keepalive: true })
       .catch(() => {/* worst case: it shows once more */});
   }
@@ -431,6 +430,7 @@ export function Calendar({
 
       <main class="mx-auto grid max-w-5xl grid-cols-1 gap-x-10 gap-y-10 px-4 pb-28 pt-5 sm:pb-20 sm:pt-8 lg:grid-cols-[minmax(0,1fr)_19rem]">
         <div>
+          {welcoming && <Welcome viewerName={viewerName} onClose={closeWelcome} />}
           <Today
             events={rawEvents.filter((event) => event.date === todayKey)}
             todayKey={todayKey}
@@ -598,18 +598,6 @@ export function Calendar({
           onShowInTimeline={showPersonInTimeline}
           closeButtonRef={sheet.closeButton}
           undoButton={undoButton}
-        />
-      )}
-
-      {welcoming && (
-        <Welcome
-          viewerName={viewerName}
-          people={people}
-          me={me}
-          onMe={saveMe}
-          signedOut={signedOut}
-          offerPasskey={welcome?.offerPasskey ?? false}
-          onClose={closeWelcome}
         />
       )}
 

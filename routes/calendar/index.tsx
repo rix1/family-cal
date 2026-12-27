@@ -4,7 +4,6 @@ import { cookieValue } from "@/lib/auth_cookies.ts";
 import { getStore } from "@/lib/db.ts";
 import { ownPersonalGroup } from "@/lib/groups.ts";
 import { LANG_COOKIE, parseLocale, t } from "@/lib/i18n.ts";
-import { passkeyOfferDue } from "@/lib/passkeys.ts";
 import { sessionViewer, signInFirst } from "@/lib/viewer_auth.ts";
 import { calendarViewData } from "@/lib/view_data.ts";
 import { define } from "@/utils.ts";
@@ -36,7 +35,7 @@ export const handlers = define.handlers({
       followedGroups: [...accessibleKeys(viewer, groups)],
       personalKey: ownList?.key ?? null,
       // On the first visit, however they got in, until they close it.
-      welcome: viewer.welcomedAt ? null : { offerPasskey: await passkeyOfferDue(store, viewer) },
+      welcome: !viewer.welcomedAt,
     });
   },
 });

@@ -65,7 +65,8 @@ is one column, in this order:
 2. **Coming up**: the next six birthdays, each with a date tile, the name, and one plain sentence
    ("Fyller 43 år på lørdag"). Teal marks the very next one, gold a milestone. On a phone a small,
    quiet button beside the heading swaps the list for the ones recently celebrated, and back.
-3. **Find someone**: a labelled search field, then "Kalender | Personer" and the filter.
+3. **Find someone**: a labelled search field with a square button beside it that goes to one of the
+   coming twelve months, then "Kalender | Personer" and the filter.
 4. **Timeline**: from today, four months at a time, with buttons for later and earlier months. It
    does not load endlessly, so what comes after it can be reached.
 5. **Quieter things**: the invitation to fill in missing birthdays, and the quiz, which is in the

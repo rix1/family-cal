@@ -29,6 +29,7 @@
   "calendar.filter.groups": "Grener",
   "calendar.filter.groupsFooter": "Du ser folkene i grenene du følger. Endre hvilke på",
   "calendar.filter.on": "Filter er på",
+  "calendar.goToMonth": "Gå til en måned",
   "calendar.holiday": "Helligdag",
   "calendar.inMemoryOf": "Til minne om {name}",
   "calendar.mentionedBy": "Nevnt av {count}",

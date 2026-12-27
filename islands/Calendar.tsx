@@ -22,7 +22,7 @@ import { typeLabel } from "@/lib/calendar/labels.ts";
 import { personDetail } from "@/lib/calendar/people.ts";
 import { type PeopleSort, sortPeople } from "@/lib/calendar/people_sort.ts";
 import { searchEvents, searchPeople } from "@/lib/calendar/search.ts";
-import { timelineMonths } from "@/lib/calendar/timeline.ts";
+import { type ComingMonth, comingMonths, timelineMonths } from "@/lib/calendar/timeline.ts";
 import { ActionBar } from "@/components/calendar/ActionBar.tsx";
 import { ChangesLink } from "@/components/calendar/ChangesLink.tsx";
 import { MissingBirthdays, QuizLink, RecentlyCelebrated } from "@/components/calendar/Extras.tsx";
@@ -169,9 +169,13 @@ export function Calendar({
   const recent = recentBirthdays(rawEvents, recentStart, todayKey, RECENT_COUNT);
   const missing = missingBirthdays(people);
 
+  const timelineEvents = useMemo(
+    () => filterEvents(rawEvents, activeGroups, activeTypes),
+    [rawEvents, activeGroups, activeTypes],
+  );
   const months = useMemo(
-    () => timelineMonths(filterEvents(rawEvents, activeGroups, activeTypes), range, today),
-    [rawEvents, activeGroups, activeTypes, range, today],
+    () => timelineMonths(timelineEvents, range, today),
+    [timelineEvents, range, today],
   );
   const listedPeople = useMemo(
     () =>
@@ -359,6 +363,21 @@ export function Calendar({
     });
   }, [sheet.view]);
 
+  // Going to a month: bring it into the timeline, and scroll once it is there.
+  const [askedMonth, setAskedMonth] = useState<ComingMonth | null>(null);
+  function goToMonth(month: ComingMonth) {
+    timeline.include(month.offset);
+    setQuery("");
+    setListView("calendar");
+    setAskedMonth({ ...month }); // a new one each time, so the same month can be asked for again
+  }
+  useEffect(() => {
+    if (!askedMonth) return;
+    const section = document.getElementById(`month-${askedMonth.key}`);
+    section?.querySelector("h2")?.focus({ preventScroll: true });
+    section?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, [askedMonth]);
+
   function goToSearch() {
     // Focus first, inside the tap, or iPhones won't bring up the keyboard.
     searchInput.current?.focus({ preventScroll: true });
@@ -442,6 +461,8 @@ export function Calendar({
             inputRef={searchInput}
             query={query}
             onQuery={setQuery}
+            months={comingMonths(timelineEvents, today)}
+            onMonth={goToMonth}
             view={listView}
             onView={setListView}
             filtered={filtered}

@@ -102,6 +102,14 @@ function helpTest(name: string, fn: () => Promise<void>) {
   });
 }
 
+helpTest("the help tells members, and only them, who runs the calendar", async () => {
+  const admin = (await (await getStore()).listViewers()).find((viewer) => viewer.isAdmin)!;
+  assertStringIncludes(await help(MEMBER), t("help.stored.a", { admin: admin.name }));
+  const visitor = await help();
+  assert(!visitor.includes(admin.name));
+  assertStringIncludes(visitor, t("help.stored.a", { admin: t("help.stored.inviter") }));
+});
+
 helpTest("anyone can read the help, and it names nobody in the family", async () => {
   const store = await getStore();
   await store.setGroups([...TEST_GROUPS, { key: "ask", label: "Askeladdgrenen", color: "pink" }]);

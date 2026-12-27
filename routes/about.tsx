@@ -3,6 +3,8 @@ import { HowItWorksGraphic } from "@/components/HowItWorks.tsx";
 import { getStore } from "@/lib/db.ts";
 import { featureEnabled } from "@/lib/flags.ts";
 import { t } from "@/lib/i18n.ts";
+import { viewerIsActive } from "@/lib/model.ts";
+import type { Store } from "@/lib/store.ts";
 import { sessionViewer } from "@/lib/viewer_auth.ts";
 import { define } from "@/utils.ts";
 import type { ComponentChildren } from "preact";
@@ -10,7 +12,8 @@ import { page } from "fresh";
 
 /**
  * Help, for members and for anyone wondering what this is. Nothing here comes
- * from the calendar: visitors who aren't signed in read the same page.
+ * from the calendar: visitors who aren't signed in read the same page, except
+ * that only members are told the name of whoever runs it.
  */
 export const handlers = define.handlers({
   async GET(ctx) {
@@ -20,11 +23,19 @@ export const handlers = define.handlers({
       newsletter: await featureEnabled(store, "newsletter", viewer),
       reminders: await featureEnabled(store, "reminders", viewer),
       viewerName: viewer?.name,
+      runBy: viewer ? await whoRunsIt(store) : undefined,
       adminUrl: viewer?.isAdmin ? "/admin/" : undefined,
       open: ctx.url.searchParams.get("open"),
     });
   },
 });
+
+/** The first administrator, who has the calendar on their own machine. */
+async function whoRunsIt(store: Store): Promise<string | undefined> {
+  return (await store.listViewers())
+    .filter((viewer) => viewer.isAdmin && viewerIsActive(viewer))
+    .sort((a, b) => (a.createdAt ?? "").localeCompare(b.createdAt ?? ""))[0]?.name;
+}
 
 /** One question. Link to it, already open, with `/about?open=<id>#<id>`. */
 function Question({ id, open, question, children }: {
@@ -89,6 +100,7 @@ export default define.page<typeof handlers>(function Help({ data }) {
   // Buttons are quoted by the name they have, so the help can't fall behind.
   const google = t("profile.feed.google");
   const apple = t("profile.feed.apple");
+  const admin = data.runBy ?? t("help.stored.inviter");
   return (
     <>
       <title>{`${t("help.title")} | ${t("app.name")}`}</title>
@@ -124,6 +136,11 @@ export default define.page<typeof handlers>(function Help({ data }) {
           <Question id="who-sees" open={data.open} question={t("help.whoSees.q")}>
             <p>{t("help.whoSees.a")}</p>
             <p>{t("help.whoSees.private")}</p>
+          </Question>
+          <Question id="stored" open={data.open} question={t("help.stored.q")}>
+            <p>{t("help.stored.a", { admin })}</p>
+            <p>{t("help.stored.access", { admin })}</p>
+            <p>{t("help.stored.mail")}</p>
           </Question>
           <Question id="my-people" open={data.open} question={t("help.myPeople.q")}>
             <p>{t("help.myPeople.a")}</p>

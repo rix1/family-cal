@@ -65,7 +65,8 @@ is one column, in this order:
 2. **Coming up**: the next six birthdays, each with a date tile, the name, and one plain sentence
    ("Fyller 43 år på lørdag"). Teal marks the very next one, gold a milestone. On a phone a small,
    quiet button beside the heading swaps the list for the ones recently celebrated, and back.
-3. **Find someone**: a labelled search field, then "Kalender | Personer" and the filter.
+3. **Find someone**: a labelled search field with a square button beside it that goes to one of the
+   coming twelve months, then "Kalender | Personer" and the filter.
 4. **Timeline**: from today, four months at a time, with buttons for later and earlier months. It
    does not load endlessly, so what comes after it can be reached.
 5. **Quieter things**: the invitation to fill in missing birthdays, and the quiz, which is in the
@@ -75,7 +76,8 @@ is one column, in this order:
 - Search looks through everyone, whatever the filter says and however far away the birthday is, and
   shows people as rows you can tap. It forgives case, accents and "aa" for "å". Results replace the
   list while there is text in the field.
-- "Personer" lists everyone by name. It replaced the sortable table, which did not fit a phone.
+- "Personer" lists everyone by name, by day of the year or by age. The chosen order says which way it
+  runs ("Alder yngst først"), and pressing it again turns it around. Unknown dates come last.
 - "Legg til" is always visible: in a bar along the bottom edge on phones, in the header on larger
   screens. The page reserves the height of the bar. "I dag" joins it once you have scrolled away.
 - The add sheet asks what to add and goes straight to that form.

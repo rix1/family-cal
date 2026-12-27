@@ -1,6 +1,6 @@
 import { parseDate, relativeLabel } from "@/lib/calendar/dates.ts";
 import type { CalendarEvent } from "@/lib/calendar/events.ts";
-import { timelineMonths } from "@/lib/calendar/timeline.ts";
+import { comingMonths, timelineMonths } from "@/lib/calendar/timeline.ts";
 import { setLocale } from "@/lib/i18n.ts";
 import { assertEquals } from "./asserts.ts";
 
@@ -22,6 +22,19 @@ Deno.test("timelineMonths shows all of this month once the past is loaded", () =
     ["2026-03", "2026-03-02:1"],
     ["2026-04", "2026-04-05:1", "2026-04-10:0", "2026-04-20:1"],
   ]);
+});
+
+Deno.test("comingMonths is a year from this month, and tells which ones are empty", () => {
+  const months = comingMonths(events, parseDate("2026-04-10"));
+  assertEquals(months.length, 12);
+  assertEquals(months[0].key, "2026-04");
+  assertEquals(months[11], { key: "2027-03", year: 2027, month: 3, offset: 11, empty: true });
+  assertEquals(months.filter((month) => !month.empty).map(({ key }) => key), [
+    "2026-04",
+    "2026-07",
+  ]);
+  // This month is always in the timeline, so it can always be gone to.
+  assertEquals(comingMonths([], parseDate("2026-04-10"))[0].empty, false);
 });
 
 Deno.test("relativeLabel says when in everyday words", () => {

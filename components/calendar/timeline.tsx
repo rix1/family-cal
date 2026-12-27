@@ -202,8 +202,15 @@ export function Timeline({ months, ctx, empty }: {
   return (
     <div class="space-y-8">
       {months.map((month) => (
-        <section key={month.key} id={`month-${month.key}`}>
-          <h2 class="sticky top-[var(--header-h)] z-10 -mx-4 border-b border-line bg-page/90 px-4 py-2.5 text-lg font-semibold backdrop-blur-md first-letter:uppercase lg:mx-0 lg:px-0">
+        <section
+          key={month.key}
+          id={`month-${month.key}`}
+          style={{ scrollMarginTop: "var(--header-h)" }}
+        >
+          <h2
+            tabIndex={-1}
+            class="sticky top-[var(--header-h)] z-10 -mx-4 border-b border-line bg-page/90 px-4 py-2.5 text-lg font-semibold outline-none backdrop-blur-md first-letter:uppercase lg:mx-0 lg:px-0"
+          >
             {monthFormat().format(month.date)}
           </h2>
           <div class="mt-4 space-y-4">

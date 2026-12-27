@@ -40,6 +40,14 @@ export function SearchIcon({ class: cls = "size-4" }: { class?: string }) {
   );
 }
 
+export function CalendarIcon({ class: cls = "size-4" }: { class?: string }) {
+  return (
+    <svg class={cls} {...iconProps}>
+      <path d="M2.7 3.7h10.6v9.6H2.7zM2.7 6.5h10.6M5.4 2.2v2.6M10.6 2.2v2.6" />
+    </svg>
+  );
+}
+
 export function PlusIcon({ class: cls = "size-4" }: { class?: string }) {
   return (
     <svg class={cls} {...iconProps} stroke-width="1.8">

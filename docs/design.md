@@ -90,8 +90,8 @@ branches is for the profile. Then comes the calendar itself, with a small card a
 can add and correct, and one button, for the birthdays on the phone. The card is in nobody's way and stays
 until they close it. `welcomedAt` on the member remembers that across devices.
 
-What can wait, waits. Signing in with face, finger or screen lock is offered the first time someone signs
-in again with a mailed link, or right away to those without an email, who need it to get back in. "Dette
+What can wait, waits. Signing in with face, finger or screen lock is offered once they have confirmed
+their address and when they sign in again with a mailed link, or right away to those without an email, who need it to get back in. "Dette
 er meg" is on every person, for those who want to see how they are related.
 
 Everything else a newcomer may wonder about is in "Hjelp" (`/about`), which quotes buttons by the name

@@ -199,7 +199,9 @@ Admins have no separate sign-in: `viewer.isAdmin` decides.
 Opening a link only shows a page with a button. The button uses the link up, so
 mail scanners and chat previews can't. The page says who they will be signed in
 as, and whether that replaces someone else on the device. A link that no longer
-works shows the sign-in form in its place.
+works shows the sign-in form in its place. The link that confirms an address signs
+nobody in, so there the button presses itself once the page is looked at
+(`SubmitAtOnce`).
 
 **Signed out on the way to a page.** Member and admin pages answer with
 `signInFirst(ctx)`, which sends the visitor to `/login?next=…`. `next` follows

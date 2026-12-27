@@ -27,6 +27,7 @@ export default define.page<typeof handlers>(({ data }) => (
     <div class="min-h-screen">
       <AppHeader
         title={t("recall.title")}
+        current="quiz"
         viewerName={data.viewerName}
         adminUrl={data.adminUrl}
         logoutUrl="/logout"

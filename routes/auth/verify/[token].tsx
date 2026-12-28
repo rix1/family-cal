@@ -1,6 +1,6 @@
 import { CardPage } from "@/components/CardPage.tsx";
 import { ConfirmPage } from "@/components/ConfirmPage.tsx";
-import { DoneIcon } from "@/components/SecurityIcons.tsx";
+import { VerifiedIcon } from "@/components/SecurityIcons.tsx";
 import { PasskeyButton } from "@/islands/PasskeyButton.tsx";
 import { getStore } from "@/lib/db.ts";
 import { t } from "@/lib/i18n.ts";
@@ -77,8 +77,11 @@ export default define.page<typeof handlers>(({ data }) => {
   }
   if (data.state === "done") {
     return (
-      <CardPage title={t("verifyEmail.done.title")} icon={<DoneIcon />}>
-        <p class="mt-2 break-words leading-relaxed text-ink-2">{data.email}</p>
+      <CardPage title={t("verifyEmail.done.title")}>
+        <p class="mt-3 flex items-start gap-2.5 leading-relaxed text-ink-2">
+          <VerifiedIcon />
+          <span class="min-w-0 break-words">{data.email}</span>
+        </p>
         <a href={HOME} class="btn btn-primary btn-lg mt-6 w-full">{t("verifyEmail.done.button")}</a>
         {data.offerPasskey && (
           <PasskeyButton

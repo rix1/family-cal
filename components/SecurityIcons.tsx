@@ -75,14 +75,24 @@ export function FingerprintIcon({ class: cls = "size-5" }: Props) {
   );
 }
 
-/** A filled green tick: it worked. */
-export function DoneIcon({ class: cls = "size-12" }: Props) {
+/** A solid green tick, as beside anything verified. */
+export function VerifiedIcon({ class: cls = "size-6" }: Props) {
   return (
     <span
-      class={`grid shrink-0 place-items-center rounded-full bg-gc-green-soft text-gc-green ${cls}`}
+      class={`grid shrink-0 place-items-center rounded-full bg-gc-green text-surface ${cls}`}
       aria-hidden="true"
     >
-      <Icon class="size-[55%]" paths={["M20 6 9 17l-5-5"]} />
+      <svg
+        viewBox="0 0 24 24"
+        class="size-[62%]"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="3.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M20 6 9 17l-5-5" />
+      </svg>
     </span>
   );
 }

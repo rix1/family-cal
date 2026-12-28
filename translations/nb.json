@@ -648,8 +648,8 @@
   "verifyEmail.done.button": "Gå til kalenderen",
   "verifyEmail.done.title": "E-postadressen er bekreftet",
   "verifyEmail.title": "Bekrefter e-postadressen din …",
-  "welcome.body": "Alle kan legge til og rette. Mangler det noen, kanskje deg selv, trykker du på «{add}».",
+  "welcome.body": "Dette er Familiekalenderen, en felles tjeneste hvor vi kan legge til bursdager og merkedager. Alle kan legge til nye og endre dem som er der. Trykk på «{add}» om du savner noen.",
   "welcome.subscribe": "Abonner på kalenderen",
-  "welcome.subscribe.body": "Abonner på kalenderen, så står bursdagene sammen med avtalene dine på telefonen.",
+  "welcome.subscribe.body": "Du kan også abonnere på kalenderen i Google eller Apple Kalender, så får du alle bursdagene rett i kalenderen på telefonen din.",
   "welcome.title": "Velkommen, {name}"
 }

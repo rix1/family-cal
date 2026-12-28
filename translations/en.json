@@ -648,8 +648,8 @@
   "verifyEmail.done.button": "Go to the calendar",
   "verifyEmail.done.title": "Your email address is confirmed",
   "verifyEmail.title": "Confirming your email address …",
-  "welcome.body": "Everyone can add and correct. If someone is missing, perhaps you, press “{add}”.",
+  "welcome.body": "This is the Family Calendar, a shared place where we can add birthdays and other special days. Everyone can add new ones and change those already there. Press “{add}” if someone is missing.",
   "welcome.subscribe": "Subscribe to the calendar",
-  "welcome.subscribe.body": "Subscribe to the calendar to see the birthdays next to your appointments on your phone.",
+  "welcome.subscribe.body": "You can also subscribe to the calendar in Google or Apple Calendar, and get all the birthdays right in the calendar on your phone.",
   "welcome.title": "Welcome, {name}"
 }

@@ -81,6 +81,8 @@ is one column, in this order:
 - "Legg til" is always visible: in a bar along the bottom edge on phones, in the header on larger
   screens. The page reserves the height of the bar. "I dag" joins it once you have scrolled away.
 - The add sheet asks what to add and goes straight to that form.
+- The person form starts with what everyone knows: name, birthday and branch. The date of death is behind
+  "Personen har gått bort", parents and partner are together under "Relasjoner", and the rest comes last.
 - Coming back to a page left open on an earlier day moves "today" along.
 
 ## The first visit

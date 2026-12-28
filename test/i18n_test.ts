@@ -71,8 +71,8 @@ Deno.test("the texts keep to the words and the tone we have settled on", () => {
   // See "Voice" in docs/design.md. Placeholders and addresses are not text.
   const prose = (text: string) => text.replace(/\{\w+\}/g, "");
   const avoid = {
-    nb: /!|—|gruppe|\bfeed|syn[ck]|token|passnøkkel|passkey|sesjon|administrator/i,
-    en: /!|—|\bgroups?\b|\bfeed|\bsync|token|passkey|\blog ?in\b|administrator/i,
+    nb: /!|—|gruppe|\bfeed|syn[ck]|token|passkey|sesjon|administrator/i,
+    en: /!|—|\bgroups?\b|\bfeed|\bsync|token|\blog ?in\b|administrator/i,
   };
   for (const [table, words] of [[nb, avoid.nb], [en, avoid.en]] as const) {
     for (const [key, text] of Object.entries(table)) {

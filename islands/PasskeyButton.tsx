@@ -1,3 +1,4 @@
+import { FaceIcon, FingerprintIcon, PasskeyIcon } from "@/components/SecurityIcons.tsx";
 import { SignedOutNotice } from "@/components/SignedOutNotice.tsx";
 import { t } from "@/lib/i18n.ts";
 import {
@@ -11,8 +12,8 @@ import { useEffect, useState } from "preact/hooks";
 interface Props {
   /** "login" signs in from the login page; "register" adds a passkey on the profile. */
   mode: "login" | "register";
-  /** Said above the button, and gone with it in a browser that can't. */
-  lead?: string;
+  /** Set the button apart in a section of its own, which a browser that can't leaves out whole. */
+  section?: { title: string; body: string };
   /** Button classes (match the surrounding btn styles). */
   class?: string;
   /** Where to go afterwards. Defaults to the calendar for login, the profile for register. */
@@ -60,7 +61,7 @@ async function register(next: string): Promise<string> {
  */
 export function PasskeyButton({
   mode,
-  lead,
+  section,
   class: cls = "btn btn-ghost",
   next,
   whenUnsupported,
@@ -101,9 +102,8 @@ export function PasskeyButton({
   }
 
   if (hidden) return null;
-  return (
+  const button = (
     <div class="grid gap-2">
-      {lead && <p class="mb-1 leading-relaxed text-ink-2">{lead}</p>}
       <button
         type="button"
         class={cls}
@@ -121,9 +121,26 @@ export function PasskeyButton({
               {t("passkey.waiting")}
             </span>
           )
-          : t(mode === "login" ? "login.passkey.button" : "profile.passkeys.add")}
+          : (
+            <span class="inline-flex items-center justify-center gap-2.5">
+              <PasskeyIcon />
+              {t(mode === "login" ? "login.passkey.button" : "profile.passkeys.add")}
+            </span>
+          )}
       </button>
       {error && <p class="text-danger" role="alert">{error}</p>}
     </div>
+  );
+  if (!section) return button;
+  return (
+    <section class="mt-6 border-t border-line pt-6">
+      <div class="mb-3 flex gap-3 text-ink-2">
+        <FaceIcon class="size-7" />
+        <FingerprintIcon class="size-7" />
+      </div>
+      <h2 class="font-semibold">{section.title}</h2>
+      <p class="mb-4 mt-1 leading-relaxed text-ink-2">{section.body}</p>
+      {button}
+    </section>
   );
 }

@@ -213,8 +213,8 @@ a new tab so that nothing typed is lost.
 
 **Without an email.** An email is optional, so someone who joins without one is
 told right away how to get back in: with a passkey, or by asking for a new link.
-Member-facing text never says "passkey", but what people do: use their face,
-finger or screen lock.
+Member-facing text says "passnøkkel", as phones do, and that it means face,
+fingerprint or screen lock.
 
 **Email addresses.** An address counts as confirmed once a link mailed to it has
 been used. Until then it gets only sign-in and confirmation mail: use

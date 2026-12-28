@@ -90,7 +90,7 @@ branches is for the profile. Then comes the calendar itself, with a small card a
 can add and correct, and one button, for the birthdays on the phone. The card is in nobody's way and stays
 until they close it. `welcomedAt` on the member remembers that across devices.
 
-What can wait, waits. Signing in with face, finger or screen lock is offered once they have confirmed
+What can wait, waits. A passkey is offered once they have confirmed
 their address and when they sign in again with a mailed link, or right away to those without an email, who need it to get back in. "Dette
 er meg" is on every person, for those who want to see how they are related.
 
@@ -114,8 +114,9 @@ what to do rather than how it works.
 
 - One word for each thing: "gren" for a branch of the family, "Mine folk" for your own list,
   "kalenderabonnement" for the birthdays in another calendar app, "den som inviterte deg" for whom to ask.
-- Never "gruppe", "feed", "sync", "token", "økt" or "passnøkkel"; for the last, say "ansikt, finger
-  eller skjermlås".
+- Never "gruppe", "feed", "sync", "token" or "økt".
+- Security keeps to what people know from elsewhere: "passnøkkel" ("passkey" in English), as Apple and
+  Google call it, with its usual symbol, and a line saying it means face, fingerprint or screen lock.
 - No exclamation marks, no dashes for effect, and no selling.
 - `translations/en.json` says the same in the same tone. `test/i18n_test.ts` looks for the words above.
 

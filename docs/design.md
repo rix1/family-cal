@@ -87,7 +87,7 @@ is one column, in this order:
 
 Joining asks for a name and an email, and nothing else. Everyone starts with the whole family; choosing
 branches is for the profile. Then comes the calendar itself, with a small card at the top: hello, everyone
-can add and correct, and one button, for the birthdays on the phone. The card is in nobody's way and stays
+can add and correct, and one button, for subscribing to the calendar. The card is in nobody's way and stays
 until they close it. `welcomedAt` on the member remembers that across devices.
 
 What can wait, waits. A passkey is offered once they have confirmed
@@ -104,7 +104,7 @@ familien", "Ikke i bruk ennå"). Each row opens a page of its own, so a choice i
 around it, and other pages can link straight to it. "E-poster" is only there when some kind of mail is
 launched for the member.
 
-"Bursdagene på telefonen" leads with the button that works on the device in hand: Apple's on an iPhone,
+"Kalenderabonnement" leads with the button that works on the device in hand: Apple's on an iPhone,
 instructions on Android, both on a computer. The raw address and replacing it are under "Flere valg".
 
 ## Voice

@@ -1,5 +1,6 @@
 import { CardPage } from "@/components/CardPage.tsx";
 import { ConfirmPage } from "@/components/ConfirmPage.tsx";
+import { VerifiedIcon } from "@/components/SecurityIcons.tsx";
 import { PasskeyButton } from "@/islands/PasskeyButton.tsx";
 import { getStore } from "@/lib/db.ts";
 import { t } from "@/lib/i18n.ts";
@@ -74,33 +75,27 @@ export default define.page<typeof handlers>(({ data }) => {
       />
     );
   }
-  if (data.state === "done" && data.offerPasskey) {
+  if (data.state === "done") {
     return (
       <CardPage title={t("verifyEmail.done.title")}>
-        <p class="mt-3 leading-relaxed text-ink-2">
-          {t("verifyEmail.done.body", { email: data.email })}
+        <p class="mt-3 flex items-start gap-2.5 leading-relaxed text-ink-2">
+          <VerifiedIcon />
+          <span class="min-w-0 break-words">{data.email}</span>
         </p>
-        <div class="mt-6 grid gap-5">
+        <a href={HOME} class="btn btn-primary btn-lg mt-6 w-full">{t("verifyEmail.done.button")}</a>
+        {data.offerPasskey && (
           <PasskeyButton
             mode="register"
-            lead={t("login.passkey.offer.body")}
-            class="btn btn-primary btn-lg w-full"
+            section={{
+              title: t("login.passkey.offer.title"),
+              body: t("login.passkey.offer.body"),
+            }}
+            class="btn btn-ghost w-full"
             next={HOME}
             whenUnsupported="hide"
           />
-          <a href={HOME} class="btn btn-ghost w-full">{t("verifyEmail.done.button")}</a>
-        </div>
+        )}
       </CardPage>
-    );
-  }
-  if (data.state === "done") {
-    return (
-      <ConfirmPage
-        title={t("verifyEmail.done.title")}
-        body={t("verifyEmail.done.body", { email: data.email })}
-        button={t("verifyEmail.done.button")}
-        href="/"
-      />
     );
   }
   return data.canResend

@@ -17,7 +17,10 @@ export function CardPage({ title, children }: {
         </div>
         <div class="w-full max-w-md">
           <div class="card p-6 sm:p-8">
-            <BrandMark />
+            <div class="flex items-center gap-3">
+              <BrandMark />
+              <p class="font-semibold">{t("app.name")}</p>
+            </div>
             <h1 class="mt-6 text-2xl font-semibold tracking-tight">{title}</h1>
             {children}
           </div>

@@ -109,6 +109,8 @@ export function PersonForm(
   const [parentQuery, setParentQuery] = useState("");
   const [partnerQuery, setPartnerQuery] = useState("");
   const [menu, setMenu] = useState<MentionMenu | null>(null);
+  // Most people added are alive, so the date of death waits until it is asked for.
+  const [showDied, setShowDied] = useState(Boolean(person?.died));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<ComponentChildren>("");
   const [triedSaving, setTriedSaving] = useState(false);
@@ -324,6 +326,14 @@ export function PersonForm(
     onDeleted({ ...sent.answer, person: person! });
   }
 
+  const photoField = (
+    <PhotoField
+      name={draft.name}
+      src={draft.photo === undefined ? person && photoUrl(person) : draft.photo}
+      onChange={(photo) => setDraft((current) => ({ ...current, photo }))}
+    />
+  );
+
   return (
     <form
       class="mt-6 grid gap-4"
@@ -332,11 +342,7 @@ export function PersonForm(
         save();
       }}
     >
-      <PhotoField
-        name={draft.name}
-        src={draft.photo === undefined ? person && photoUrl(person) : draft.photo}
-        onChange={(photo) => setDraft((current) => ({ ...current, photo }))}
-      />
+      {editing && photoField}
       <label class="grid gap-1.5 font-medium">
         {t("personForm.name")}
         <input
@@ -355,14 +361,30 @@ export function PersonForm(
         error={bornError}
         showError={triedSaving}
       />
-      <DateField
-        id="person-form-died"
-        legend={t("personForm.died")}
-        entry={draft.died}
-        onChange={(entry) => setDraft({ ...draft, died: entry })}
-        error={diedError}
-        showError={triedSaving}
-      />
+      {showDied
+        ? (
+          <DateField
+            id="person-form-died"
+            legend={t("personForm.died")}
+            entry={draft.died}
+            onChange={(entry) => setDraft({ ...draft, died: entry })}
+            hint={died.value || person?.died ? undefined : t("personForm.diedHint")}
+            error={diedError}
+            showError={triedSaving}
+          />
+        )
+        : (
+          <button
+            type="button"
+            class="min-h-11 justify-self-start font-medium text-accent-2 underline underline-offset-2"
+            onClick={() => {
+              setShowDied(true);
+              requestAnimationFrame(() => document.getElementById("person-form-died-day")?.focus());
+            }}
+          >
+            {t("personForm.hasDied")}
+          </button>
+        )}
       <div class="relative grid gap-1.5 font-medium">
         <label for="person-form-affiliation">{t("personForm.group")}</label>
         <input
@@ -469,6 +491,42 @@ export function PersonForm(
             : t("personForm.affiliation.hintBranch")}
         </p>
       </div>
+      <section class="grid gap-4 border-t border-line pt-5" aria-labelledby="person-form-relations">
+        <h3 id="person-form-relations" class="font-semibold">{t("personForm.relations")}</h3>
+        <RelativesField
+          id="person-form-parents"
+          legend={t("family.parents")}
+          label={t("relatives.findParent")}
+          hint={t("relatives.parentsHint")}
+          value={draft.parents}
+          max={MAX_PARENTS}
+          people={others}
+          query={parentQuery}
+          onQuery={setParentQuery}
+          onChange={(parents) => {
+            setChangedParents(true);
+            setDraft((current) => ({ ...current, parents }));
+          }}
+          error={unchosen(parentQuery)}
+        />
+        <RelativesField
+          id="person-form-partners"
+          legend={t("family.partners")}
+          label={t("relatives.findPartner")}
+          value={draft.partners}
+          max={MAX_PARTNERS}
+          people={others}
+          query={partnerQuery}
+          onQuery={setPartnerQuery}
+          onChange={(partners) => {
+            setChangedPartners(true);
+            setDraft((current) => ({ ...current, partners }));
+          }}
+          error={unchosen(partnerQuery)}
+        />
+      </section>
+      <div class="border-t border-line" />
+      {!editing && photoField}
       <div class="grid gap-1.5">
         <label for="person-form-phone" class="font-medium">{t("personForm.phone")}</label>
         <input
@@ -498,37 +556,6 @@ export function PersonForm(
             </p>
           )}
       </div>
-      <RelativesField
-        id="person-form-parents"
-        legend={t("family.parents")}
-        label={t("relatives.findParent")}
-        hint={t("relatives.parentsHint")}
-        value={draft.parents}
-        max={MAX_PARENTS}
-        people={others}
-        query={parentQuery}
-        onQuery={setParentQuery}
-        onChange={(parents) => {
-          setChangedParents(true);
-          setDraft((current) => ({ ...current, parents }));
-        }}
-        error={unchosen(parentQuery)}
-      />
-      <RelativesField
-        id="person-form-partners"
-        legend={t("family.partners")}
-        label={t("relatives.findPartner")}
-        value={draft.partners}
-        max={MAX_PARTNERS}
-        people={others}
-        query={partnerQuery}
-        onQuery={setPartnerQuery}
-        onChange={(partners) => {
-          setChangedPartners(true);
-          setDraft((current) => ({ ...current, partners }));
-        }}
-        error={unchosen(partnerQuery)}
-      />
       <div class="relative grid gap-1.5 font-medium">
         <label for="person-form-notes">{t("common.notes")}</label>
         <textarea
@@ -560,7 +587,7 @@ export function PersonForm(
             }
           }}
           onBlur={() => setTimeout(() => setMenu(null), 120)}
-          rows={5}
+          rows={3}
           class="input resize-y leading-6"
           placeholder={t("common.notesPlaceholder")}
         />

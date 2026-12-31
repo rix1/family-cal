@@ -80,10 +80,11 @@ export function RelativesField(
       )}
       {value.length < max && (
         <>
-          <label for={id} class="text-ink-2">{label}</label>
+          <label for={id} class="sr-only">{label}</label>
           <input
             id={id}
             value={query}
+            placeholder={label}
             autocomplete="off"
             class="input"
             aria-describedby={error ? `${id}-error` : hint ? `${id}-hint` : undefined}
